@@ -16,7 +16,7 @@ import {
   type MessageCancelReason,
   type MessageStatus,
 } from '@propsquare/domain-communications';
-import { applyWaitingCallbacks } from './callbacks';
+import { applyWaitingCallbacks, closeWaitingCallbacks, MESSAGE_FAILED_BUT_REPORTED_ALERT } from './callbacks';
 import type { CommunicationsDeliveryTx, DeliveryDeps, MessageRow, SendAttemptResult } from './delivery-ports';
 import { resolveNotices } from './notice-facts';
 import type { StoredWhatsAppMapping } from './ports';
@@ -163,7 +163,7 @@ export class DispatchService {
     // ---- transaction 2: the outcome; metering is its last statement ----
     const outcome = await this.d.uow.run(
       scope,
-      async (tx): Promise<{ outcome: DispatchOutcome; metering: MeteringOutcome | null }> => {
+      async (tx): Promise<{ outcome: DispatchOutcome; metering: MeteringOutcome | null; reported?: boolean }> => {
         const current = await tx.messages.lock(row.id);
         if (!current || current.status !== 'queued' || current.attempts !== attempts)
           return { outcome: { status: 'superseded' }, metering: null };
@@ -206,7 +206,9 @@ export class DispatchService {
           code: next.code,
           at: after,
         });
-        return { outcome: { status: 'failed', code: next.code }, metering: null };
+        // R30 / OQ-379: failed is terminal; the callbacks that waited are closed here (alerted after commit when one reported it).
+        const reported = await closeWaitingCallbacks(tx, row.id, after);
+        return { outcome: { status: 'failed', code: next.code }, metering: null, reported };
       },
     );
     // NFR-13: counters by channel and status; the plan-limit ops alert only after the marker's transaction committed.
@@ -214,6 +216,8 @@ export class DispatchService {
     // R25 M3: an accepted send whose answer carried no usable provider id is kept (never retried) and alerted.
     if (outcome.outcome.status === 'sent' && outcome.outcome.providerMessageId === null)
       this.d.monitor.alert('provider_response_unparsed', { tenantId, messageId, channel: row.channel });
+    if (outcome.reported)
+      this.d.monitor.alert(MESSAGE_FAILED_BUT_REPORTED_ALERT, { tenantId, messageId, channel: row.channel });
     if (outcome.metering?.alerted)
       this.d.monitor.alert('notification_plan_limit_reached', { tenantId, usageMonth: usageMonth(after) });
     return outcome.outcome;

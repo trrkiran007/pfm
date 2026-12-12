@@ -23,6 +23,8 @@ import type { PropertyMessagingFacts } from './ports';
 
 /** R26 (OQ-371): the ops alert of notices that waited on the tenant's preference backfill past the stored threshold. */
 export const BACKFILL_WAIT_ALERT = 'notification_backfill_wait';
+/** R29 m4: the most tenants whose last backfill-wait alert one intake remembers (the oldest is forgotten first). */
+const WAIT_ALERT_MAX_TENANTS = 10_000;
 
 /** ADR-0006 inbox consumer names of the intake (stable: part of the dedupe key). */
 export const COMMUNICATIONS_INTAKE_CONSUMER = 'communications.intake';
@@ -105,6 +107,9 @@ const recordOf = (d: ChannelDecision): ChannelDecisionRecord =>
  * property step against the platform default channel set and expands a staff audience to the tenant-wide holders only.
  */
 export class IntakeService {
+  /** R29 m4: when each tenant's backfill-wait alert was last raised (ms). */
+  private readonly waitAlerted = new Map<string, number>();
+
   constructor(private readonly d: DeliveryDeps) {}
 
   async handle(input: NoticeRequestInput): Promise<IntakeOutcome> {
@@ -326,7 +331,15 @@ export class IntakeService {
     const minutes = isOpsMinutes(stored?.backfillWaitAlertMinutes)
       ? stored.backfillWaitAlertMinutes
       : DEFAULT_BACKFILL_WAIT_ALERT_MINUTES;
-    if (backfillWaitExceeded(at, this.d.clock.now(), minutes)) this.d.monitor.alert(BACKFILL_WAIT_ALERT, { tenantId });
+    const now = this.d.clock.now();
+    if (!backfillWaitExceeded(at, now, minutes)) return;
+    // R29 m4: once per tenant per window (the threshold), however many deferred notices retry meanwhile (per worker process).
+    const last = this.waitAlerted.get(tenantId);
+    if (last !== undefined && now.getTime() - last <= minutes * 60_000) return;
+    this.waitAlerted.set(tenantId, now.getTime());
+    if (this.waitAlerted.size > WAIT_ALERT_MAX_TENANTS)
+      this.waitAlerted.delete(this.waitAlerted.keys().next().value as string);
+    this.d.monitor.alert(BACKFILL_WAIT_ALERT, { tenantId });
   }
 
   /** OQ-349: the revision of the property's effective in-app template of the key at its current version (null without one). */

@@ -22,6 +22,7 @@ import {
   renderTemplate,
   renderWhatsApp,
   sampleValuesFor,
+  untrackedReference,
   whatsAppSkipReason,
   type CatalogueEntry,
   type ChannelKind,
@@ -686,7 +687,8 @@ export class TemplateService {
       TEST_SEND_WINDOW_SECONDS,
     );
     if (!limit.allowed) return err(appError(AppErrorCodes.RATE_LIMITED, 'Too many test sends; try again later'));
-    const clientReference = this.d.ids.next();
+    // R28 M5: a test send has no message; its reference is marked so the webhook skips its callbacks (no unmatched alert).
+    const clientReference = untrackedReference(this.d.ids.next());
     const sent =
       rendered.channel === 'whatsapp'
         ? await this.d.whatsapp.send({

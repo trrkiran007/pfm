@@ -2,6 +2,7 @@ import { appError, AppErrorCodes, type RequestMeta } from '@propsquare/applicati
 import {
   DEFAULT_UNMATCHED_GRACE_MINUTES,
   callbackEventKey,
+  callbackPurgeCutoffs,
   callbackProviderOfChannel,
   decideCallback,
   isCallbackProvider,
@@ -28,14 +29,15 @@ import type {
   CommunicationsOpsSettings,
   MessagingWebhookReader,
   ProviderCallbackRow,
+  RematchCandidate,
   SnsSubscriptionConfirmer,
   StoredProviderCallback,
   UnmatchedCallbackStore,
   WebhookDelivery,
+  WebhookLimiter,
 } from './callback-ports';
 import type { CommunicationsDeliveryTx, CommunicationsDeliveryUnitOfWork } from './delivery-ports';
 import { CommunicationsEvents } from './events';
-import type { SendLimiter } from './ports';
 import type { CommunicationsMonitor } from './settings-ports';
 
 /**
@@ -59,6 +61,17 @@ export const WEBHOOK_UNMATCHED_ALERT = 'webhook_unmatched';
 export const MESSAGING_WEBHOOKS_PER_MINUTE = 3000;
 /** NFR-07 (OQ-143 pattern): unknown providers and failed signatures per source address per minute. */
 export const MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE = 60;
+/** R29 m2: verified deliveries that are not a documented callback shape (per provider; a rate rule alerts on it). */
+export const MESSAGING_CALLBACK_UNREADABLE_METRIC = 'messaging_callback_unreadable';
+/** R28 M5: callbacks of untracked sends (template test sends), skipped (per provider). */
+export const MESSAGING_CALLBACK_UNTRACKED_METRIC = 'messaging_callback_untracked';
+/** R30 / OQ-375: SES complaints per tenant (recorded only; a rate rule alerts on it; no suppression list in MVP). */
+export const EMAIL_COMPLAINT_METRIC = 'email_complaint';
+/** R30 / OQ-379: a failed message that the provider reported as sent, delivered or read (failed stays terminal). */
+export const MESSAGE_FAILED_BUT_REPORTED_ALERT = 'message_failed_but_reported_delivered';
+/** R28 M1: the most unmatched callbacks one run of the platform check re-matches. */
+export const REMATCH_BATCH = 500;
+const REPORTED_DELIVERY: ReadonlySet<string> = new Set(['sent', 'delivered', 'read']);
 
 export interface MessagingWebhookDeps {
   readonly uow: CommunicationsDeliveryUnitOfWork;
@@ -66,12 +79,13 @@ export interface MessagingWebhookDeps {
   readonly clock: Clock;
   readonly reader: MessagingWebhookReader;
   readonly scopes: CallbackScopeResolver;
-  readonly unmatched: UnmatchedCallbackStore;
   readonly subscriptions: SnsSubscriptionConfirmer;
-  readonly limiter: SendLimiter;
+  readonly limiter: WebhookLimiter;
   readonly monitor: CommunicationsMonitor;
   readonly settings: CommunicationsOpsSettings;
 }
+
+const sourceKey = (meta: RequestMeta) => `messaging-webhook-source:${meta.ip ?? 'unknown'}`;
 
 const limited = (window: string, limit: number) =>
   err(appError(AppErrorCodes.RATE_LIMITED, 'Too many requests; try again later', [{ window, limit }]));
@@ -89,14 +103,16 @@ export class MessagingWebhookService {
     delivery: WebhookDelivery,
     meta: RequestMeta,
   ): Promise<Result<{ readonly received: number }, DomainError>> {
+    // R28 M4: a source past its failure limit is refused before anything else (no certificate fetch for a forged flood).
+    const source = await this.d.limiter.peek(sourceKey(meta), MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE, 60);
+    if (!source.allowed) return limited('1m', MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE);
     if (!isCallbackProvider(providerParam) || !this.d.reader.enabled(providerParam))
       return this.sourceFailure(meta, appError(AppErrorCodes.NOT_FOUND, 'Not found'));
     const provider = providerParam;
     const reading = await this.d.reader.read(provider, delivery);
     if (!reading.valid) {
-      const attrs = { provider, reason: reading.reason };
-      this.d.monitor.count(WEBHOOK_VERIFICATION_FAILED_METRIC, attrs);
-      this.d.monitor.alert(WEBHOOK_VERIFICATION_FAILED_ALERT, attrs);
+      // R29 m3: counted (ids only); WEBHOOK_VERIFICATION_FAILED_ALERT is a rate rule on this counter, never one alert per request.
+      this.d.monitor.count(WEBHOOK_VERIFICATION_FAILED_METRIC, { provider, reason: reading.reason });
       return this.sourceFailure(
         meta,
         appError(AppErrorCodes.MESSAGING_WEBHOOK_SIGNATURE_INVALID, 'The webhook signature does not verify'),
@@ -106,6 +122,7 @@ export class MessagingWebhookService {
     if (!hit.allowed) return limited('1m', MESSAGING_WEBHOOKS_PER_MINUTE);
     switch (reading.kind) {
       case 'unreadable':
+        this.d.monitor.count(MESSAGING_CALLBACK_UNREADABLE_METRIC, { provider });
         return err(appError(AppErrorCodes.VALIDATION_FAILED, 'The callback is not a status the provider documents'));
       case 'ignored':
         return ok({ received: 0 });
@@ -115,24 +132,29 @@ export class MessagingWebhookService {
         return ok({ received: 0 });
       }
       case 'callbacks': {
-        for (const cb of reading.callbacks) await this.store(provider, reading.bodyHash, cb);
+        for (let i = 0; i < (reading.untracked ?? 0); i++)
+          this.d.monitor.count(MESSAGING_CALLBACK_UNTRACKED_METRIC, { provider });
+        // R28 M3: an item of a batch is keyed by its index too (a batch without provider event ids keeps every item).
+        const batch = reading.callbacks.length > 1;
+        for (const [i, cb] of reading.callbacks.entries())
+          await this.store(provider, reading.bodyHash, cb, batch ? i : undefined);
         return ok({ received: reading.callbacks.length });
       }
     }
   }
 
-  private async store(provider: CallbackProvider, bodyHash: string, cb: NormalizedCallback): Promise<void> {
+  private async store(
+    provider: CallbackProvider,
+    bodyHash: string,
+    cb: NormalizedCallback,
+    index: number | undefined,
+  ): Promise<void> {
     const clientReference = cb.clientReference && isUuid(cb.clientReference) ? cb.clientReference : null;
-    const scope = await this.d.scopes.resolve({
-      provider,
-      clientReference,
-      providerMessageId: cb.providerMessageId,
-    });
     const row: ProviderCallbackRow = {
       id: this.d.ids.next(),
       provider,
-      eventKey: callbackEventKey(provider, cb.providerEventId, bodyHash),
-      messageId: scope?.messageId ?? null,
+      eventKey: callbackEventKey(provider, cb.providerEventId, bodyHash, index),
+      messageId: null,
       clientReference,
       providerMessageId: cb.providerMessageId,
       status: cb.status,
@@ -141,8 +163,9 @@ export class MessagingWebhookService {
       bodyHash,
       receivedAt: this.d.clock.now(),
     };
+    // R28 M1: the lookup and (no match) the unmatched record in one tenantless transaction under the provider-id lock.
+    const { scope } = await this.d.scopes.resolveOrRecord(row);
     if (!scope) {
-      await this.d.unmatched.record(row);
       this.d.monitor.count('messaging_callback', { provider, matched: 'false' });
       return;
     }
@@ -165,11 +188,7 @@ export class MessagingWebhookService {
     meta: RequestMeta,
     error: DomainError,
   ): Promise<Result<{ readonly received: number }, DomainError>> {
-    const hit = await this.d.limiter.hit(
-      `messaging-webhook-source:${meta.ip ?? 'unknown'}`,
-      MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE,
-      60,
-    );
+    const hit = await this.d.limiter.hit(sourceKey(meta), MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE, 60);
     if (!hit.allowed) return limited('1m', MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE);
     return err(error);
   }
@@ -202,11 +221,13 @@ export async function applyCallback(
     return { outcome, status: message.status };
   }
   let status = message.status;
+  let movedAny = false;
   for (const move of decision.moves) {
     if (!messageMachine.transition(move.from, move.to).ok) throw new Error(`illegal message move ${move.from}`);
     const code = move.to === 'failed' ? (cb.errorCode ?? 'provider_failed') : null;
     const moved = await tx.messages.setStatus(message.id, move, move.to === 'failed' ? { failureCode: code } : {});
     if (!moved) break;
+    movedAny = true;
     await tx.messages.appendEvent({
       id: d.ids.next(),
       messageId: message.id,
@@ -217,8 +238,27 @@ export async function applyCallback(
     });
     status = move.to;
   }
-  await tx.callbacks.markProcessed(cb.id, 'applied', at);
-  return { outcome: 'applied', status };
+  // R29 m8: a move the guarded write refused (the row was no longer in `from`) applied nothing: recorded as unchanged.
+  const outcome: CallbackOutcome = movedAny ? 'applied' : 'unchanged';
+  await tx.callbacks.markProcessed(cb.id, outcome, at);
+  return { outcome, status };
+}
+
+/**
+ * R30 / OQ-379: `failed` is terminal. When dispatch fails a message, the callbacks that waited for it are closed as unchanged in the
+ * same transaction; answers whether one of them reported the message sent, delivered or read (the caller alerts).
+ */
+export async function closeWaitingCallbacks(
+  tx: CommunicationsDeliveryTx,
+  messageId: string,
+  at: Date,
+): Promise<boolean> {
+  let reported = false;
+  for (const cb of await tx.callbacks.pendingOf(messageId)) {
+    await tx.callbacks.markProcessed(cb.id, 'unchanged', at);
+    if (REPORTED_DELIVERY.has(cb.status)) reported = true;
+  }
+  return reported;
 }
 
 /**
@@ -271,22 +311,41 @@ export class CallbackProcessor {
     const now = this.d.clock.now();
     const r = await this.d.uow.run(
       { tenantId, propertyId: input.propertyId, userId: null },
-      async (tx): Promise<{ result: ProcessedCallback; channel: string | null }> => {
+      async (
+        tx,
+      ): Promise<{
+        result: ProcessedCallback;
+        channel: string | null;
+        complaint: boolean;
+        failedButReported: { messageId: string; channel: string } | null;
+      }> => {
+        const none = { channel: null, complaint: false, failedButReported: null };
         if (await tx.inbox.seen(PROVIDER_CALLBACK_CONSUMER, input.eventId))
-          return { result: { outcome: 'duplicate', status: null }, channel: null };
+          return { result: { outcome: 'duplicate', status: null }, ...none };
         const seen = await tx.callbacks.get(input.callbackId);
         const message = seen?.messageId ? await tx.messages.lock(seen.messageId) : null;
         const cb = message ? await tx.callbacks.lock(input.callbackId) : null;
         await tx.inbox.record(PROVIDER_CALLBACK_CONSUMER, input.eventId, tenantId);
-        if (!seen || !message || !cb) return { result: { outcome: 'missing', status: null }, channel: null };
-        if (cb.processedAt !== null) return { result: { outcome: 'duplicate', status: null }, channel: null };
+        if (!seen || !message || !cb) return { result: { outcome: 'missing', status: null }, ...none };
+        if (cb.processedAt !== null) return { result: { outcome: 'duplicate', status: null }, ...none };
         const applied = await applyCallback(tx, this.d, message, cb, now);
-        return { result: applied, channel: applied.outcome === 'applied' ? message.channel : null };
+        return {
+          result: applied,
+          channel: applied.outcome === 'applied' ? message.channel : null,
+          complaint: cb.status === 'complaint' && cb.provider === 'ses',
+          failedButReported:
+            message.status === 'failed' && REPORTED_DELIVERY.has(cb.status)
+              ? { messageId: message.id, channel: message.channel }
+              : null,
+        };
       },
     );
     // NFR-13: messages by channel and status (a failure counts for the notification failure-rate alert).
     if (r.channel && r.result.status)
       this.d.monitor.count('notification_message', { tenantId, channel: r.channel, status: r.result.status });
+    if (r.complaint) this.d.monitor.count(EMAIL_COMPLAINT_METRIC, { tenantId });
+    if (r.failedButReported)
+      this.d.monitor.alert(MESSAGE_FAILED_BUT_REPORTED_ALERT, { tenantId, ...r.failedButReported });
     return r.result;
   }
 }
@@ -295,10 +354,19 @@ export class CallbackProcessor {
  * ADR-0018: the platform job that alerts callbacks still unmatched after the grace period (the stored setting, 15 minutes by
  * default). It reads no message row and names no tenant: the unmatched callbacks have none. Each callback is alerted once.
  */
+export interface UnmatchedCallbackCheckDeps {
+  readonly uow: CommunicationsDeliveryUnitOfWork;
+  readonly unmatched: UnmatchedCallbackStore;
+  readonly settings: CommunicationsOpsSettings;
+  readonly clock: Clock;
+  readonly monitor: CommunicationsMonitor;
+}
+
 export class UnmatchedCallbackCheck {
-  constructor(private readonly d: Pick<MessagingWebhookDeps, 'unmatched' | 'settings' | 'clock' | 'monitor'>) {}
+  constructor(private readonly d: UnmatchedCallbackCheckDeps) {}
 
   async run(): Promise<{ readonly alerted: number }> {
+    await this.rematch();
     const stored = await this.d.settings.get().catch(() => null);
     const minutes = isOpsMinutes(stored?.unmatchedGraceMinutes)
       ? stored.unmatchedGraceMinutes
@@ -312,5 +380,43 @@ export class UnmatchedCallbackCheck {
       alerted += o.count;
     }
     return { alerted };
+  }
+
+  /**
+   * R28 M1: before anything is alerted, the unmatched callbacks the lookup now resolves are matched in their tenant's transaction
+   * (the definer function re-checks tenant and provider id) and each gets its `provider-callback.received` event there.
+   */
+  private async rematch(): Promise<void> {
+    const candidates = await this.d.unmatched.rematchCandidates(REMATCH_BATCH);
+    const byTenant = new Map<string, Map<string, RematchCandidate>>();
+    for (const c of candidates) {
+      const groups = byTenant.get(c.tenantId) ?? new Map<string, RematchCandidate>();
+      const key = `${c.provider}|${c.providerMessageId}|${c.messageId}`;
+      if (!groups.has(key)) groups.set(key, c);
+      byTenant.set(c.tenantId, groups);
+    }
+    for (const [tenantId, groups] of byTenant)
+      await this.d.uow.run({ tenantId, propertyId: null, userId: null }, async (tx) => {
+        for (const g of groups.values()) {
+          const matched = await tx.callbacks.matchUnmatched(g.provider, g.providerMessageId, g.messageId);
+          for (const callbackId of matched)
+            await tx.outbox.append({
+              type: CommunicationsEvents.ProviderCallbackReceived,
+              tenantId,
+              propertyId: g.propertyId,
+              aggregateId: callbackId,
+              payload: { callbackId, messageId: g.messageId },
+            });
+        }
+      });
+  }
+}
+
+/** R30 / OQ-381: the platform job that purges stored callbacks past their retention (through the definer function). */
+export class CallbackPurge {
+  constructor(private readonly d: Pick<UnmatchedCallbackCheckDeps, 'unmatched' | 'clock'>) {}
+
+  run(): Promise<{ readonly unmatched: number; readonly matched: number }> {
+    return this.d.unmatched.purge(callbackPurgeCutoffs(this.d.clock.now()));
   }
 }

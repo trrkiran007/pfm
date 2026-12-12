@@ -1726,13 +1726,14 @@ describe('ADR-0018 dispatch transaction 2 applies the callbacks that waited and 
     expect([...w.usage.values()]).toEqual([1]);
   });
 
-  it('ADR-0018: a failed send re-matches nothing and leaves waiting callbacks alone', async () => {
+  it('ADR-0018: a failed send re-matches nothing; R30 / OQ-379: the waiting callbacks are closed as unchanged (failed is terminal)', async () => {
     const id = await queuedEmail();
     const cb = storeCallback({ messageId: id, status: 'delivered' });
     w.nextResult.push({ ok: false, failure: 'permanent', code: 'invalid_address' });
     await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
     expect(w.rematches).toEqual([]);
-    expect(w.callbacks.find((c) => c.id === cb)?.processedAt).toBeNull();
+    // A15 (R30 / OQ-379): was "left alone" (processedAt null); the owner ruled them closed in the same transaction.
+    expect(w.callbacks.find((c) => c.id === cb)).toMatchObject({ processedAt: w.now, outcome: 'unchanged' });
     expect(w.messages.find((m) => m.id === id)?.status).toBe('failed');
   });
 });

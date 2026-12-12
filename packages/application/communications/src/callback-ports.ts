@@ -74,6 +74,8 @@ export type WebhookReading =
       readonly bodyHash: string;
       readonly kind: 'callbacks';
       readonly callbacks: readonly NormalizedCallback[];
+      /** R28 M5: callbacks of untracked sends (no message: a template test send) the reader left out; counted only. */
+      readonly untracked?: number;
     }
   | { readonly valid: true; readonly bodyHash: string; readonly kind: 'subscription'; readonly subscribeUrl: string }
   | { readonly valid: true; readonly bodyHash: string; readonly kind: 'ignored' }
@@ -91,19 +93,44 @@ export interface SnsSubscriptionConfirmer {
   confirm(subscribeUrl: string): Promise<boolean>;
 }
 
-/** ADR-0018 / ADR-0016: the SECURITY DEFINER lookup: only the tenant, the property and the message id, nothing else. */
-export interface CallbackScopeResolver {
-  resolve(input: {
-    readonly provider: CallbackProvider;
-    readonly clientReference: string | null;
-    readonly providerMessageId: string | null;
-  }): Promise<{ readonly tenantId: string; readonly propertyId: string | null; readonly messageId: string } | null>;
+/** The tenant, the property and the message of a callback (the SECURITY DEFINER lookup answers nothing else). */
+export interface CallbackScope {
+  readonly tenantId: string;
+  readonly propertyId: string | null;
+  readonly messageId: string;
 }
 
-/** ADR-0018: unmatched callbacks (no tenant yet), reached through SECURITY DEFINER functions only. */
+/** ADR-0018 / ADR-0016: the SECURITY DEFINER lookup of a callback's message, and the unmatched record when there is none. */
+export interface CallbackScopeResolver {
+  /**
+   * R28 M1: one tenantless transaction holding the provider-id lock (`pg_advisory_xact_lock` on provider and provider message id,
+   * also taken by dispatch's transaction 2 before its re-match): the lookup, then, when no message matches, the callback recorded
+   * unmatched. `recorded` is false when the provider's event is stored already (or when a scope was found: the caller stores it).
+   */
+  resolveOrRecord(
+    row: ProviderCallbackRow,
+  ): Promise<{ readonly scope: CallbackScope | null; readonly recorded: boolean }>;
+}
+
+/** R28 M1: an unmatched callback whose provider id now names exactly one message (found by the platform check). */
+export interface RematchCandidate {
+  readonly callbackId: string;
+  readonly provider: CallbackProvider;
+  readonly providerMessageId: string;
+  readonly tenantId: string;
+  readonly propertyId: string | null;
+  readonly messageId: string;
+}
+
+/** ADR-0018: the platform side of unmatched callbacks (no tenant yet), through SECURITY DEFINER functions only (ps_system). */
 export interface UnmatchedCallbackStore {
-  /** False when the provider's event is stored already. */
-  record(row: ProviderCallbackRow): Promise<boolean>;
+  /** R28 M1: at most `limit` unmatched callbacks that the lookup now resolves (the re-match runs in each tenant's transaction). */
+  rematchCandidates(limit: number): Promise<readonly RematchCandidate[]>;
+  /** R30 / OQ-381: deletes unmatched callbacks alerted before the first cutoff and matched ones processed (or matched) before the second. */
+  purge(cutoffs: {
+    readonly unmatchedAlertedBefore: Date;
+    readonly matchedBefore: Date;
+  }): Promise<{ readonly unmatched: number; readonly matched: number }>;
   /**
    * The callbacks received before `receivedBefore` that are still unmatched and not alerted yet are marked alerted at `at`;
    * answers their count per provider (each callback is alerted once).
@@ -122,4 +149,10 @@ export interface OpsThresholds {
 
 export interface CommunicationsOpsSettings {
   get(): Promise<OpsThresholds>;
+}
+
+/** R28 M4: the webhook's limiter can look at a key's count without adding to it (the source limit before any certificate fetch). */
+export interface WebhookLimiter {
+  hit(key: string, limit: number, windowSeconds: number): Promise<{ readonly allowed: boolean }>;
+  peek(key: string, limit: number, windowSeconds: number): Promise<{ readonly allowed: boolean }>;
 }
