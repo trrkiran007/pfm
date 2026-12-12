@@ -79,9 +79,9 @@ export interface ScheduleQueue {
   add(name: string, payload: ScheduledJobPayload, jobId: string, opts?: { readonly attempts?: number }): Promise<void>;
   /**
    * I7 slice 4 (R26 / OQ-371): as add, but a failed job holding the id (kept for the dead letter) is removed first, so the job runs
-   * again. Optional: a queue without it is asked with add.
+   * again. Required of every queue (R29 m4): no silent fallback to add.
    */
-  addReplacingFailed?(
+  addReplacingFailed(
     name: string,
     payload: ScheduledJobPayload,
     jobId: string,

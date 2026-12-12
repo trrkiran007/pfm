@@ -21,6 +21,7 @@ import {
   PreferenceBackfill,
   PreferenceSeeder,
   RecordedWhatsAppConsent,
+  CallbackPurge,
   UnmatchedCallbackCheck,
   UsageAlertCheck,
   UsageService,
@@ -100,6 +101,12 @@ import { deliveryHandlers } from '../communications/delivery-handlers';
 export interface WorkerDeps {
   /** Runtime role (ps_app, RLS enforced): consumers write their own context under the tenant of the event. */
   readonly pool: Pool;
+  /**
+   * I7 slice 4 fix (R28 M1, R29 nit, OQ-381): the cross-tenant role (ps_system) the communications platform jobs call their definer
+   * functions with (re-match candidates, the unmatched alert, the purge): they only enumerate and fan out; each re-match runs in
+   * its tenant's transaction on `pool`. Omitted (tests without these jobs): `pool`, where those functions are refused (fail closed).
+   */
+  readonly systemPool?: Pool;
   /** Key-encryption key for audit PII (ADR-0014); the audit rows written by a consumer are encrypted like the API's. */
   readonly kek: Buffer;
   readonly ids: IdGenerator;
@@ -417,6 +424,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   /** I7 slice 4 (COM-07, ADR-0018): the provider-callback consumer's processor and the unmatched-callback check. */
   readonly callbacks: CallbackProcessor;
   readonly unmatchedCheck: UnmatchedCallbackCheck;
+  /** R30 / OQ-381: the retention purge of provider callbacks (a platform job). */
+  readonly callbackPurge: CallbackPurge;
 } {
   const tenancy = createTenancyQueries(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -455,6 +464,7 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
     residency: { membersForPreferenceBackfill: (i) => residency.membersForPreferenceBackfill(i) },
   });
   const opsSettings = new PgCommunicationsOpsSettings(deps.pool);
+  const platformCallbacks = new PgUnmatchedCallbackStore(deps.systemPool ?? deps.pool);
   const delivery = deliveryDepsOf(deps, { tenancy, residency, settings, consent, backfill, opsSettings });
   return {
     consent,
@@ -470,12 +480,15 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       clock: deps.clock,
       monitor: settings.monitor,
     }),
+    // R28 M1: re-match first (each tenant in its own transaction on ps_app), then alert what is still unmatched (ps_system).
     unmatchedCheck: new UnmatchedCallbackCheck({
-      unmatched: new PgUnmatchedCallbackStore(deps.pool),
+      uow: delivery.uow,
+      unmatched: platformCallbacks,
       settings: opsSettings,
       clock: deps.clock,
       monitor: settings.monitor,
     }),
+    callbackPurge: new CallbackPurge({ unmatched: platformCallbacks, clock: deps.clock }),
   };
 }
 
@@ -535,11 +548,12 @@ function deliveryDepsOf(
           return;
         }
         // R26 (OQ-371): a failed backfill job keeps its id (dead letter); the queue replaces it so the backfill runs again.
-        const q = deps.backfillQueue;
-        const add = q.addReplacingFailed ? q.addReplacingFailed.bind(q) : q.add.bind(q);
-        await add(PREFERENCE_BACKFILL_JOB, { slot: deps.clock.now().toISOString(), tenantId: t }, backfillJobIdOf(t), {
-          attempts: 5,
-        });
+        await deps.backfillQueue.addReplacingFailed(
+          PREFERENCE_BACKFILL_JOB,
+          { slot: deps.clock.now().toISOString(), tenantId: t },
+          backfillJobIdOf(t),
+          { attempts: 5 },
+        );
       },
     },
     monitor: c.settings.monitor,

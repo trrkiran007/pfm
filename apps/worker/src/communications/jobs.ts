@@ -1,4 +1,5 @@
 import type {
+  CallbackPurge,
   DispatchService,
   PreferenceBackfill,
   UnmatchedCallbackCheck,
@@ -28,6 +29,9 @@ const USAGE_CHECK_EVERY_MS = 24 * 3_600_000;
 /** I7 slice 4 (ADR-0018): the platform check of provider callbacks still unmatched after the stored grace period. */
 export const WEBHOOK_UNMATCHED_CHECK_JOB = 'communications.webhook-unmatched-check';
 const WEBHOOK_UNMATCHED_CHECK_EVERY_MS = 5 * 60_000;
+/** R30 / OQ-381: the daily purge of provider callbacks past their retention (unmatched 30 days after the alert, matched 90). */
+export const CALLBACK_PURGE_JOB = 'communications.callback-purge';
+const CALLBACK_PURGE_EVERY_MS = 24 * 3_600_000;
 
 export interface CommunicationsJobsConfig {
   readonly backfill: Pick<PreferenceBackfill, 'run'>;
@@ -40,6 +44,8 @@ export interface CommunicationsJobsConfig {
   /** I7 slice 4: the unmatched-callback check (omitted by compositions without webhooks). */
   readonly callbacks?: {
     readonly unmatched: Pick<UnmatchedCallbackCheck, 'run'>;
+    /** R30 / OQ-381: the daily retention purge (omitted by compositions that keep callbacks). */
+    readonly purge?: Pick<CallbackPurge, 'run'>;
   };
 }
 
@@ -62,8 +68,21 @@ export function communicationsScheduledJobs(cfg: CommunicationsJobsConfig): Sche
     },
   };
   // I7 slice 4 (ADR-0018): a system job (no tenant): the unmatched callbacks have none, and it reads no message row (definer).
+  const purge = cfg.callbacks?.purge;
   const callbackJobs: SystemJobDefinition[] = cfg.callbacks
     ? [
+        ...(purge
+          ? [
+              {
+                kind: 'system' as const,
+                name: CALLBACK_PURGE_JOB,
+                everyMs: CALLBACK_PURGE_EVERY_MS,
+                run: async () => {
+                  await purge.run();
+                },
+              },
+            ]
+          : []),
         {
           kind: 'system',
           name: WEBHOOK_UNMATCHED_CHECK_JOB,

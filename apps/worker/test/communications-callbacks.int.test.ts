@@ -12,7 +12,7 @@ import {
   PgCommunicationsDeliveryUnitOfWork,
   PgCommunicationsOpsSettings,
 } from '@propsquare/infrastructure-communications';
-import { UuidV7Generator, type ScheduleQueue } from '@propsquare/platform';
+import { UuidV7Generator, withRequestTransaction, type ScheduleQueue } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 import { createHash, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -337,38 +337,20 @@ describe('R28 M1 the platform job re-matches before it alerts (worker compositio
     const tenant = await backfilledTenant();
     const property = ids.next();
     const id = await sentEmail(h, tenant, property);
+    // The fake numbers its sends per instance (fake-email-1 again in each harness): a provider id of its own, as SES gives one.
     const [m] = (
       await db.superPool.query<{ provider_message_id: string }>(
-        `SELECT provider_message_id FROM communications.message WHERE id = $1`,
+        `UPDATE communications.message SET provider_message_id = 'ses-' || id WHERE id = $1 RETURNING provider_message_id`,
         [id],
       )
     ).rows;
-    await webhook({
-      valid: true,
-      kind: 'callbacks',
-      bodyHash: 'b'.repeat(64),
-      callbacks: [
-        {
-          provider: 'ses',
-          providerEventId: ids.next(),
-          clientReference: null,
-          providerMessageId: m!.provider_message_id,
-          status: 'delivered',
-          errorCode: null,
-          providerAt: now,
-        },
-      ],
-    }).receive('ses', { rawBody: Buffer.from('y'), headers: {} }, { requestId: 'r', ip: null, userAgent: null });
-    // As if it slipped past the lock: back to unmatched (the owner may, in a test only).
-    await db.superPool.query(
-      `UPDATE communications.provider_callback SET tenant_id = NULL, property_id = NULL, message_id = NULL, matched_at = NULL
-        WHERE provider_message_id = $1`,
-      [m!.provider_message_id],
+    // As if it slipped past the lock (or was stored before this fix): unmatched, for the provider id the message carries.
+    await withRequestTransaction(db.appPool, { tenantId: null }, ({ client }) =>
+      client.query(
+        `SELECT communications.record_unmatched_callback($1, 'ses', $2, NULL, $3, 'delivered', NULL, $4, repeat('b', 64), $4)`,
+        [ids.next(), `id:slip-${ids.next()}`, m!.provider_message_id, now],
+      ),
     );
-    await db.superPool.query(`DELETE FROM communications.outbox_event WHERE tenant_id = $1 AND type = $2`, [
-      tenant,
-      'communications.provider-callback.received.v1',
-    ]);
     const job = communicationsScheduledJobs({
       backfill: h.ports.backfill,
       callbacks: { unmatched: h.ports.unmatchedCheck, purge: h.ports.callbackPurge },

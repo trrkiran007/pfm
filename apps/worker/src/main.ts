@@ -171,6 +171,8 @@ async function main(): Promise<void> {
   const backfillQueue = new BullMqScheduleQueue(connection);
   const composition: WorkerDeps = {
     pool: appPool,
+    // R28 M1, R29 nit, OQ-381: the communications platform jobs call their definer functions on ps_system.
+    systemPool,
     backfillQueue,
     kek,
     ids: new UuidV7Generator(),
@@ -321,7 +323,8 @@ async function main(): Promise<void> {
             usage: ports.usageCheck,
           },
           // I7 slice 4 (ADR-0018): callbacks still unmatched after the stored grace period are alerted (webhook_unmatched).
-          callbacks: { unmatched: ports.unmatchedCheck },
+          // R28 M1: it re-matches first; R30 / OQ-381: the daily retention purge of callbacks.
+          callbacks: { unmatched: ports.unmatchedCheck, purge: ports.callbackPurge },
         });
       })(),
     ],
