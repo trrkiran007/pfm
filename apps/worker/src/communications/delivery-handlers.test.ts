@@ -69,6 +69,8 @@ describe('I7 slice 3 worker delivery consumers', () => {
       eventType: 'bookings.notification.requested.v1',
       tenantId: T,
       propertyId: P,
+      // A15 (R26 / OQ-371): the envelope's instant travels with the request, for the backfill-wait alert.
+      occurredAt: '2026-12-11T04:30:00.000Z',
       request: {
         templateKey: 'booking.confirmed',
         idempotencyKey: E,
