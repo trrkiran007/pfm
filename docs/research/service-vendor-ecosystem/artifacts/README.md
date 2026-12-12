@@ -30,13 +30,16 @@ They are built on **revision 2** of the [consolidated report](../01-consolidated
 
 The artifact writers checked the reviews against the code. Where the code disagrees with a review, the code wins:
 
+*Each source document affected (R2, R3, Tracks A, D, E, F and the earlier VX-04/05/06/10/12/14/15 drafts) now
+carries a correction notice at the top that points here, plus inline ⚠ markers on the affected rows.*
+
 | # | Item | Correction |
 |---|---|---|
 | C1 | R2-F08 cites `invoice_guard` in `0031:96-137` | It was last redefined in `0095_receivables_booking_invoice.sql`. R2's settlement-column allowlist leaves out `pdf_key`, which the worker writes after numbering; the fail-closed rewrite must allowlist it or invoice PDFs break (SV-07) |
 | C2 | R2 proposes new events `receivables.invoice.settled.v1` and `…reopened.v1` | `receivables.invoice.settlement-changed.v1` already exists (`packages/contracts/src/events/receivables.test.ts:24`). Permits consume that event, extended or as `.v2` (SV-04), rather than two new types |
 | C3 | Guard G1 as written blocks every import matching `/receivables/` | That would also block the Receivables **event contracts** that permits must consume. Scope G1 to `application-`/`infrastructure-receivables` packages and allow `packages/contracts` event schemas (SV-02) |
 | C4 | dependency-cruiser coverage | `.dependency-cruiser.cjs` does not scan `apps/**`, and two worker files import the receivables package root. Extend the scan before G2/G3 can hold (SV-02) |
-| C5 | Underscore event names (R2-F11) | They occur in VX-12, VX-14 and VX-15 of the earlier study (not VX-16/17), and in Track D (`permits.move.approved.v1`). Use kebab-case per segment |
+| C5 | Underscore event names (R2-F11) | They occurred in VX-12, VX-14 and VX-15 of the earlier study (not VX-16/17), its context map, schema deltas, stories and security model, and in Track D. **Fixed in place on 2026-12-13** (31 names, kebab-case per segment). The ADR-drafts README and SV-03 still quote the old names as before/after examples |
 | C6 | VX-10a ledger and advance-origin names | They would collide with the booking-deposit names in `0109` and `0111`. Use distinct `security_deposit_*` names (schema-deltas) |
 | C7 | Track E mess shape M2 (caterer as a collecting entity) | Superseded by revision 2: a vendor is never a collecting entity (R2-F02) |
 | C8 | Move-out dues check vs the essential-access rule | The rule covers **gate access only**. A dues check before a move-out NOC is a property permission, not access. State this in BR-VND rules |

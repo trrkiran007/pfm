@@ -15,6 +15,11 @@
   ADR of their own in R2's list. They are carried here as "pricing stays in Receivables" and in delta V9. A dedicated ADR
   is recommended at the BRD revision.
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../../../service-vendor-ecosystem/artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **C5:** event names fixed to kebab-case in place (the event-name regex rejects underscores).
+
 ## Context
 
 - An outlet lease is a lessee organisation on a unit, with term, lock-in, notice, renewal, an escalation calendar
@@ -50,9 +55,9 @@ Option B.
    agreement). Each state is a pure domain function with one test per legal and illegal transition (CLAUDE.md §12).
 2. **Leasing never posts.** It emits:
    - `leasing.agreement.activated.v1`
-   - `leasing.agreement.escalation_due.v1`
+   - `leasing.agreement.escalation-due.v1`
    - `leasing.agreement.renewed.v1`
-   - `leasing.agreement.notice_given.v1`
+   - `leasing.agreement.notice-given.v1`
    - `leasing.agreement.ended.v1`
    - `leasing.agreement.terminated.v1`
 

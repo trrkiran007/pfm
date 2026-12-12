@@ -1378,7 +1378,7 @@ Depends on none. ADR VX-12. Gaps HOSL-G05, HED-G26.
 As an **accountant**, I want a 5% escalation every 12 months to change the outlet's plan line on the effective date
 automatically, so that invoices follow the agreement.
 **§7:** BR-BIL-01, BR-BIL-03. Depends on VX-LSE-01, VX-RCV-04. ADR VX-12. Gaps HOSL-G05.
-- AC1 Given an escalation due 1 April, When the event `leasing.agreement.escalation_due.v1` is consumed, Then
+- AC1 Given an escalation due 1 April, When the event `leasing.agreement.escalation-due.v1` is consumed, Then
   Receivables writes an effective-dated plan assignment in its own transaction and records the inbox row.
 - AC2 Given the event delivered twice or out of order, When consumed, Then only one assignment exists.
 - AC3 [perm] Given the leasing context, When it tries to post an invoice, Then there is no such port (architecture test).
@@ -1871,7 +1871,7 @@ Depends on VX-MNT-03. ADR VX-15. Gaps HOSL-G16, CLN-G16.
 As a **warden**, I want a ticket marked "rechargeable" to create a draft damage invoice for the accountant, so that
 recovery is not forgotten and maintenance never posts money.
 **§7:** BR-MNY-03 (Receivables posts; maintenance only emits an event). Depends on VX-MNT-01. ADR VX-15. Gaps HED-G13.
-- AC1 Given a rechargeable ticket, When closed, Then `maintenance.ticket.recharge_requested.v1` is written to the outbox
+- AC1 Given a rechargeable ticket, When closed, Then `maintenance.ticket.recharge-requested.v1` is written to the outbox
   and Receivables creates a draft ad-hoc invoice (no number).
 - AC2 Given the event delivered twice, When consumed, Then one draft exists.
 - AC3 [perm] Given a technician, When they set the recharge amount, Then 403.

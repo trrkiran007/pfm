@@ -2,6 +2,11 @@
 
 2026-12-13 · research track, service-vendor ecosystem study · **descriptive, non-binding**
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **C7 / R2-F02:** mess shape **M2** and **FEL-G13** ("caterer as a second collecting entity") are superseded. A vendor is never a collecting entity; caterer split settlement is L7 (counsel-gated).
+
 > This report creates no requirement, ruling or decision. Binding sources keep their order: BRD §7 > owner rulings
 > (ADRs, `docs/OPEN_QUESTIONS.md`) > rest of the BRD > CLAUDE.md. The BRD puts **"Marketplace for third-party home
 > services"** out of MVP scope (BRD §3, "Out of scope for MVP"). Nothing here should be built before MVP launch.
@@ -264,7 +269,7 @@ of an existing context · **F3** new context · **F4** out of scope, integrate o
 | Shape | Who supplies food (tax view) | PropSquare model | Fit |
 |---|---|---|---|
 | M1 | Institution or PG operator supplies (caterer is its subcontractor) | Mess charge head on the resident's invoice; P pays the caterer outside PropSquare | **F0** (fixed), F2 for rebates and per-meal |
-| M2 | Caterer supplies directly to residents under its own GSTIN | Caterer is a second collecting entity on the same property, with its own series and gateway (CAP-10, VX-06) | **F2** (W1 foundation) |
+| M2 | Caterer supplies directly to residents under its own GSTIN | Caterer is a second collecting entity on the same property, with its own series and gateway (CAP-10, VX-06) | **F2** (W1 foundation) <br>**⚠ Superseded: C7 (vendor is never a collecting entity)** |
 | M3 | Caterer licence: caterer pays P a fee for kitchen and hall, collects from residents itself | EM-1 concession billing to the caterer; residents pay the caterer (off-platform) | **F1** (fixed fee), F2 (revenue share) |
 
 **Meal plans and rebates (link to HED-G14).**
@@ -364,7 +369,7 @@ Severity: **blocker** / **major** / **minor** for the wedge. Effort: S ≤ 0.5 T
 | FEL-G10 | **Event vendor panel** per amenity and category, booking vendor declaration, conditional levy add-on, compliance gate | F2 | major (CLB, large RES) | M | AMN-10 (R1) add-ons | FEL-G01 |
 | FEL-G11 | **Mess rebates** as rule-computed credit notes from approved leave (no reason text) | F2 | major (HST) | M | **HED-G14**; BIL-16 (R1) | CAP-07 adjustments |
 | FEL-G12 | **Per-meal metered import** (count only, never items or diet) | F2 | minor | M | **HED-G14**; BIL-18 (R2) | Import contract allowlist (§7) |
-| FEL-G13 | **Caterer as a second collecting entity** on one property | F2 | major (M2 mess, campus canteens) | (in W1) | CAP-10 / VX-06; H15 | Receivables foundation |
+| FEL-G13 | **Caterer as a second collecting entity** on one property | F2 | major (M2 mess, campus canteens) | (in W1) | CAP-10 / VX-06; H15 | Receivables foundation <br>**⚠ Superseded: C7** |
 | FEL-G14 | **Vendor-visit passes** (tutor, trainer, nurse, caterer staff) with recurring validity, never linked to a reason | F3 | major (child safety, events) | L | R2 visitor management; VX-15 `visitors` | FEL-G01; boundary rules (no health inference) |
 | FEL-G15 | **Children in vendor activities**: guardian-only enrolment, child as dependent, no tracking, roster export controls | F2 | blocker for child-facing classes | (in W2) | CAP-02, CAP-03; CH-01..CH-13 | Counsel (LG-04) |
 | FEL-G16 | **Interest-list audiences** (opt-in "yoga updates", "summer camp") instead of demographic targeting | F2 | minor | S–M | COM-04 targeting; consent ledger (VX-04) | CAP-03 |

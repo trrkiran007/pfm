@@ -13,6 +13,11 @@
 - Depends on: VX-02 (unit kind), VX-01 (`hasUnits` from the copy, used by the booking unit rule). Depended on by:
   E2E-V05 (guest house), E2E-V03 (MOB chamber series).
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../../../service-vendor-ecosystem/artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **C5:** event names fixed to kebab-case in place (the event-name regex rejects underscores).
+
 ## Context
 
 - `booking_exclusive_no_overlap` excludes on `blocked_during` (`infra/db/migrations/0022_bookings.sql:176-178`,
@@ -53,7 +58,7 @@
 4. **Inventory mode**: `property_registry.unit.inventory_mode ∈ {occupiable, bookable}` (default `occupiable`).
    - A night-model amenity may link a `unit_id` (registry reference, no FK). That unit must be `bookable`.
    - **Mode switch** is two-phase, owned by registry:
-     1. `occupiable → switching`. An event `property_registry.unit.inventory_mode_changed.v1` is published.
+     1. `occupiable → switching`. An event `property-registry.unit.inventory-mode-changed.v1` is published.
      2. Bookings and residency keep **local projections** of the mode, updated by that event. Each refuses new
         commitments on a unit not in its own mode, checked inside its own insert transaction.
      3. Registry calls `BookingsQueries.hasFutureCommitments(unitIds)` and

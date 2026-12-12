@@ -15,6 +15,12 @@
 - Depends on: VX-17 (vendor technicians, grant expiry, MFA), VX-16 (HIS/ERP inbound events, codes only), VX-02
   (node and unit kinds). Depended on by: E2E-V12, E2E-V13.
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../../../service-vendor-ecosystem/artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **Split by the service-vendor study (R2-F03, SV-03):** `maintenance` + `compliance` become **`estate-ops`**; the vendor directory moves to a new **`vendors`** context; `visitors` stays and owns worker person records.
+> - **C5:** event names fixed to kebab-case in place.
+
 ## Context
 
 - None of these contexts exists. Helpdesk and visitor management are R2, assets/PPM and vendor contracts are R3, and no
@@ -55,7 +61,7 @@ Option C.
 2. **`maintenance`**: ticket (`open → assigned → in_progress → resolved → closed`, plus `reopened` and `cancelled`),
    asset, PPM schedule and work order, technician assignment, SLA timers (injected clock), and a vendor directory.
    - **HIS- or ERP-sourced tickets carry codes only, never free text.**
-   - Rechargeable damage emits `maintenance.ticket.recharge_requested.v1`. Receivables **drafts** an ad-hoc invoice. It
+   - Rechargeable damage emits `maintenance.ticket.recharge-requested.v1`. Receivables **drafts** an ad-hoc invoice. It
      never posts from maintenance, and staff post it.
 3. **`visitors`**: pass (`issued → checked_in → checked_out | expired | revoked`) with host member or unit by UUID and
    authorised-pickup lists for schools.

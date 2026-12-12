@@ -15,6 +15,13 @@
 - Web sources are cited inline as `[n]` and listed in §11. Market and competitor figures are secondary sources and
   directional. Legal points are a reading of public summaries, **not legal advice**; each needs counsel (see §10).
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **Context:** `maintenance` is now **`estate-ops`** (R2-F03).
+> - **C5:** event names are kebab-case per segment (fixed in place).
+> - **C2:** permit activation consumes `receivables.invoice.settlement-changed.v1`, not a new settled event.
+
 ---
 
 ## 0. Summary
@@ -143,7 +150,7 @@ vendor directly; C→A→V through an aggregator; C→S society collects a fee o
 |---|---|---|
 | Same technician, two payers | The society's plumber also does private jobs for residents in the same visit | Directory entry shared; **the society must not be seen to endorse the private job**; payment for the private job never flows through society books |
 | Unit → common | A leak "in my bathroom" originates in the common shaft or the flat above | A ticket must be **re-classifiable** from in-unit (consumer pays) to common (society pays) or neighbour (unit-to-unit dispute), with history kept |
-| Common → unit (recharge) | A contractor engaged by a resident damages a common lift / corridor | Deduct from the renovation / move deposit, or raise an ad-hoc recharge invoice (VX-15 `maintenance.ticket.recharge_requested.v1` → Receivables drafts) |
+| Common → unit (recharge) | A contractor engaged by a resident damages a common lift / corridor | Deduct from the renovation / move deposit, or raise an ad-hoc recharge invoice (VX-15 `maintenance.ticket.recharge-requested.v1` → Receivables drafts) |
 | Shutdowns | Electrical or water shutdown requested by a private contractor | Society-controlled; notice to affected units through Communications |
 | Defects | During the 5-year RERA period, a unit defect may be the developer's, the society's, or the occupant's | Classification is a dispute surface; evidence (photos, dates) matters |
 
@@ -214,7 +221,7 @@ Evidence uses file paths and requirement IDs. Status per the branch `i7-communic
 | Worker passes and goods gate pass | **F3** | Visitor management is R2 (BRD §3 R2); VX-15 proposes `visitors` context with `pass` state machine | Goods-out pass needs "linked to an approved permit / dues clear" check. |
 | Renovation / interior permit aggregate | **F3** (in `maintenance` or a small `permits` module) | Not in BRD; VX-15 `maintenance` holds work permits for estate ops (CAP-16) | State machine: `requested → approved → active → completed → inspected → closed`, plus `rejected`, `suspended`, `cancelled`. |
 | Completion inspection checklist with photos | **F3** | Document store is R2; signed upload links exist as a pattern (API-07, `@aws-sdk/client-s3`) | Evidence files via UUID keys and signed URLs (CLAUDE.md §7). |
-| Damage recharge beyond the deposit | **F0** (ad-hoc invoice) / F2 (from a ticket) | I4 ad-hoc invoices; VX-15 `maintenance.ticket.recharge_requested.v1` → Receivables **drafts** | Never posted by maintenance; staff post (BR-MNY-03). |
+| Damage recharge beyond the deposit | **F0** (ad-hoc invoice) / F2 (from a ticket) | I4 ad-hoc invoices; VX-15 `maintenance.ticket.recharge-requested.v1` → Receivables **drafts** | Never posted by maintenance; staff post (BR-MNY-03). |
 | Notifications (permit approved, lift slot tomorrow, deposit released) | **F0–F1** | I7 Communications: templates as data, WhatsApp / email / in-app, quiet hours (`0113`–`0117`) | New templates only. |
 | Approved-vendor directory with documents and expiry | **F3** (R2 vendor directory) | BRD R2 "staff and vendor directory"; VX-15 places it in `maintenance` | Expiry reminders like VX-15 compliance items. |
 | Vendor technician login (multi-society) | **F2** in identity | VX-17 vendor grants with mandatory `expires_at`, MFA for 2+ tenants, platform suspend; security model T17 | Not needed for M1 (vendor never logs in). |

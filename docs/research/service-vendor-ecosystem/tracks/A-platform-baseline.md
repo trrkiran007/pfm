@@ -5,6 +5,11 @@
 > Nothing here changes scope. It reuses the vertical-expansion study (`docs/research/vertical-expansion/`, "VX") and does
 > not repeat it. Gap IDs are `VBL-Gnn`.
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **R2-F03 / R2-F04:** the final map has four new contexts (`vendors` with a procurement module, `estate-ops`, `visitors`, `integrations`). `visitors.pass_holder`, not `vendors`, owns the worker person record.
+
 **Study question.** How should PropSquare support the service vendors and providers that consumers (residents, members,
 lessees, students, attendants, staff) and operators (property managers, front desk, associations, institutions) rely on.
 Examples: ISP, DTH, laundry, milk, flowers, LPG and piped gas, courier, car cleaning, painters, handymen, repair

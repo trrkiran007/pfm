@@ -16,6 +16,11 @@
   configuration/template only, **F2** extension of an existing context, **F3** needs a new context, **F4** out of
   product scope (integrate or partner).
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **R2-F03:** `maintenance` and `compliance` are merged into **`estate-ops`**; `procurement` is a module of **`vendors`**.
+
 ## 0. Summary
 
 **Verdict.** PropSquare today has almost nothing for facility-side vendors, and that is by design: the BRD defers

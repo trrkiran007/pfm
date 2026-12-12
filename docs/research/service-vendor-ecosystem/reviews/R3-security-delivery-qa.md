@@ -3,6 +3,12 @@
 **2026-12-13** · reviewer seats: Security and privacy (CISO / DPO), Delivery (engineering manager), QA lead,
 Operations and support (SRE, support lead) · **non-binding**
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **Context names:** read `maintenance` and `compliance` as **`estate-ops`**, and `procurement` as a module of **`vendors`** (03, R2-F03). Effort figures are per offer and stand.
+> - **C10:** pass tokens are random and stored hashed by default; signed offline tokens only if V9 allows offline.
+
 > This review comments on research. It creates no requirement, ruling or decision. Legal statements (DPDP Act and
 > Rules, Aadhaar Act, IT Rules, POCSO, CERT-In) are review-level recall and **must be confirmed by counsel**, bundled
 > with LG-01 and LG-04 as the report already proposes. Retention periods below are suggestions for the owner and

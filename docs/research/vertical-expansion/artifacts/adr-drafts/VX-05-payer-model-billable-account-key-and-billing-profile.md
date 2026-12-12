@@ -16,6 +16,11 @@
   - OQ-78 extended to beneficiary and payer names (R3-F06).
 - Depends on: VX-06 (route), VX-03 (W2 part). Depended on by: VX-09, VX-10, VX-11 (recipient GSTIN), VX-12.
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../../../service-vendor-ecosystem/artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **R2-F07:** a vendor is a `billable_account` party kind of its own (`vendor_id`, `num_nonnulls(...) = 1`), **not** an organisation member (SV-07).
+
 ## Context
 
 - `billable_account` is exactly one unit **xor** one member: `CHECK ((unit_id IS NULL) <> (member_id IS NULL))`

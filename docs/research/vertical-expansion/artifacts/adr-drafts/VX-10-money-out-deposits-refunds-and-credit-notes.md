@@ -16,6 +16,11 @@
 - Depends on: VX-05 (account per route), VX-08 (series FY), VX-11 (document kinds). Depended on by: VX-12 (lease
   deposits), the hostel wedge (stay deposit), E2E-V02.
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../../../service-vendor-ecosystem/artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **C6:** the new `deposit_held` / release names would clash with booking-deposit names in `0109` and `0111`; use distinct `security_deposit_*` names. The service-vendor study also carves out **VX-10a** (deposit liability only, no refund, no D13) for permits.
+
 ## Context
 
 - Accounts hold two caches today: `balance` (dues) and `advance_balance` (unapplied credit), never netted

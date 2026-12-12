@@ -15,6 +15,11 @@
   route. ADR-0015's OQ-67 and OQ-86 rules are re-scoped per route.
 - Depends on: none, but it is co-designed with VX-05 and VX-07. Depended on by: VX-05, VX-09, VX-11, VX-12, VX-18.
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../../../service-vendor-ecosystem/artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **R2-F02:** add `collecting_entity.relationship_code`; a vendor is **never** a collecting entity (SV-02 guard G6, SV-07).
+
 ## Context
 
 - One live entity per property at any date: `EXCLUDE USING gist (tenant_id WITH =, property_id WITH =,

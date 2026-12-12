@@ -12,6 +12,11 @@
 - Depends on: VX-03 (subject and giver are members). Depended on by: the school and hostel templates, and
   communications send rules.
 
+> **Correction notice (2026-12-13).** Some recommendations here were checked against the code later and
+> corrected. Where this file and the [corrections table](../../../service-vendor-ecosystem/artifacts/README.md#corrections-found-while-writing-the-artifacts) disagree, the corrections table wins:
+>
+> - **SV-12:** add a separate `promotional` consent purpose for third-party/vendor promotions.
+
 ## Context
 
 - There is no consent table anywhere (doc 04 G3; Track A §1.7). Identity holds only platform-account facts.
