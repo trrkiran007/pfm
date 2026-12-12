@@ -28,12 +28,18 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Daily usage alert check (BR-COM-06, OQ-365).
 - Notices name the account by unit code, or member number when there is no unit (COM-05, OQ-369).
 
+### Added (I7 slice 4: provider status webhooks)
+- `POST /api/v1/webhooks/messaging/{provider}` for SES (through SNS) and Touchbaze delivery status: signature-verified, rate-limited per source, stored and applied once; messages move to delivered, read or failed (COM-07, OQ-375, OQ-376, OQ-378, OQ-379, OQ-383).
+- Callbacks that arrive before their message is known are matched later or alerted after a grace period, and purged after 30 days (unmatched) or 90 days (processed) (NFR-13, OQ-381).
+- Ops alert when a tenant's notices wait on the preference backfill for more than 30 minutes (OQ-371).
+
 ### Changed (I7 slice 2)
 - A property's `notificationTypes` can no longer be set through `PATCH /properties/{id}/settings` (400); types follow the template and plan (OQ-364).
 
 ### Changed (I7 slice 3)
 - The receipt and copy `deliveryOutcome` of `sent` now means the notice was handed to Communications; see the delivery log for each channel (RCT-07).
 - The worker refuses to start outside development and test unless the email and WhatsApp providers are set explicitly (`none` is allowed).
+- Outside development and test the API refuses to start when a messaging webhook provider is unset, a Touchbaze webhook secret is shorter than 32 bytes, TLS certificate checks are disabled, or the SES region is malformed (OQ-377).
 
 ### Fixed (I7 slice 3)
 - The deposit-forfeited notice and, without a deposit decision, the deposit-released notice failed to render (OQ-370).
