@@ -248,17 +248,27 @@ export class RecordedWhatsAppConsent implements WhatsAppConsentQuery {
 
   /**
    * R25 m1: the users (of those given) with a recorded consent, their member consent in the property included, in one consent
-   * read. Residency publishes no batched member-of-user query, so each user's member is read through memberIdForUser first.
+   * read. R27 (OQ-374): the members of all users are read in one batched residency read (memberIdsForUsers); a composition that
+   * binds only the single read falls back to it per user.
    */
   async consentedUsers(tenantId: string, userIds: readonly string[], propertyId: string | null): Promise<Set<string>> {
     const unique = [...new Set(userIds)];
     if (unique.length === 0) return new Set();
     const memberOf = new Map<string, string>();
-    if (propertyId)
-      for (const userId of unique) {
-        const memberId = await this.d.members.memberIdForUser({ tenantId, propertyId, userId });
-        if (memberId) memberOf.set(memberId, userId);
-      }
+    if (propertyId) {
+      const batched = this.d.members.memberIdsForUsers;
+      if (batched) {
+        const found = await batched.call(this.d.members, { tenantId, propertyId, userIds: unique });
+        for (const userId of unique) {
+          const memberId = found.get(userId);
+          if (memberId) memberOf.set(memberId, userId);
+        }
+      } else
+        for (const userId of unique) {
+          const memberId = await this.d.members.memberIdForUser({ tenantId, propertyId, userId });
+          if (memberId) memberOf.set(memberId, userId);
+        }
+    }
     const recipients: RecipientRef[] = [
       ...unique.map((id) => ({ kind: 'user' as const, id })),
       ...[...memberOf.keys()].map((id) => ({ kind: 'member' as const, id })),

@@ -1,5 +1,6 @@
 import type { OutboxEvent, RequestMeta } from '@propsquare/application-kernel';
 import type { CallbackProvider, NormalizedCallback } from '@propsquare/domain-communications';
+import type { Uuid } from '@propsquare/shared-kernel';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   BACKFILL_WAIT_ALERT,
@@ -97,7 +98,7 @@ function deps(): MessagingWebhookDeps {
         return fn(tx(scope.tenantId!));
       },
     },
-    ids: { next: () => ID(++w.seq) },
+    ids: { next: () => ID(++w.seq) as Uuid },
     clock: { now: () => w.now },
     reader: {
       enabled: (p) => w.enabled.has(p),

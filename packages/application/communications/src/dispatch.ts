@@ -16,6 +16,7 @@ import {
   type MessageCancelReason,
   type MessageStatus,
 } from '@propsquare/domain-communications';
+import { applyWaitingCallbacks } from './callbacks';
 import type { CommunicationsDeliveryTx, DeliveryDeps, MessageRow, SendAttemptResult } from './delivery-ports';
 import { resolveNotices } from './notice-facts';
 import type { StoredWhatsAppMapping } from './ports';
@@ -181,6 +182,9 @@ export class DispatchService {
             code: null,
             at: after,
           });
+          // I7 slice 4 (ADR-0018 "Webhooks"): the callbacks that came before `sent` (waiting, or unmatched for the provider id
+          // recorded now) are applied right after it, as sent -> delivered and so on; metering stays the last statement.
+          await applyWaitingCallbacks(tx, this.d, row, result.providerMessageId, after);
           const metering = await meterAcceptedSend(tx, { tenantId, channel: row.channel, at: after }, limit, alertId);
           return { outcome: { status: 'sent', providerMessageId: result.providerMessageId }, metering };
         }

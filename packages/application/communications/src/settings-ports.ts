@@ -146,6 +146,16 @@ export interface PlanFactsQuery {
 /** Residency's `memberIdForUser`: the member a user is in a property (not archived), or null. */
 export interface MemberOfUserQuery {
   memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+  /**
+   * R27 (OQ-374): Residency's batched `memberIdsForUsers`: the member of each user in the property (the same choice as
+   * memberIdForUser), in one read. Optional on the port so that compositions binding only the single read still compile; every
+   * production composition binds it, and the consent check then reads all users at once.
+   */
+  memberIdsForUsers?(input: {
+    tenantId: string;
+    propertyId: string;
+    userIds: readonly string[];
+  }): Promise<ReadonlyMap<string, string>>;
 }
 
 /**

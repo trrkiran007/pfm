@@ -87,6 +87,8 @@ export const AppErrorCodes = {
   CHANNEL_NOT_IN_PLAN: 'CHANNEL_NOT_IN_PLAN',
   // I7 slice 2 fix (R14 m3): a consumer with no member in an active property has no preference matrix. 422.
   ACTIVE_PROPERTY_REQUIRED: 'ACTIVE_PROPERTY_REQUIRED',
+  // I7 slice 4 (COM-07, ADR-0018): a messaging provider callback whose signature does not verify. 401.
+  MESSAGING_WEBHOOK_SIGNATURE_INVALID: 'MESSAGING_WEBHOOK_SIGNATURE_INVALID',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -170,5 +172,7 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   // fall back to is a conflict with the stored state (R6 / OQ-348). TEMPLATE_NOT_APPROVED and WHATSAPP_CONSENT_REQUIRED stay 422.
   TEMPLATE_MERGE_FIELD_UNKNOWN: 400,
   TEMPLATE_DEFAULT_MISSING: 409,
+  // I7 slice 4 (ADR-0018 "Webhooks"): a provider callback without a valid signature is unauthenticated (no row is written).
+  MESSAGING_WEBHOOK_SIGNATURE_INVALID: 401,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

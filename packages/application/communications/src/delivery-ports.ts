@@ -18,6 +18,7 @@ import type {
   WhatsAppConsentQuery,
   WhatsAppMappingRepository,
 } from './ports';
+import type { CommunicationsOpsSettings, ProviderCallbackRepository } from './callback-ports';
 import type {
   CommunicationsMonitor,
   CommunicationsSettingsTx,
@@ -223,6 +224,8 @@ export interface CommunicationsDeliveryTx extends CommunicationsSettingsTx {
   readonly templates: NotificationTemplateRepository;
   readonly revisionTexts: TemplateRevisionReader;
   readonly whatsapp: WhatsAppMappingRepository;
+  /** I7 slice 4 (ADR-0018 "Webhooks"): the provider callbacks of the tenant in scope. */
+  readonly callbacks: ProviderCallbackRepository;
 }
 
 export interface CommunicationsDeliveryUnitOfWork {
@@ -361,6 +364,11 @@ export interface DeliveryDeps {
   readonly monitor: CommunicationsMonitor;
   /** The web origin of deep links. */
   readonly webBaseUrl: string;
+  /**
+   * I7 slice 4 (R26 / OQ-371): the stored operational thresholds (the backfill-wait alert). Absent in compositions that bind none:
+   * the defaults apply.
+   */
+  readonly opsSettings?: CommunicationsOpsSettings;
 }
 
 /** The API's view of the in-app centre and the delivery log. */

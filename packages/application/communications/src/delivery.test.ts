@@ -294,6 +294,7 @@ function txOf(tenantId: string): CommunicationsDeliveryTx {
         w.callbacks.push({ ...row, tenantId, processedAt: null, outcome: null });
         return true;
       },
+      get: async (id) => w.callbacks.find((c) => c.id === id && c.tenantId === tenantId) ?? null,
       lock: async (id) => w.callbacks.find((c) => c.id === id && c.tenantId === tenantId) ?? null,
       pendingOf: async (messageId) =>
         w.callbacks.filter((c) => c.tenantId === tenantId && c.messageId === messageId && c.processedAt === null),

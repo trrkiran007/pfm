@@ -11,6 +11,11 @@ export const CommunicationsEvents = {
    * channel and its hold (`notBefore`, null to send now). Ids and codes only.
    */
   MessageQueued: 'communications.message.queued.v1',
+  /**
+   * I7 slice 4 (COM-07, ADR-0018 "Webhooks"): a verified provider callback was stored and matched to a message of this tenant;
+   * the callback consumer applies it. Payload: the callback id and the message id. Ids only.
+   */
+  ProviderCallbackReceived: 'communications.provider-callback.received.v1',
 } as const;
 
 /** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */

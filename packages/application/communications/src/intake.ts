@@ -1,5 +1,8 @@
 import {
+  DEFAULT_BACKFILL_WAIT_ALERT_MINUTES,
   DEFAULT_PROPERTY_CHANNELS,
+  backfillWaitExceeded,
+  isOpsMinutes,
   NotificationTypes,
   candidateChannels,
   catalogueEntry,
@@ -17,6 +20,9 @@ import type { ChannelDecisionRecord, CommunicationsDeliveryTx, DeliveryDeps, Per
 import { personKey } from './delivery-ports';
 import { CommunicationsEvents } from './events';
 import type { PropertyMessagingFacts } from './ports';
+
+/** R26 (OQ-371): the ops alert of notices that waited on the tenant's preference backfill past the stored threshold. */
+export const BACKFILL_WAIT_ALERT = 'notification_backfill_wait';
 
 /** ADR-0006 inbox consumer names of the intake (stable: part of the dedupe key). */
 export const COMMUNICATIONS_INTAKE_CONSUMER = 'communications.intake';
@@ -43,6 +49,8 @@ export interface NoticeRequestInput {
     readonly unitId: string | null;
     readonly data: NoticeData;
   };
+  /** R26 (OQ-371): when the producer requested the notice (the envelope's `occurredAt`), for the backfill-wait alert. */
+  readonly occurredAt?: Date | string | null;
 }
 
 /**
@@ -168,6 +176,7 @@ export class IntakeService {
     // R15 / OQ-360, R25 M4: the marker before any resident preference is read; absent → the job is asked for and we defer.
     if (deciding && memberIds.length > 0 && !(await this.d.backfill.isDone(tenantId))) {
       await this.d.backfill.schedule(tenantId);
+      await this.alertLongWait(tenantId, input.occurredAt ?? null);
       throw new NoticeDeferred('preferences_backfill_pending');
     }
     const members =
@@ -303,6 +312,21 @@ export class IntakeService {
       await tx.inbox.record(consumer, input.eventId, tenantId);
       return out;
     });
+  }
+
+  /**
+   * R26 (OQ-371): a notice that has waited on the tenant's preference backfill longer than the stored threshold (default 30
+   * minutes) raises the ops alert `notification_backfill_wait` (tenant id only). The notice stays deferred, never dead-lettered.
+   */
+  private async alertLongWait(tenantId: string, occurredAt: Date | string | null): Promise<void> {
+    if (occurredAt === null) return;
+    const at = occurredAt instanceof Date ? occurredAt : new Date(occurredAt);
+    if (Number.isNaN(at.getTime())) return;
+    const stored = await this.d.opsSettings?.get().catch(() => null);
+    const minutes = isOpsMinutes(stored?.backfillWaitAlertMinutes)
+      ? stored.backfillWaitAlertMinutes
+      : DEFAULT_BACKFILL_WAIT_ALERT_MINUTES;
+    if (backfillWaitExceeded(at, this.d.clock.now(), minutes)) this.d.monitor.alert(BACKFILL_WAIT_ALERT, { tenantId });
   }
 
   /** OQ-349: the revision of the property's effective in-app template of the key at its current version (null without one). */
