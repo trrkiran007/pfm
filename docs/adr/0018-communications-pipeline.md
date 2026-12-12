@@ -238,30 +238,70 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   property whose notification types or channels apply) and expands a staff audience to the holders of tenant-wide grants only.
   Its delivery-log rows carry a null property, so no property's log lists them; the in-app centre shows them to their recipients.
 
-## Addendum C (2026-12-12, I7 slice 4, rulings R26 and R27): provider status webhooks
+## Addendum C (2026-12-12, I7 slice 4, rulings R26 and R27; amended 2026-12-13 by rulings R28 to R30): provider status webhooks
 
 - **Endpoint.** `POST /api/v1/webhooks/messaging/{provider}` (`ses`, `touchbaze`; any other value, or a provider not configured,
   is 404). The raw body is read, the signature is verified before anything is parsed or stored, and a bad signature is 401
-  `MESSAGING_WEBHOOK_SIGNATURE_INVALID`, counted and alerted (`messaging_webhook_verification_failed`) and rate limited per source.
-  A verified delivery is rate limited per provider, stored, and acknowledged at once; processing is asynchronous.
-- **SES through SNS.** Signature v1 (RSA-SHA1) and v2 (RSA-SHA256) over the SNS string to sign. The signing certificate is fetched
-  only from `https://sns.<region>.amazonaws.com/` (no redirects, timeout, size cap), cached, and must be within its validity, not
+  `MESSAGING_WEBHOOK_SIGNATURE_INVALID`, counted (`messaging_webhook_verification_failed`, provider and reason) and rate limited
+  per source. The per-source limit is looked at (without counting) before anything else, so a source past it gets 429 before any
+  certificate fetch (R28 M4). A verified delivery is rate limited per provider, stored, and acknowledged at once; processing is
+  asynchronous. An unreadable verified delivery is 400 and counted (`messaging_callback_unreadable`, per provider, R29 m2).
+- **SES through SNS.** Signature v2 (RSA-SHA256), and v1 (RSA-SHA1) only where `SES_SNS_ACCEPT_SIGNATURE_V1` allows it: unset, v1
+  is accepted in development and test and refused elsewhere (R30 / OQ-377). The region must have an AWS region shape. The signing
+  certificate is fetched only from `https://sns.<region>.amazonaws.com/` (no redirects, timeout, size cap), cached (bounded), a
+  failed fetch remembered per URL for 5 minutes (R28 M4), and must be within its validity, not
   a CA, with CN `sns.amazonaws.com`, and chain to the configured trust anchors when anchors are set. The topic must be the
   configured topic, and a message older than the configured maximum age (default 1 hour) or more than 5 minutes in the future is
   refused. A subscription confirmation is confirmed through the same pinned host.
-- **Touchbaze.** HMAC of the raw body with the configured secret, compared in constant time. The header name and algorithm are
-  settings until Touchbaze confirms its scheme (R24 conditions still hold).
+- **Touchbaze.** HMAC of the raw body with the configured secret, or with `TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS` during a rotation,
+  each compared in constant time (R29 m6, R30 / OQ-378). The header name and algorithm are settings until Touchbaze confirms its
+  scheme (R24 conditions still hold); when it does, a signed timestamp or nonce with a replay window is required before launch
+  (OQ-378). At most 100 events per delivery (more is unreadable, R29 m7). A batch item without a provider event id is keyed by the
+  body hash and its index, so every item is stored (R28 M3). The failure code comes only from `errorCode`, kept as
+  `touchbaze_<token>` when it is a short token (`[A-Za-z0-9_.-]{1,40}`, no run of 4 or more digits), else `touchbaze_failed`; the
+  free-text `reason` is never read (R28 M2).
 - **Configuration fails closed.** Outside development and test, a chosen provider without its webhook secret, region or topic
-  stops the API at start.
+  stops the API at start; so do an unset or `fake` provider (`none` is a valid choice, R29 m5), a Touchbaze secret or previous
+  secret under 32 bytes (R29 m6) and `NODE_TLS_REJECT_UNAUTHORIZED=0` (R30 / OQ-377). A region of the wrong shape stops it in every
+  environment.
 - **No PII stored.** A callback row keeps the provider, the event key (provider event id, else the body hash), the message id it
   matched, the normalised status, a provider error code and the provider instant. Addresses, bodies and raw payloads are not kept.
 - **Tenant lookup.** The webhook has no tenant. A `SECURITY DEFINER` function owned by `ps_migrator` resolves the message from the
   echoed reference (our message id) or a unique provider message id through `communications.message_ref`, a lookup table kept by
-  a trigger on `message`; `ps_app` can only select from it under RLS and only execute the functions. `message` itself gains no new
-  policy.
+  a trigger on `message` (on insert, and on update only when the provider id changes, R29 m9). The precedent is migration 0014's
+  join-code lookup (R30 / OQ-382). `message_ref` has an owner policy only: `ps_app` reads no row of it with or without a tenant
+  (covered by the isolation suite) and only executes the functions. `message` itself gains no new policy. The function answers the
+  tenant, property and message id: the message id is needed to store the matched callback, so it is returned (R29 m1, the
+  alternative of returning tenant and property only was not taken).
 - **Unmatched callbacks** are stored with a null tenant, re-matched in dispatch transaction 2 when the provider id is recorded, and
   alerted once (`webhook_unmatched`) after the grace period by the platform job `communications.webhook-unmatched-check` every
-  5 minutes.
+  5 minutes. R28 M1: the webhook's lookup and unmatched record are one tenantless transaction under
+  `pg_advisory_xact_lock(hashtext(provider || ':' || provider_message_id))`, and transaction 2 takes the same lock before its
+  re-match, so whichever comes second sees what the first committed. The platform job first re-matches what slipped through
+  (`rematch_candidates`: unmatched callbacks whose provider id now names exactly one message), each tenant in its own transaction
+  with the `provider-callback.received.v1` event, and alerts only what is still unmatched.
+- **Untracked sends (R28 M5).** A send without a message (a template test) carries the reference prefix `untracked-` (both
+  channels) and, on SES, the tag `ps_kind=untracked`. Its callbacks are skipped and counted (`messaging_callback_untracked`), never
+  stored and never alerted as unmatched.
+- **Open and click (R30 / OQ-376).** SES Open and Click count as `read` only when `SES_OPEN_CLICK_TRACKING` is true; the launch
+  default is off and those events are ignored.
+- **Failed is terminal (R30 / OQ-379).** When dispatch moves a message `queued → failed`, callbacks waiting for it are closed as
+  `unchanged` in the same transaction; if any of them reported sent, delivered or read, `message_failed_but_reported_delivered` is
+  alerted (ids and channel only). A refused move is recorded `unchanged` (R29 m8). SES complaints are counted per tenant
+  (`email_complaint`, R30 / OQ-375).
+- **Platform functions and roles (R29 nit).** `alert_unmatched_callbacks`, `rematch_candidates` and `purge_provider_callbacks` are
+  executable by `ps_system` only (the worker's cross-tenant role, which only enumerates and fans out), definer with a pinned
+  `search_path`; `ps_app` keeps `callback_scope`, `record_unmatched_callback`, `match_unmatched_callbacks` and `ops_thresholds`.
+- **Retention (R30 / OQ-381).** The daily platform job `communications.callback-purge` deletes unmatched callbacks 30 days after
+  their alert and matched ones 90 days after processing (or matching, if never processed), through a definer function with owner
+  policies for SELECT and DELETE only.
+- **Alerting by rate (R29 m3).** A 401 is counted, never alerted per request. The alerts `messaging_webhook_verification_failed`,
+  `messaging_callback_unreadable` and `email_complaint` are rate rules on those counters in the monitoring system; their thresholds
+  are monitoring configuration, and there is no thresholds API in MVP (R30 / OQ-380). The backfill-wait alert is raised once per
+  tenant per threshold window by each worker process (R29 m4).
+- **Migrations on existing data (R29 M22).** Tests can migrate through a given migration, write data as it was then, and apply the
+  rest (`runMigrations({ through })`, `startDbAt`); 0124's `message_ref` backfill is tested that way. Migration 0125 holds the
+  fixes above; 0124 is not edited.
 - **Stored operations thresholds.** The unmatched grace (default 15 minutes) and the backfill-wait alert (default 30 minutes, R26)
   are rows of the platform singleton `communications.ops_setting`, read through a definer function; they are not constants.
 - **Processing.** The webhook writes `communications.provider-callback.received.v1` (ids only) in the transaction that stores a
