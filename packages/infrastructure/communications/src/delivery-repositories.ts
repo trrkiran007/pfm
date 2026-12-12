@@ -20,6 +20,7 @@ import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type { ChannelKind, MessageStatus, NoticeData, NotificationType } from '@propsquare/domain-communications';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import { checkedCursor, withRequestTransaction, type CursorKind, type PoolClient } from '@propsquare/platform';
+import { PgProviderCallbackRepository } from './callback-repositories';
 import { DrizzleNotificationTemplateRepository, DrizzleWhatsAppMappingRepository } from './repositories';
 import { communicationsSettingsTx } from './settings-repositories';
 import type { CommunicationsInfraDeps } from './unit-of-work';
@@ -529,6 +530,7 @@ export class PgCommunicationsDeliveryUnitOfWork implements CommunicationsDeliver
         templates: new DrizzleNotificationTemplateRepository(db, propertyId, actor, this.d.clock),
         revisionTexts: new PgTemplateRevisionReader(client),
         whatsapp: new DrizzleWhatsAppMappingRepository(db, actor),
+        callbacks: new PgProviderCallbackRepository(client, tenantId, now),
       }),
     );
   }

@@ -50,6 +50,7 @@ const PROPERTY_B = ids.next();
 const MEMBER_A = ids.next();
 const MEMBER_B = ids.next();
 const INVOICE = ids.next();
+const UNIT = ids.next();
 const ADDRESS = 'synthetic.callback.resident@example.test';
 const MOBILE = '+919800012345';
 const ALL_TYPES = ['invoice_posted', 'payment_received', 'booking_confirmed', 'staff_operational'];
@@ -96,14 +97,14 @@ function deps(): DeliveryDeps {
                 totalMinor: '100000',
                 balanceMinor: '100000',
                 dueDate: '2026-12-20',
-                unitId: null,
+                unitId: UNIT,
               },
             ]
           : [],
       receipts: async () => [],
       payments: async () => [],
       bookings: async () => [],
-      unitCodes: async () => new Map(),
+      unitCodes: async (_t, _p, list) => new Map(list.includes(UNIT) ? [[UNIT, 'A-101'] as const] : []),
       tenantName: async () => 'Synthetic Estates',
     },
     email,
@@ -217,7 +218,7 @@ async function processAll(tenantId = TENANT_A, parallel = false) {
 const movesOf = async (id: string) =>
   (
     await superRows<{ m: string }>(
-      `SELECT coalesce(from_status, 'null') || '->' || to_status AS m FROM communications.message_event WHERE message_id = $1 ORDER BY at, created_at, id`,
+      `SELECT coalesce(from_status, 'null') || '->' || to_status AS m FROM communications.message_event WHERE message_id = $1 ORDER BY at, array_position(ARRAY['queued', 'sent', 'delivered', 'read', 'failed', 'cancelled'], to_status)`,
       [id],
     )
   ).map((r) => r.m);
@@ -241,19 +242,22 @@ describe('ADR-0018 / ADR-0016 migration 0124: the callback projection, its funct
   it('NFR-08: RLS is enabled and forced; the tenant and property policies, plus the owner policies of the definer functions', async () => {
     const rows = await superRows<{ relname: string; on: boolean; forced: boolean }>(
       `SELECT relname, relrowsecurity AS on, relforcerowsecurity AS forced FROM pg_class
-        WHERE relnamespace = 'communications'::regnamespace AND relname IN ('provider_callback', 'ops_setting') ORDER BY 1`,
+        WHERE relnamespace = 'communications'::regnamespace AND relname IN ('provider_callback', 'ops_setting', 'message_ref') ORDER BY 1`,
     );
     expect(rows.map((r) => [r.relname, r.on, r.forced])).toEqual([
+      ['message_ref', true, true],
       ['ops_setting', true, true],
       ['provider_callback', true, true],
     ]);
     const policies = await superRows<{ p: string; roles: string }>(
       `SELECT tablename || '.' || policyname AS p, roles::text AS roles FROM pg_policies
-        WHERE schemaname = 'communications' AND tablename IN ('provider_callback', 'ops_setting')
-           OR (schemaname = 'communications' AND tablename = 'message' AND policyname = 'callback_scope_owner') ORDER BY 1`,
+        WHERE schemaname = 'communications' AND tablename IN ('provider_callback', 'ops_setting', 'message_ref', 'message')
+        ORDER BY 1`,
     );
     expect(policies).toEqual([
-      { p: 'message.callback_scope_owner', roles: '{ps_migrator}' },
+      { p: 'message.property_scope', roles: '{public}' },
+      { p: 'message.tenant_isolation', roles: '{public}' },
+      { p: 'message_ref.message_ref_owner', roles: '{ps_migrator}' },
       { p: 'ops_setting.ops_setting_owner', roles: '{ps_migrator}' },
       { p: 'ops_setting.platform_update', roles: '{public}' },
       { p: 'ops_setting.tenant_read', roles: '{public}' },
@@ -301,9 +305,10 @@ describe('ADR-0018 / ADR-0016 migration 0124: the callback projection, its funct
     expect(
       await superRows(
         `SELECT grantee || ':' || table_name || ':' || privilege_type AS g FROM information_schema.role_table_grants
-          WHERE table_schema = 'communications' AND table_name IN ('provider_callback', 'ops_setting')
+          WHERE table_schema = 'communications' AND table_name IN ('provider_callback', 'ops_setting', 'message_ref')
             AND (grantee IN ('ps_readonly', 'ps_system') OR (grantee = 'ps_app' AND privilege_type = 'DELETE')
-                 OR (grantee = 'ps_app' AND table_name = 'ops_setting' AND privilege_type = 'INSERT'))`,
+                 OR (grantee = 'ps_app' AND table_name = 'ops_setting' AND privilege_type = 'INSERT')
+                 OR (grantee = 'ps_app' AND table_name = 'message_ref' AND privilege_type IN ('INSERT', 'UPDATE')))`,
       ),
     ).toEqual([]);
     const fns = await superRows<{
@@ -351,6 +356,16 @@ describe('ADR-0018 the tenant lookup is the SECURITY DEFINER function only', () 
       async ({ client }) => (await client.query(`SELECT id FROM communications.message`)).rows,
     );
     expect(tenantless).toEqual([]);
+    // The lookup table holds the row, yet the runtime role reads none of it, with or without a tenant (owner policy only).
+    for (const tenantId of [null, TENANT_A]) {
+      const refs = await withRequestTransaction(
+        db.appPool,
+        { tenantId },
+        async ({ client }) => (await client.query(`SELECT id FROM communications.message_ref`)).rows,
+      );
+      expect(refs, String(tenantId)).toEqual([]);
+    }
+    expect(await superRows(`SELECT id FROM communications.message_ref WHERE id = $1`, [id])).toEqual([{ id }]);
     const r = new PgCallbackScopeResolver(db.appPool);
     const expected = { tenantId: TENANT_A, propertyId: PROPERTY_A, messageId: id };
     expect(await r.resolve({ provider: 'ses', clientReference: id, providerMessageId: null })).toEqual(expected);
