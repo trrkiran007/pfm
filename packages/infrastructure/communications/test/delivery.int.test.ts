@@ -815,9 +815,26 @@ describe('R25 M2 the limiter wait ends before the lease (dispatch on PostgreSQL)
       first,
       new Date(t0.getTime() + 10 * 60_000),
     ]);
-    now = new Date(t0.getTime() + 61_000);
+    // The second message was written at t0 on the test clock; past the stranded threshold (120 s) and its lease, the sweep
+    // takes it over (a first attempt is swept only once stranded).
+    await db.superPool.query(`UPDATE communications.message SET created_at = $2 WHERE id = $1`, [second, t0]);
+    // Queued messages other tests of the file left behind are out of this sweep's reach (it dispatches in order, one at a time).
+    await db.superPool.query(
+      `UPDATE communications.message SET not_before = $3
+        WHERE tenant_id = $1 AND status = 'queued' AND NOT (id = ANY($2::uuid[]))`,
+      [TENANT_A, [first, second], new Date(t0.getTime() + 24 * 3_600_000)],
+    );
+    now = new Date(t0.getTime() + 121_000);
     const swept = d.sweep(TENANT_A);
-    await new Promise((r) => setTimeout(r, 50));
+    // Deterministic order: release only once the sweep holds the second message under its own (new) lease.
+    for (let i = 0; i < 400; i += 1) {
+      const [row] = await superRows<{ claimed_until: Date | null }>(
+        `SELECT claimed_until FROM communications.message WHERE id = $1`,
+        [second],
+      );
+      if (row?.claimed_until && new Date(row.claimed_until).getTime() > now.getTime()) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
     release();
     expect(await one).toMatchObject({ status: 'sent' });
     expect(await two).toEqual({ status: 'superseded' });

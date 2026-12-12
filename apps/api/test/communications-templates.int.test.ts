@@ -221,7 +221,8 @@ describe('COM-05 POST .../preview', () => {
     const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'receivables.invoice.issued', 'email');
     const res = await h.post(`${base(w.alpha.p1)}/${def.id}/preview`, w.alpha.pm.accessToken, {});
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body.rendered).toMatchObject({ channel: 'email', subject: 'Invoice SR/2026-27/000042 for Flat A-101' });
+    // R22 / OQ-369 (A15): the default names the account by {{account.label}} (migration 0123), not {{term.unit}} {{unit.code}}.
+    expect(res.body.rendered).toMatchObject({ channel: 'email', subject: 'Invoice SR/2026-27/000042 for A-101' });
     expect(res.body.rendered.text).toContain('₹12,500.00');
     const draft = await h.post(`${base(w.alpha.p1)}/${def.id}/preview`, w.alpha.admin.accessToken, {
       subject: '<b>{{invoice.number}}</b>',
