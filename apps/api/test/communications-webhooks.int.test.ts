@@ -3,7 +3,7 @@ import {
   sesEvent,
   signSnsEnvelope,
   signTouchbaze,
-} from '@propsquare/infrastructure-communications';
+} from '@propsquare/infrastructure-communications/test-kit';
 import { createLogger, loadEnv } from '@propsquare/platform';
 import { generateKeyPairSync } from 'node:crypto';
 import { Writable } from 'node:stream';
@@ -29,13 +29,15 @@ const confirmed: string[] = [];
 const REGION = 'ap-south-1';
 const TOPIC = 'arn:aws:sns:ap-south-1:000000000000:synthetic-ses-events';
 const CERT_URL = `https://sns.${REGION}.amazonaws.com/SimpleNotificationService-synthetic.pem`;
-const SECRET = `synthetic-tb-secret-${Date.now().toString(36)}`;
+// R29 m6: at least 32 bytes (the production check in the fail-closed tests uses it too).
+const SECRET = `synthetic-tb-webhook-secret-${Date.now().toString(36)}-0000`;
 const ADDRESS = 'webhook.synthetic.resident@example.test';
 const MOBILE = '+919800077777';
 const DAY = 86_400_000;
 let authority: SyntheticAuthority;
 let leaf: ReturnType<SyntheticAuthority['issue']>;
 const certs = new Map<string, string>();
+const fetched: string[] = [];
 
 beforeAll(async () => {
   const now = new Date();
@@ -64,6 +66,7 @@ beforeAll(async () => {
     },
     snsCertificates: {
       pem: async (url) => {
+        fetched.push(url);
         const pem = certs.get(url);
         if (!pem) throw new Error('not found');
         return pem;
@@ -203,17 +206,20 @@ describe('COM-07 / ADR-0018 POST /webhooks/messaging/ses (SNS)', () => {
       'untrusted_certificate',
     ],
     ['a replayed (old) message', () => sns('{}', { at: new Date(Date.now() - 2 * 3600_000) }), 'stale_message'],
-  ])('NFR-13: %s is 401 MESSAGING_WEBHOOK_SIGNATURE_INVALID, no row, counted and alerted', async (_n, make, reason) => {
-    const before = await callbackCount();
-    const res = await post('ses', make());
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('MESSAGING_WEBHOOK_SIGNATURE_INVALID');
-    expect(await callbackCount()).toBe(before);
-    expect(failures()).toEqual([
-      { kind: 'count', name: 'messaging_webhook_verification_failed', attrs: { provider: 'ses', reason } },
-      { kind: 'alert', name: 'messaging_webhook_verification_failed', attrs: { provider: 'ses', reason } },
-    ]);
-  });
+  ])(
+    'NFR-13: %s is 401 MESSAGING_WEBHOOK_SIGNATURE_INVALID, no row, counted (the alert is a rate rule)',
+    async (_n, make, reason) => {
+      const before = await callbackCount();
+      const res = await post('ses', make());
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe('MESSAGING_WEBHOOK_SIGNATURE_INVALID');
+      expect(await callbackCount()).toBe(before);
+      // A15 (R29 m3): a 401 is counted; the alert is a rate rule on the counter, no longer one alert per request.
+      expect(failures()).toEqual([
+        { kind: 'count', name: 'messaging_webhook_verification_failed', attrs: { provider: 'ses', reason } },
+      ]);
+    },
+  );
 
   it('ADR-0018: an expired or a forged certificate is 401 (untrusted_certificate)', async () => {
     const now = Date.now();
@@ -227,11 +233,10 @@ describe('COM-07 / ADR-0018 POST /webhooks/messaging/ses (SNS)', () => {
     });
     certs.set(CERT_URL, forged.pem);
     expect((await post('ses', sns('{}', { key: forged.privateKey }))).status).toBe(401);
-    expect(failures().map((f) => f.attrs.reason)).toEqual([
-      'untrusted_certificate',
-      'untrusted_certificate',
-      'untrusted_certificate',
-      'untrusted_certificate',
+    // A15 (R29 m3): counted once per 401; the alert is a rate rule on the counter (no per-request alert).
+    expect(failures().map((f) => `${f.kind}:${f.attrs.reason}`)).toEqual([
+      'count:untrusted_certificate',
+      'count:untrusted_certificate',
     ]);
   });
 
@@ -287,17 +292,16 @@ describe('COM-15 / OQ-333 POST /webhooks/messaging/touchbaze', () => {
     expect(all).not.toContain(SECRET);
   });
 
-  it('NFR-13: a wrong or missing signature is 401, no row, counted and alerted (provider and reason only)', async () => {
+  it('NFR-13: a wrong or missing signature is 401, no row, counted (provider and reason only; the alert is a rate rule)', async () => {
     const body = JSON.stringify({ id: 'x', messageId: 'y', status: 'delivered' });
     const before = await callbackCount();
     expect((await post('touchbaze', body, { 'x-touchbaze-signature': signTouchbaze('wrong', body) })).status).toBe(401);
     expect((await post('touchbaze', body)).status).toBe(401);
     expect(await callbackCount()).toBe(before);
+    // A15 (R29 m3): counted, no per-request alert.
     expect(failures().map((f) => `${f.kind}:${f.attrs.provider}:${f.attrs.reason}`)).toEqual([
       'count:touchbaze:bad_signature',
-      'alert:touchbaze:bad_signature',
       'count:touchbaze:missing_signature',
-      'alert:touchbaze:missing_signature',
     ]);
   });
 });
@@ -369,6 +373,59 @@ describe('OQ-333 fail closed: outside development and test a chosen provider nee
     await expect(build({ MESSAGING_WHATSAPP_PROVIDER: 'touchbaze' })).rejects.toThrow(/TOUCHBAZE_WEBHOOK_SECRET/);
   });
 
+  it('R29 m5: outside development and test the providers are named explicitly (unset or fake refuses to start; none starts)', async () => {
+    await expect(build({})).rejects.toThrow(/MESSAGING_EMAIL_PROVIDER/);
+    await expect(build({ MESSAGING_EMAIL_PROVIDER: 'none' })).rejects.toThrow(/MESSAGING_WHATSAPP_PROVIDER/);
+    await expect(build({ MESSAGING_EMAIL_PROVIDER: 'fake', MESSAGING_WHATSAPP_PROVIDER: 'none' })).rejects.toThrow(
+      /fake/,
+    );
+    const none = await build({ MESSAGING_EMAIL_PROVIDER: 'none', MESSAGING_WHATSAPP_PROVIDER: 'none' });
+    expect(none.services.communications.webhooks).toBeDefined();
+  });
+
+  it('R29 m6 / R30 OQ-377: a short Touchbaze secret, or NODE_TLS_REJECT_UNAUTHORIZED=0, refuses to start', async () => {
+    const both = { MESSAGING_EMAIL_PROVIDER: 'none', MESSAGING_WHATSAPP_PROVIDER: 'touchbaze' };
+    await expect(build({ ...both, TOUCHBAZE_WEBHOOK_SECRET: 'short-synthetic' })).rejects.toThrow(/32 bytes/);
+    await expect(
+      build({ ...both, TOUCHBAZE_WEBHOOK_SECRET: SECRET, TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS: 'short-synthetic' }),
+    ).rejects.toThrow(/TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS/);
+    await expect(
+      build({ ...both, TOUCHBAZE_WEBHOOK_SECRET: SECRET, NODE_TLS_REJECT_UNAUTHORIZED: '0' }),
+    ).rejects.toThrow(/NODE_TLS_REJECT_UNAUTHORIZED/);
+  });
+
+  it('R30 / OQ-378: with TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS set, a body signed with either secret verifies (a rotation)', async () => {
+    const PREVIOUS = `synthetic-tb-previous-secret-${h.ids.next()}`;
+    const built = await build({
+      MESSAGING_EMAIL_PROVIDER: 'none',
+      MESSAGING_WHATSAPP_PROVIDER: 'touchbaze',
+      TOUCHBAZE_WEBHOOK_SECRET: SECRET,
+      TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS: PREVIOUS,
+    });
+    const body = JSON.stringify({ id: `tb-${h.ids.next()}`, messageId: `tb-${h.ids.next()}`, status: 'delivered' });
+    for (const secret of [SECRET, PREVIOUS, 'synthetic-neither-secret-of-thirty-two-bytes']) {
+      const r = await built.services.communications.webhooks.receive(
+        'touchbaze',
+        { rawBody: Buffer.from(body), headers: { 'x-touchbaze-signature': signTouchbaze(secret, body) } },
+        { requestId: h.ids.next(), ip: source(), userAgent: null },
+      );
+      expect(r.ok, secret === SECRET ? 'current' : secret === PREVIOUS ? 'previous' : 'neither').toBe(
+        secret !== 'synthetic-neither-secret-of-thirty-two-bytes',
+      );
+    }
+  });
+
+  it('ADR-0018: an SNS region that is not an AWS region shape refuses to start', async () => {
+    await expect(
+      build({
+        MESSAGING_EMAIL_PROVIDER: 'ses',
+        MESSAGING_WHATSAPP_PROVIDER: 'none',
+        SES_REGION: 'evil.s3',
+        SES_SNS_TOPIC_ARN: TOPIC,
+      }),
+    ).rejects.toThrow(/SES_SNS_REGION/);
+  });
+
   it('OQ-333: with the settings present it starts', async () => {
     const built = await build({
       MESSAGING_EMAIL_PROVIDER: 'ses',
@@ -378,5 +435,21 @@ describe('OQ-333 fail closed: outside development and test a chosen provider nee
       TOUCHBAZE_WEBHOOK_SECRET: SECRET,
     });
     expect(built.services.communications.webhooks).toBeDefined();
+  });
+});
+
+describe('R28 M4 the per-source limit is looked at before any certificate fetch', () => {
+  it('NFR-07: once a source has failed 60 times in the minute, its next delivery is 429 without fetching a certificate', async () => {
+    const from = '203.0.113.78';
+    const bad = JSON.stringify({ ...JSON.parse(sns('{}')), Signature: undefined });
+    for (let i = 0; i < 60; i++) expect((await post('ses', bad, {}, from)).status).toBe(401);
+    const unseen = `https://sns.${REGION}.amazonaws.com/SimpleNotificationService-unseen-${h.ids.next()}.pem`;
+    fetched.length = 0;
+    const res = await post('ses', sns('{}', { certUrl: unseen }), {}, from);
+    expect(res.status).toBe(429);
+    expect(fetched).toEqual([]);
+    // Another source is not limited: its delivery is verified (and fetches).
+    expect((await post('ses', sns('{}', { certUrl: unseen }))).status).toBe(401);
+    expect(fetched).toEqual([unseen]);
   });
 });
