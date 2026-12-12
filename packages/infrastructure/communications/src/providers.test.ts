@@ -142,6 +142,8 @@ async function smtpServer(
     let inData = false;
     let buf = '';
     let current = '';
+    // The adapter closes the socket right after QUIT without waiting for the goodbye; the reset that may follow is expected.
+    sock.on('error', () => undefined);
     sock.write('220 fake.smtp.test ready\r\n');
     sock.on('data', (chunk: string) => {
       buf += chunk;
