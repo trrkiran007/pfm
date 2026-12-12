@@ -22,8 +22,21 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Monthly notification usage per tenant with one alert at 100% of the plan; usage read for tenant admins (BR-COM-06, OQ-336, OQ-362).
 - Preferences seeded from member events, copied from the I2 email setting until a direct save, and backfilled for existing members (OQ-329, OQ-357, OQ-360, OQ-361); 422 `ACTIVE_PROPERTY_REQUIRED` (OQ-363).
 
+### Added (I7 slice 3: intake and delivery)
+- Notices from bookings, billing, payments and receipts go through Communications: recorded with the change that causes them, decided per channel, sent once with retries, and metered (COM-01, BR-COM-02, BR-COM-04, BR-COM-06, OQ-342).
+- Email by SES or SMTP and WhatsApp by Touchbaze (provisional request shape, OQ-367); in-app notification centre and staff delivery log with the new `notification_message` read permission (COM-07, COM-15, OQ-368).
+- Daily usage alert check (BR-COM-06, OQ-365).
+- Notices name the account by unit code, or member number when there is no unit (COM-05, OQ-369).
+
 ### Changed (I7 slice 2)
 - A property's `notificationTypes` can no longer be set through `PATCH /properties/{id}/settings` (400); types follow the template and plan (OQ-364).
+
+### Changed (I7 slice 3)
+- The receipt and copy `deliveryOutcome` of `sent` now means the notice was handed to Communications; see the delivery log for each channel (RCT-07).
+- The worker refuses to start outside development and test unless the email and WhatsApp providers are set explicitly (`none` is allowed).
+
+### Fixed (I7 slice 3)
+- The deposit-forfeited notice and, without a deposit decision, the deposit-released notice failed to render (OQ-370).
 
 ### Fixed (merged from main)
 - Booking pages ignore stale availability answers (OQ-356, BR-BKG-06); the RCT-07 concurrent copy-render test accepts the legitimate `current` answer (OQ-347).
