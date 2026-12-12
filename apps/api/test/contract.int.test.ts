@@ -358,7 +358,9 @@ describe('API-03 producer/consumer: real responses satisfy the contract schemas 
 
 describe('API-05 client version', () => {
   it('API-05: the version check applies to every versioned route and not to health', async () => {
-    expect([...VERSION_EXEMPT]).toEqual(['receiveRazorpayWebhook']);
+    // A15 (R12 / OQ-354, I5 webhook pattern; I7 slice 4): the messaging provider webhook is exempt as the payment webhook is (a
+    // provider sends no client version); the exact list gains it at the end.
+    expect([...VERSION_EXEMPT]).toEqual(['receiveRazorpayWebhook', 'receiveMessagingWebhook']);
     for (const r of V1_ROUTES.filter((x) => !VERSION_EXEMPT.has(x.operationId))) {
       const res = await h.req(r.method, fillPath(r.path), {
         headers: { 'x-client-version': '1.1.9' },

@@ -35,7 +35,10 @@ describe('COM-07 / COM-15 POST /webhooks/messaging/{provider} contract', () => {
       429: ['RATE_LIMITED'],
     });
     const op = (
-      generateOpenApiDocument().paths as Record<string, Record<string, { responses: Record<string, unknown> }>>
+      generateOpenApiDocument('0.0.0-test').paths as Record<
+        string,
+        Record<string, { responses: Record<string, unknown> }>
+      >
     )['/api/v1/webhooks/messaging/{provider}']?.post;
     expect(Object.keys(op?.responses ?? {}).sort()).toEqual(['200', '400', '401', '404', '413', '429']);
     expect(JSON.stringify(op)).toContain('MESSAGING_WEBHOOK_SIGNATURE_INVALID');
