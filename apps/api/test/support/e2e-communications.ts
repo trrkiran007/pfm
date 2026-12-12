@@ -1,5 +1,11 @@
 import { createBookingNoticeDisplayQueries } from '@propsquare/application-bookings';
-import { DispatchService, IntakeService, type DeliveryDeps } from '@propsquare/application-communications';
+import {
+  DispatchService,
+  InAppCentreService,
+  IntakeService,
+  type DeliveryDeps,
+  type InAppItemView,
+} from '@propsquare/application-communications';
 import {
   createStaffNameQueries,
   createStaffRecipientQueries,
@@ -60,7 +66,7 @@ export function communicationsPipeline(h: Harness) {
     staffNames: createStaffNameQueries(identity),
     staff: createStaffRecipientQueries(identity),
     // The journeys grant no WhatsApp consent (OQ-330: WhatsApp is off until granted).
-    consent: { hasConsent: async () => false },
+    consent: { hasConsent: async () => false, consentedUsers: async () => new Set<string>() },
     display: {
       invoices: (t, p, i) => receivableNotices.invoices(t, p, i),
       receipts: (t, p, i) => receivableNotices.receipts(t, p, i),
@@ -72,12 +78,27 @@ export function communicationsPipeline(h: Harness) {
     },
     email,
     whatsapp,
-    // R15: members created in these journeys have no stored preferences; the defaults apply.
-    backfill: { run: async () => undefined },
+    // R15 / R25 M4: members created in these journeys have no stored preferences; the tenant counts as backfilled (the defaults
+    // apply). The deferral on a missing marker is proven in the worker suite.
+    backfill: { isDone: async () => true, schedule: async () => undefined },
     monitor: { count: () => undefined, alert: () => undefined },
     webBaseUrl: 'http://localhost:3001',
   };
   const intake = new IntakeService(deps);
+  // R25 M1: the in-app centre as a member reads it (titles and bodies rendered on read); the caller is a stand-in user whose
+  // member is the one asked for (the journeys' members are imported without users).
+  const centreFor = (memberId: string) =>
+    new InAppCentreService({
+      uow: deps.uow,
+      denials: { recordDenied: async () => undefined },
+      clock: h.clock,
+      modules: { isEnabled: async () => true },
+      properties: deps.properties,
+      members: { ...deps.members, memberIdForUser: async () => memberId },
+      staffNames: deps.staffNames,
+      display: deps.display,
+      webBaseUrl: deps.webBaseUrl,
+    });
   const dispatch = new DispatchService(deps);
   const seen = new Set<string>();
   type Row = {
@@ -130,6 +151,64 @@ export function communicationsPipeline(h: Harness) {
         });
       }
     },
+    /** The in-app items of a member as the centre renders them (every page). */
+    async inAppOf(tenantId: string, propertyId: string, memberId: string): Promise<InAppItemView[]> {
+      const actor = {
+        userId: ids.next(),
+        sessionId: ids.next(),
+        isPlatformAdmin: false,
+        activeTenantId: tenantId,
+        activePropertyId: propertyId,
+        grants: [{ role: 'CONSUMER', tenantId, propertyId }],
+      } as unknown as Parameters<InAppCentreService['list']>[0];
+      const meta = { requestId: ids.next() } as unknown as Parameters<InAppCentreService['list']>[2];
+      const out: InAppItemView[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await centreFor(memberId).list(actor, { limit: 50, cursor }, meta);
+        if (!page.ok) throw new Error(`in-app list: ${page.error.code}`);
+        out.push(...page.value.items);
+        cursor = page.value.nextCursor ?? undefined;
+      } while (cursor);
+      return out;
+    },
+    /**
+     * R25 M1: per distinct member billed in `propertyId` for `templateKey`: the email messages sent and the in-app items with a
+     * title, as Communications decided and rendered them (E2E-02 notify).
+     */
+    async perMember(
+      tenantId: string,
+      propertyId: string,
+      templateKey: string,
+    ): Promise<Array<{ memberId: string; emailsSent: number; inAppTitled: number; inApp: number }>> {
+      const members = await sql<{ id: string }>(
+        h,
+        `SELECT DISTINCT recipient_id::text AS id FROM communications.notification n
+           JOIN LATERAL (SELECT substr(n.recipient_key, 8)::uuid AS recipient_id) r ON true
+          WHERE n.tenant_id = $1 AND n.property_id = $2 AND n.template_key = $3 AND n.recipient_key LIKE 'member:%'`,
+        [tenantId, propertyId, templateKey],
+      );
+      const emails = await sql<{ id: string; n: string }>(
+        h,
+        `SELECT recipient_id::text AS id, count(*)::text AS n FROM communications.message
+          WHERE tenant_id = $1 AND property_id = $2 AND template_key = $3 AND channel = 'email' AND status = 'sent'
+            AND recipient_kind = 'member'
+          GROUP BY recipient_id`,
+        [tenantId, propertyId, templateKey],
+      );
+      const sent = new Map(emails.map((e) => [e.id, Number(e.n)] as const));
+      const out = [];
+      for (const m of members) {
+        const items = (await this.inAppOf(tenantId, propertyId, m.id)).filter((i) => i.templateKey === templateKey);
+        out.push({
+          memberId: m.id,
+          emailsSent: sent.get(m.id) ?? 0,
+          inApp: items.length,
+          inAppTitled: items.filter((i) => i.title !== null && i.title.length > 0).length,
+        });
+      }
+      return out;
+    },
     /** Every external message (with its status) and in-app item of the tenant, with the request data (ids only). */
     async deliveries(tenantId: string): Promise<Delivered[]> {
       const rows = await sql<{ channel: string; template_key: string; status: string; data: Record<string, unknown> }>(
@@ -150,6 +229,60 @@ export function communicationsPipeline(h: Harness) {
         status: r.status,
         data: r.data,
       }));
+    },
+  };
+}
+
+/** A notice as Communications decided it: one per recipient of a request (ids and keys only). */
+export interface DecidedNotice {
+  readonly templateKey: string;
+  readonly memberId: string | null;
+  readonly data: Record<string, unknown>;
+}
+
+/**
+ * R25 M1 (A15 bridge removed): the notices a journey's producers requested after this log was created, as the real intake decided
+ * them. `sync()` runs the Communications pipeline (intake and dispatch to the fake providers) for every tenant with a new
+ * request in `schema`'s outbox, then refills `notices` from `communications.notification` for those requests, in order. Requests
+ * written before the log existed are not part of it (the floor is a UUID v7 taken at creation; outbox ids are UUID v7 too).
+ */
+export function decidedNotices(h: Harness, schema: 'bookings' | 'receivables' = 'bookings') {
+  const floor = ids.next();
+  const pipeline = communicationsPipeline(h);
+  const notices: DecidedNotice[] = [];
+  return {
+    notices,
+    pipeline,
+    async sync(): Promise<DecidedNotice[]> {
+      const requests = await sql<{ tenant_id: string; key: string }>(
+        h,
+        `SELECT tenant_id, payload->>'idempotencyKey' AS key FROM ${schema}.outbox_event
+          WHERE type = $1 AND id > $2::uuid ORDER BY occurred_at, id`,
+        [`${schema}.notification.requested.v1`, floor],
+      );
+      for (const t of new Set(requests.map((r) => r.tenant_id))) await pipeline.run(t);
+      const rows =
+        requests.length === 0
+          ? []
+          : await sql<{ template_key: string; recipient_key: string; data: Record<string, unknown> }>(
+              h,
+              `SELECT n.template_key, n.recipient_key, n.data
+                 FROM communications.notification n
+                 JOIN unnest($1::uuid[], $2::text[]) AS r(tenant_id, key)
+                   ON n.tenant_id = r.tenant_id AND n.source_event_id = r.key
+                ORDER BY n.created_at, n.id`,
+              [requests.map((r) => r.tenant_id), requests.map((r) => r.key)],
+            );
+      notices.splice(
+        0,
+        notices.length,
+        ...rows.map((r) => ({
+          templateKey: r.template_key,
+          memberId: r.recipient_key.startsWith('member:') ? r.recipient_key.slice('member:'.length) : null,
+          data: r.data,
+        })),
+      );
+      return notices;
     },
   };
 }

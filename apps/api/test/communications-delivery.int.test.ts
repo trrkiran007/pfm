@@ -262,3 +262,59 @@ describe('COM-07 GET /properties/{propertyId}/messages and /messages/{messageId}
     expect((own.body.items as { id: string }[]).some((m) => m.id === messageId)).toBe(false);
   });
 });
+
+describe('R24 / OQ-368, R25 m2 and m7: the delivery log permission and property (I7 slice 3 fix pass)', () => {
+  it('R24 / OQ-368: every staff role reads the log under notification_message read; a consumer is 403 FORBIDDEN', async () => {
+    for (const p of [w.alpha.admin, w.alpha.pm, w.alpha.accountant, w.alpha.frontDesk, w.alpha.auditor]) {
+      const res = await h.get(messagesOf(w.alpha.p1), p.accessToken);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    }
+    const consumer = await h.get(messagesOf(w.alpha.p1), w.alpha.consumer.accessToken);
+    expect([consumer.status, consumer.body.error.code]).toEqual([403, 'FORBIDDEN']);
+  });
+
+  it('R24 / OQ-368: a message of another property is 404 and the attempt is logged under notification_message:read', async () => {
+    const { messageId } = await seedNotice({
+      tenantId: w.alpha.tenantId,
+      propertyId: w.alpha.p2,
+      recipient: { kind: 'member', id: memberId },
+      message: true,
+    });
+    const res = await h.get(`${messagesOf(w.alpha.p1)}/${messageId}`, w.alpha.admin.accessToken);
+    expect([res.status, res.body.error.code]).toEqual([404, 'NOT_FOUND']);
+    const logged = await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [
+      w.alpha.admin.userId,
+      messageId,
+    ]);
+    expect(logged.at(-1)?.after).toMatchObject({ permission: 'notification_message:read' });
+  });
+
+  it('R25 m2: a tenant admin’s log of one property never lists a message of another property of the tenant', async () => {
+    const { messageId } = await seedNotice({
+      tenantId: w.alpha.tenantId,
+      propertyId: w.alpha.p2,
+      recipient: { kind: 'member', id: memberId },
+      message: true,
+    });
+    const list = await h.get(messagesOf(w.alpha.p1), w.alpha.admin.accessToken, { limit: 200 });
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    expect((list.body.items as { id: string }[]).map((m) => m.id)).not.toContain(messageId);
+    const own = await h.get(messagesOf(w.alpha.p2), w.alpha.admin.accessToken, { limit: 200 });
+    expect((own.body.items as { id: string }[]).map((m) => m.id)).toContain(messageId);
+  });
+
+  it('R25 m7: marking another person’s item read is logged under notification_message:read (not announcement:read)', async () => {
+    const { itemId } = await seedNotice({
+      tenantId: w.alpha.tenantId,
+      propertyId: w.alpha.p1,
+      recipient: { kind: 'member', id: memberId },
+    });
+    const res = await h.post(`${ITEMS}/${itemId}/read`, w.alpha.pm.accessToken);
+    expect([res.status, res.body.error.code]).toEqual([404, 'NOT_FOUND']);
+    const logged = await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [
+      w.alpha.pm.userId,
+      itemId,
+    ]);
+    expect(logged.at(-1)?.after).toMatchObject({ permission: 'notification_message:read' });
+  });
+});

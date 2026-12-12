@@ -4,7 +4,7 @@ import { PgBookingsUnitOfWork, TenantTxBookingJobsUnitOfWork } from '@propsquare
 import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemo, type DemoSeed } from '../scripts/seed-core';
-import { recordingRequests } from './support/notice-requests';
+import { decidedNotices } from './support/e2e-communications';
 import { putAmenityWrite } from './support/amenity';
 import {
   WIDTHS,
@@ -189,9 +189,13 @@ async function captureOrder(orderId: string) {
   expect(res.status).toBe(200);
 }
 
-/** BKG-10: the booking notices the worker requests (I7 slice 3: the requests written to the bookings outbox; ids and keys only). */
+/**
+ * BKG-10: the booking notices the worker requests, as the real Communications intake decided them (R25 M1: the requests written to
+ * the bookings outbox go through intake and dispatch; ids and keys only).
+ */
 const notices: Array<{ templateKey: string; memberId: string | null; bookingId: string }> = [];
 let notifier: BookingNotifier;
+let decided: ReturnType<typeof decidedNotices>;
 async function deliverBookingNotices(bookingId: string) {
   const rows = await sql<{ id: string; type: string; tenant_id: string; property_id: string | null; payload: never }>(
     h,
@@ -207,6 +211,16 @@ async function deliverBookingNotices(bookingId: string) {
       propertyId: r.property_id,
       payload: r.payload,
     });
+  const all = await decided.sync();
+  notices.splice(
+    0,
+    notices.length,
+    ...all.map((n) => ({
+      templateKey: n.templateKey,
+      memberId: n.memberId,
+      bookingId: String(n.data.bookingId ?? ''),
+    })),
+  );
 }
 
 /** BKG-10: one reminder batch of the tenant at the simulated time `at` (the scheduler's tenant child, ps_app, RLS). */
@@ -380,16 +394,10 @@ beforeAll(async () => {
   await seedPlatformAdmin(h, platformEmail);
   hall = await amenityNamed(G, 'Party Hall');
   pool = await amenityNamed(C, 'Club Pool');
-  // I7 slice 3 (OQ-342): the notifier writes notice requests into the bookings outbox; each request is recorded here.
+  // I7 slice 3 (OQ-342): the notifier writes notice requests into the bookings outbox; R25 M1: the real intake decides them.
+  decided = decidedNotices(h);
   notifier = new BookingNotifier({
-    uow: recordingRequests(new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }), (m) => {
-      const bookingId = String((m.data as Record<string, unknown>).bookingId ?? '');
-      notices.push({
-        templateKey: m.templateKey,
-        memberId: 'memberId' in m.recipient ? (m.recipient.memberId as string) : null,
-        bookingId,
-      });
-    }),
+    uow: new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }),
   });
 }, 1_500_000);
 

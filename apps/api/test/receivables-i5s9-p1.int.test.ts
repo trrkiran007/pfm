@@ -1,5 +1,4 @@
 import type { FakePaymentGateway, FakeReceivablesObjectStore } from '@propsquare/infrastructure-receivables';
-import type { FakeNotificationPort } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { drainMemberInvitations } from './support/consumers';
 import { receiptWorker, type ReceiptWorker } from './support/e2e-receipts';
@@ -515,7 +514,7 @@ describe('RCT-07 receipt re-print and re-send over HTTP (flag rct.duplicate_repr
     expect(audit[0]!.n).toBe('1');
   });
 
-  it('RCT-07 / RCT-05: a re-send is a duplicate copy delivered to the payer through the notification port; the consumer’s own re-download is unchanged', async () => {
+  it('RCT-07 / RCT-05: a re-send is a duplicate copy delivered to the payer through Communications; the consumer’s own re-download is unchanged', async () => {
     const receiptId = await cashReceipt();
     await receipts.renderAll(P);
     await receipts.deliverAll(P);
@@ -524,16 +523,13 @@ describe('RCT-07 receipt re-print and re-send over HTTP (flag rct.duplicate_repr
     expectDocumented('resendReceipt', sent, 'resend');
     expect(sent.body.kind).toBe('resend');
     await receipts.renderCopies(P);
-    const port = h.built.services.notifications as FakeNotificationPort;
-    const before = port
-      .deliveries({ tenantId: a.tenantId })
-      .filter((d) => d.templateKey === 'receivables.receipt.duplicate').length;
+    // R25 M1 (A15): what Communications decided for this receipt replaces the notification port fake's deliveries.
+    const duplicates = () =>
+      receipts.deliveriesOf(a.tenantId, receiptId).filter((d) => d.templateKey === 'receivables.receipt.duplicate');
+    const before = duplicates().length;
     await receipts.deliverCopies(P);
-    const dup = port
-      .deliveries({ tenantId: a.tenantId })
-      .filter((d) => d.templateKey === 'receivables.receipt.duplicate');
+    const dup = duplicates();
     expect(dup.length).toBeGreaterThan(before);
-    expect(dup.every((d) => d.data.receiptId === receiptId || d.data.reprintId !== undefined)).toBe(true);
     const list = await h.get(`${R(receiptId)}/reprints`, tok(a.accountant));
     expect(list.body.items[0]).toMatchObject({ kind: 'resend', state: 'rendered' });
     expect(['sent', 'skipped_no_channel']).toContain(list.body.items[0].deliveryOutcome);
@@ -574,5 +570,38 @@ describe('RCT-07 receipt re-print and re-send over HTTP (flag rct.duplicate_repr
     } finally {
       await setFlag('rct.duplicate_reprint', true);
     }
+  });
+
+  it('RCT-07 / COM-01 / BR-COM-01: a re-sent copy reaches the payer in-app once; email is skipped no_contact (the payer has no email); a redelivery adds nothing', async () => {
+    const receiptId = await cashReceipt();
+    await receipts.renderAll(P);
+    await receipts.deliverAll(P);
+    const sent = await h.post(`${R(receiptId)}/resend`, tok(a.accountant), {});
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    await receipts.renderCopies(P);
+    await receipts.deliverCopies(P);
+    await receipts.deliverCopies(P); // a second pass of the relay is a no-op (inbox, BR-COM-02)
+    const dup = receipts
+      .deliveriesOf(a.tenantId, receiptId)
+      .filter((d) => d.templateKey === 'receivables.receipt.duplicate');
+    expect(dup.map((d) => d.channel)).toEqual(['in_app']);
+    const decisions = await sql<{
+      decisions: Array<{ channel: string; outcome: string; reason: string | null }>;
+      reprint: string | null;
+    }>(
+      h,
+      `SELECT decisions, data->>'reprintId' AS reprint FROM communications.notification
+        WHERE tenant_id = $1 AND template_key = 'receivables.receipt.duplicate' AND data->>'receiptId' = $2`,
+      [a.tenantId, receiptId],
+    );
+    expect(decisions).toHaveLength(1);
+    // RCT-07: the request names the copy it delivers (ids only), not just the receipt.
+    expect(decisions[0]!.reprint).toMatch(/^[0-9a-f-]{36}$/);
+    expect(decisions[0]!.decisions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ channel: 'in_app', outcome: 'allowed' }),
+        expect.objectContaining({ channel: 'email', outcome: 'skipped', reason: 'no_contact' }),
+      ]),
+    );
   });
 });

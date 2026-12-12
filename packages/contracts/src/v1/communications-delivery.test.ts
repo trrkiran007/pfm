@@ -7,6 +7,7 @@ import {
   MessagesResponse,
   UnreadNotificationCountSchema,
 } from './communications';
+import { generateOpenApiDocument } from '../openapi-registry';
 import { V1_ROUTES } from './routes';
 
 /**
@@ -118,5 +119,26 @@ describe('COM-01 / COM-07 delivery contracts', () => {
     expect(OP('getPropertyMessage').path).toBe('/properties/{propertyId}/messages/{messageId}');
     for (const id of I7S3_OPS) expect(OP(id).auth, id).toBe(true);
     expect(OP('markMyNotificationRead').path).toBe('/me/notifications/{itemId}/read');
+  });
+});
+
+describe('R24 / OQ-368 and R25 m3 delivery documentation (I7 slice 3 fix pass)', () => {
+  it('R24 / OQ-368: the delivery log names its permission, notification_message read, on both operations', () => {
+    for (const id of ['listPropertyMessages', 'getPropertyMessage'])
+      expect(OP(id).description, id).toMatch(/notification_message read/);
+  });
+
+  it('R25 m1: the in-app list keeps its documented maximum of 200 (lowering a request maximum is breaking for oasdiff)', () => {
+    expect(InAppNotificationListQuery.safeParse({ limit: 200 }).success).toBe(true);
+    expect(OP('listMyNotifications').description).toMatch(/`limit` 1 to 200, default 50/);
+  });
+
+  it('R25 m3: a copy’s deliveryOutcome `sent` is documented as handed to Communications, not as delivered', () => {
+    const doc = generateOpenApiDocument() as unknown as {
+      components: { schemas: Record<string, { properties: Record<string, { description?: string }> }> };
+    };
+    expect(doc.components.schemas.ReceiptReprint!.properties.deliveryOutcome!.description).toMatch(
+      /handed to Communications/,
+    );
   });
 });

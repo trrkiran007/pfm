@@ -9,11 +9,9 @@ import {
   PgReceiptTokenRenderReader,
   ReceiptTokenVault,
 } from '@propsquare/infrastructure-receivables';
-import type { FakeNotificationPort } from '@propsquare/platform';
 import { communicationsPipeline, type Delivered } from './e2e-communications';
 import { uowOf } from './e2e-worker';
 import type { Harness } from './harness';
-import { recordingRequests } from './notice-requests';
 import { sql } from './receivables-s2';
 
 /**
@@ -21,8 +19,8 @@ import { sql } from './receivables-s2';
  * cases the worker composes, as e2e-worker.ts does for the invoice steps. The renderer is the receipt document use case with a
  * stand-in PDF writer that keeps what the PDF would print (its verification link, whose fragment is the token, so the journey
  * can open the public page the way a reader of the receipt would). I7 slice 3 (OQ-342): the notifier writes a notice request to the
- * receivables outbox; the Communications pipeline (e2e-communications.ts) then decides and sends it through the fake providers,
- * and each request is also mirrored to the notification port fake that earlier journeys read (A15 bridge, request granularity).
+ * receivables outbox; the Communications pipeline (e2e-communications.ts) then decides and sends it through the fake providers
+ * (R25 M1: the notification port bridge is gone; `deliveriesOf` reads what Communications decided).
  * Each outbox row is handled once; the use cases are idempotent on their own.
  */
 type OutboxRow = {
@@ -36,7 +34,7 @@ type OutboxRow = {
 export interface ReceiptWorker {
   /** Renders every receipt named by an unhandled receipt.issued or receipt.cancelled event of the property. */
   renderAll(propertyId: string): Promise<ReceiptRenderOutcome[]>;
-  /** Delivers every unhandled receipt.rendered event of the property through the notification port fake. */
+  /** Delivers every unhandled receipt.rendered event of the property: the notice request, then the Communications pipeline. */
   deliverAll(propertyId: string): Promise<string[]>;
   /** The verification link printed on the latest render of a receipt. */
   linkOf(receiptId: string): string | undefined;
@@ -55,7 +53,6 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
   const links = new Map<string, string>();
   const marks = new Map<string, Array<string | null>>();
   const handled = new Set<string>();
-  const port = s.notifications as FakeNotificationPort;
   const renderer = new ReceiptDocumentService({
     uow: uowOf(h),
     objects: new FakeReceivablesObjectStore(h.clock),
@@ -97,7 +94,7 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
   });
   const pipeline = communicationsPipeline(h);
   let delivered: Delivered[] = [];
-  const notifier = new ReceivablesNotifier({ uow: recordingRequests(uowOf(h), (r) => void port.send(r)) });
+  const notifier = new ReceivablesNotifier({ uow: uowOf(h) });
   /** Runs the Communications steps for the tenants of the handled rows and refreshes what they decided. */
   const communicate = async (tenantIds: readonly string[]) => {
     for (const t of new Set(tenantIds)) {

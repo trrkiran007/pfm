@@ -366,7 +366,12 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
     expect(await invoiceOf(id)).toMatchObject({ status: 'paid', paid: '677000' });
     expect(await usableOf('D-1')).toBe(500_000n);
     expect(d.notices.filter((n) => n.templateKey === 'booking.deposit_released')).toEqual([
-      { templateKey: 'booking.deposit_released', memberId: await memberOf('D-1'), data: expect.anything() },
+      {
+        templateKey: 'booking.deposit_released',
+        memberId: await memberOf('D-1'),
+        // R23 / OQ-370: the release notice carries held, deducted and credited (decided by the real intake, R25 M1).
+        data: expect.objectContaining({ heldMinor: '500000', deductedMinor: '0', creditedMinor: '500000' }),
+      },
     ]);
     // Redelivery changes nothing (inbox and the one-lot-per-invoice index).
     expect((await d.deliverReleases()).outcomes).toEqual(expect.arrayContaining(['duplicate']));
@@ -463,7 +468,8 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
       {
         templateKey: 'booking.deposit_forfeited',
         memberId: await memberOf('D-3'),
-        data: { bookingId: id, heldMinor: '500000', deductedMinor: '500000' },
+        // R23 / OQ-370 (A15): the forfeiture notice carries the credited amount too (0 when all is forfeited).
+        data: { bookingId: id, heldMinor: '500000', deductedMinor: '500000', creditedMinor: '0' },
       },
     ]);
     await expectMoneyIdentities(h, a.tenantId, 'forfeited');
