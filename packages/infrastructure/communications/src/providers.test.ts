@@ -293,3 +293,69 @@ describe('ADR-0018 per-provider concurrency limiter', () => {
     expect(peak).toBe(2);
   });
 });
+
+describe('R25 M3 an accepted send without a usable provider id', () => {
+  it('R25 M3 / ADR-0018: SES 2xx without a MessageId (or an unreadable body) is accepted with no provider id, never retried', async () => {
+    const empty = await http(() => ({ status: 200, json: {} }));
+    expect(await ses(empty.url).send(MESSAGE)).toEqual({ ok: true, providerMessageId: null });
+    const blank = await http(() => ({ status: 200 }));
+    expect(await ses(blank.url).send(MESSAGE)).toEqual({ ok: true, providerMessageId: null });
+    const long = await http(() => ({ status: 200, json: { MessageId: 'x'.repeat(201) } }));
+    expect(await ses(long.url).send(MESSAGE)).toEqual({ ok: true, providerMessageId: null });
+  });
+
+  it('R25 M3 / ADR-0018 / OQ-367: Touchbaze 2xx without an id (or messageId) is accepted with no provider id, never retried', async () => {
+    const empty = await http(() => ({ status: 202, json: { status: 'queued' } }));
+    expect(await touchbaze(empty.url).send(WA)).toEqual({ ok: true, providerMessageId: null });
+    const blank = await http(() => ({ status: 200 }));
+    expect(await touchbaze(blank.url).send(WA)).toEqual({ ok: true, providerMessageId: null });
+  });
+});
+
+describe('R25 M2 the limiter wait has a deadline', () => {
+  it('R25 M2 / BR-COM-02: a send still waiting at its deadline answers transient limiter_timeout without calling the provider', async () => {
+    let release!: () => void;
+    const calls: string[] = [];
+    const slow = {
+      send: async (m: { clientReference: string }) => {
+        calls.push(m.clientReference);
+        if (calls.length === 1) await new Promise<void>((r) => (release = r));
+        return { ok: true as const, providerMessageId: `p-${m.clientReference}` };
+      },
+    };
+    const limited = limitConcurrency(slow, 1);
+    const first = limited.send({ ...MESSAGE, clientReference: 'a' } as never);
+    const late = limited.send({ ...MESSAGE, clientReference: 'b', deadline: new Date(Date.now() + 30) } as never);
+    expect(await late).toEqual({ ok: false, failure: 'transient', code: 'limiter_timeout' });
+    release();
+    expect(await first).toEqual({ ok: true, providerMessageId: 'p-a' });
+    // The slot is free again and the timed-out waiter left the queue: the next send runs at once.
+    expect(await limited.send({ ...MESSAGE, clientReference: 'c' } as never)).toEqual({
+      ok: true,
+      providerMessageId: 'p-c',
+    });
+    expect(calls).toEqual(['a', 'c']);
+  });
+
+  it('R25 M2: a deadline already past (by the limiter clock) answers at once, even with a free slot', async () => {
+    const calls: string[] = [];
+    const ok = {
+      send: async (m: { clientReference: string }) => (
+        calls.push(m.clientReference),
+        { ok: true as const, providerMessageId: 'x' }
+      ),
+    };
+    const now = new Date('2026-12-12T05:00:00.000Z');
+    const limited = limitConcurrency(ok, 1, () => now);
+    expect(
+      await limited.send({ ...MESSAGE, clientReference: 'old', deadline: new Date(now.getTime() - 1) } as never),
+    ).toEqual({ ok: false, failure: 'transient', code: 'limiter_timeout' });
+    expect(
+      await limited.send({ ...MESSAGE, clientReference: 'new', deadline: new Date(now.getTime() + 1_000) } as never),
+    ).toEqual({
+      ok: true,
+      providerMessageId: 'x',
+    });
+    expect(calls).toEqual(['new']);
+  });
+});

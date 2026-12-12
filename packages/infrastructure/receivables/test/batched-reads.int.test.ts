@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { OpeningService, postInvoices, type PostingContext } from '@propsquare/application-receivables';
+import {
+  OpeningService,
+  createNoticeDisplayQueries,
+  postInvoices,
+  type PostingContext,
+} from '@propsquare/application-receivables';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PgReceivablesUnitOfWork } from '../src/unit-of-work';
 import { AUDIT_KEY, makeWorld, value, type TestWorld } from './support/world';
@@ -155,5 +160,72 @@ describe('L4 / M1 (I4 S3 fix2): a batched read issues one statement per call, wh
       counts.push(log.filter((s) => POSTING_LOTS_READ.test(s)).length);
     }
     expect(counts).toEqual([1, 1, 1]);
+  });
+});
+
+describe('R25 m1 / R22 the notice display reads are batched and unlocked', () => {
+  it('R25 m1: the invoices of a notice batch are read in one statement with no row lock, at 1, 3 and 6 invoices', async () => {
+    const w = recordingWorld();
+    const counts: number[] = [];
+    for (const n of [1, 3, 6]) {
+      const property = w.property();
+      value(await w.create(property));
+      const units = Array.from({ length: n }, () => addUnit(w, property));
+      const ctx: PostingContext = {
+        tenantId: w.tenant,
+        propertyId: property,
+        timezone: 'Asia/Kolkata',
+        actor: w.admin,
+        meta: w.meta,
+        ids: w.deps.ids,
+        clock: w.deps.clock,
+      };
+      const posted = await w.deps.uow.run({ tenantId: w.tenant, propertyId: property, userId: w.admin.userId }, (tx) =>
+        postInvoices(
+          tx,
+          ctx,
+          units.map((unitId) => ({
+            party: { kind: 'unit' as const, id: unitId },
+            lines: [{ description: 'Maintenance', hsnSac: null, taxRateBp: 0n, amountMinor: 100n }],
+            billTo: null,
+          })),
+        ),
+      );
+      const invoiceIds = (posted as unknown as { invoices?: { id: string }[] }).invoices?.map((i) => i.id) ?? [];
+      const known = invoiceIds.length
+        ? invoiceIds
+        : (
+            await db.superPool.query<{ id: string }>(
+              `SELECT id::text FROM receivables.invoice WHERE tenant_id = $1 AND property_id = $2`,
+              [w.tenant, property],
+            )
+          ).rows.map((r) => r.id);
+      expect(known).toHaveLength(n);
+      log.length = 0;
+      const facts = await createNoticeDisplayQueries(w.deps.uow).invoices(w.tenant, property, [
+        ...known,
+        w.deps.ids.next(),
+      ]);
+      expect(facts.map((f) => f.id).sort()).toEqual([...known].sort());
+      expect(facts.every((f) => f.unitId !== null && f.accountMemberId === null)).toBe(true);
+      const reads = log.filter((q) => /FROM receivables\.invoice\b/.test(q));
+      expect(reads.some((q) => /FOR UPDATE/.test(q))).toBe(false);
+      counts.push(reads.length);
+    }
+    expect(counts).toEqual([1, 1, 1]);
+  });
+
+  it('R25 m1: receipts and payments are read in one unlocked statement each; unknown ids are absent', async () => {
+    const w = recordingWorld();
+    const property = w.property();
+    value(await w.create(property));
+    log.length = 0;
+    const q = createNoticeDisplayQueries(w.deps.uow);
+    expect(await q.receipts(w.tenant, property, [w.deps.ids.next(), w.deps.ids.next()])).toEqual([]);
+    expect(await q.payments(w.tenant, property, [w.deps.ids.next(), w.deps.ids.next()])).toEqual([]);
+    const receiptReads = log.filter((x) => /FROM receivables\.receipt\b/.test(x));
+    const paymentReads = log.filter((x) => /FROM receivables\.payment\b/.test(x));
+    expect([receiptReads.length, paymentReads.length]).toEqual([1, 1]);
+    expect([...receiptReads, ...paymentReads].some((x) => /FOR UPDATE/.test(x))).toBe(false);
   });
 });

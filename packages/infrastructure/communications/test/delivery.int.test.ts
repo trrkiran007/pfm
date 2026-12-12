@@ -18,6 +18,7 @@ import {
   FakeEmailChannel,
   FakeWhatsAppChannel,
   PgCommunicationsDeliveryUnitOfWork,
+  limitConcurrency,
 } from '../src';
 import { startDb, type TestDb } from './support/db';
 
@@ -104,7 +105,7 @@ function deps(): DeliveryDeps {
     userContacts: { contacts: async () => new Map() },
     staffNames: { displayNames: async () => new Map() },
     staff: { withPermission: async () => [] },
-    consent: { hasConsent: async () => false },
+    consent: { hasConsent: async () => false, consentedUsers: async () => new Set<string>() },
     display: {
       invoices: async (_t, _p, list) =>
         list.includes(INVOICE_A)
@@ -127,7 +128,8 @@ function deps(): DeliveryDeps {
     },
     email,
     whatsapp,
-    backfill: { run: async () => undefined },
+    // R25 M4: the tenants here count as backfilled (the marker is read only).
+    backfill: { isDone: async () => true, schedule: async () => undefined },
     monitor: { count: () => undefined, alert: (name) => void alerts.push(name) },
     webBaseUrl: 'https://app.propsquare.test',
   };
@@ -457,5 +459,395 @@ describe('ADR-0018 intake and dispatch on PostgreSQL', () => {
       [TENANT_A],
     );
     expect(events).toEqual([{ m: '2026-11' }]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 3 contract-tester additions (append to packages/infrastructure/communications/test/delivery.int.test.ts). They reuse
+// the file's `db`, `deps()`, `queuedMessage()`, `superRows`, `request`, ids and tenants.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+/** A promise the test resolves by hand (to hold a transaction open at a known point). */
+const gate = () => {
+  let open!: () => void;
+  const p = new Promise<void>((r) => (open = r));
+  return { p, open };
+};
+
+describe('ADR-0018 dispatch lease on PostgreSQL (contract-tester additions)', () => {
+  it('BR-COM-02 @concurrency: while one transaction holds the claim, a second claim skips the row at once (FOR UPDATE SKIP LOCKED), and after the commit the lease keeps it unclaimable', async () => {
+    const id = await queuedMessage();
+    const uow = deps().uow;
+    const held = gate();
+    const claimed = gate();
+    const first = uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, async (tx) => {
+      const row = await tx.messages.claim(id, now);
+      await tx.messages.recordAttempt(id, 1, new Date(now.getTime() + 60_000));
+      claimed.open();
+      await held.p;
+      return row?.id ?? null;
+    });
+    await claimed.p;
+    const secondP = uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, (tx) =>
+      tx.messages.claim(id, now),
+    );
+    // SKIP LOCKED answers at once; a blocking FOR UPDATE (or none) would not answer null here.
+    const outcome = await Promise.race([
+      secondP.then((r) => ({ row: r?.id ?? null })),
+      new Promise((r) => setTimeout(() => r('blocked'), 1_500)),
+    ]);
+    held.open();
+    await secondP;
+    expect(outcome).toEqual({ row: null });
+    expect(await first).toBe(id);
+    // Committed: the lease (claimed_until in the future) keeps every other dispatcher out until it expires.
+    expect(
+      await uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, (tx) => tx.messages.claim(id, now)),
+    ).toBeNull();
+    const later = new Date(now.getTime() + 60_001);
+    expect(
+      (
+        await uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, (tx) =>
+          tx.messages.claim(id, later),
+        )
+      )?.id,
+    ).toBe(id);
+  });
+
+  it('BR-COM-02 @concurrency: while transaction 2 holds the row (lock) to record the outcome, a dispatcher whose lease check passes cannot claim it', async () => {
+    const id = await queuedMessage();
+    const uow = deps().uow;
+    const held = gate();
+    const locked = gate();
+    const recording = uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, async (tx) => {
+      await tx.messages.lock(id);
+      locked.open();
+      await held.p;
+    });
+    await locked.p;
+    const claimP = uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, (tx) =>
+      tx.messages.claim(id, now),
+    );
+    const outcome = await Promise.race([
+      claimP.then((r) => ({ row: r?.id ?? null })),
+      new Promise((r) => setTimeout(() => r('blocked'), 1_500)),
+    ]);
+    held.open();
+    await recording;
+    await claimP;
+    expect(outcome).toEqual({ row: null });
+  });
+
+  it('BR-COM-04 / ADR-0018: the sweep leaves a fresh queued message inside the grace to its queued event, and a retry until its hold has passed', async () => {
+    const fresh = await queuedMessage();
+    const stateOf = async () =>
+      (
+        await superRows<{ status: string; attempts: number; not_before: Date | null; claimed_until: Date | null }>(
+          `SELECT status, attempts, not_before, claimed_until FROM communications.message WHERE id = $1`,
+          [fresh],
+        )
+      )[0]!;
+    const d = new DispatchService(deps());
+    now = new Date(now.getTime() + 60_000); // inside the 2-minute grace
+    await d.sweep(TENANT_A);
+    expect(await stateOf()).toMatchObject({ status: 'queued', attempts: 0 });
+    now = new Date(now.getTime() + 2 * 60_000);
+    email.failNext('transient');
+    await d.dispatch({ tenantId: TENANT_A, propertyId: PROPERTY_A, messageId: fresh });
+    const held = await stateOf();
+    expect(held).toMatchObject({ status: 'queued', attempts: 1, claimed_until: null });
+    now = new Date(held.not_before!.getTime() - 1_000);
+    await d.sweep(TENANT_A);
+    expect(await stateOf()).toMatchObject({ status: 'queued', attempts: 1 });
+    now = new Date(held.not_before!.getTime());
+    await d.sweep(TENANT_A);
+    expect(await stateOf()).toMatchObject({ status: 'sent', attempts: 2 });
+  });
+
+  it('COM-07: the delivery log filters by member (memberId) and never lists another member’s message', async () => {
+    const mine = await queuedMessage();
+    const otherMember = ids.next();
+    const ev = ids.next();
+    const base = request(ev);
+    // A second member's notice in the same property, written straight through the unit of work (the published facts know only
+    // MEMBER_A, so it is inserted as intake would store it).
+    await deps().uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, async (tx) => {
+      const nid = ids.next();
+      await tx.notifications.insert({
+        id: nid,
+        propertyId: PROPERTY_A,
+        sourceEventId: ev,
+        sourceType: base.eventType,
+        templateKey: base.request.templateKey,
+        notificationType: 'invoice_posted',
+        recipientKey: `member:${otherMember}`,
+        unitId: null,
+        data: base.request.data,
+        decisions: [],
+      });
+      await tx.messages.insert({
+        id: ids.next(),
+        notificationId: nid,
+        propertyId: PROPERTY_A,
+        sourceEventId: ev,
+        recipientKind: 'member',
+        recipientId: otherMember,
+        channel: 'email',
+        templateKey: base.request.templateKey,
+        notificationType: 'invoice_posted',
+        unitId: null,
+        data: base.request.data,
+        notBefore: null,
+      });
+    });
+    const log = new DeliveryLogService(readDeps());
+    const r = await log.list(
+      actor('ACCOUNTANT', ids.next()),
+      PROPERTY_A,
+      { limit: 200, filter: { memberId: MEMBER_A } },
+      meta,
+    );
+    expect(r.ok).toBe(true);
+    const items = r.ok ? r.value.items : [];
+    expect(items.map((m) => m.id)).toContain(mine);
+    expect(items.every((m) => m.recipient.id === MEMBER_A)).toBe(true);
+  });
+});
+
+describe('COM-01 in-app repository (contract-tester additions)', () => {
+  it('COM-01: marking an item read twice keeps the first instant in the store (the repository guard, not only the service)', async () => {
+    const messageId = await queuedMessage();
+    const [item] = await superRows<{ id: string }>(
+      `SELECT i.id FROM communications.in_app_item i JOIN communications.message m ON m.source_event_id = i.source_event_id
+        WHERE m.id = $1`,
+      [messageId],
+    );
+    const me = [{ kind: 'member' as const, id: MEMBER_A }];
+    const uow = deps().uow;
+    const t1 = new Date('2026-12-11T05:00:00.000Z');
+    const t2 = new Date('2026-12-11T06:00:00.000Z');
+    const scope = { tenantId: TENANT_A, propertyId: null, userId: null };
+    expect(await uow.run(scope, (tx) => tx.inApp.markRead(item!.id, me, t1))).toBe(true);
+    expect(await uow.run(scope, (tx) => tx.inApp.markRead(item!.id, me, t2))).toBe(false);
+    const [row] = await superRows<{ read_at: Date }>(`SELECT read_at FROM communications.in_app_item WHERE id = $1`, [
+      item!.id,
+    ]);
+    expect(row!.read_at.toISOString()).toBe(t1.toISOString());
+  });
+});
+
+describe('ADR-0004 / BR-COM-02 migration 0122 in the database itself (contract-tester additions)', () => {
+  it('NFR-08: the runtime role cannot write a row of another tenant into any of the four tables (WITH CHECK)', async () => {
+    const forged = ids.next();
+    await expect(
+      withTenantTransaction(db.appPool, { tenantId: TENANT_B }, (tx) =>
+        tx.client.query(
+          `INSERT INTO communications.notification (id, tenant_id, property_id, source_event_id, source_type, template_key,
+             recipient_key, data, decisions) VALUES ($1, $2, $3, 'forged-1', 'x', 'receivables.invoice.issued', 'unknown', '{}', '[]')`,
+          [forged, TENANT_A, PROPERTY_A],
+        ),
+      ),
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  it('NFR-08: under one property the runtime role sees no message of another property of the same tenant (property policy is restrictive)', async () => {
+    const id = await queuedMessage();
+    const other = ids.next();
+    const rows = await withTenantTransaction(db.appPool, { tenantId: TENANT_A, propertyId: other }, (tx) =>
+      tx.client.query(`SELECT id FROM communications.message WHERE id = $1`, [id]),
+    );
+    expect(rows.rows).toEqual([]);
+  });
+
+  it('BR-COM-02: the database itself refuses a second message for the same source, recipient and channel, and a second in-app item', async () => {
+    const id = await queuedMessage();
+    const [m] = await superRows<Record<string, unknown>>(`SELECT * FROM communications.message WHERE id = $1`, [id]);
+    await expect(
+      db.superPool.query(
+        `INSERT INTO communications.message (id, tenant_id, property_id, notification_id, source_event_id, recipient_kind,
+           recipient_id, channel, template_key, data)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}')`,
+        [
+          ids.next(),
+          m!.tenant_id,
+          m!.property_id,
+          m!.notification_id,
+          m!.source_event_id,
+          m!.recipient_kind,
+          m!.recipient_id,
+          m!.channel,
+          m!.template_key,
+        ],
+      ),
+    ).rejects.toThrow(/message_once/);
+    const [i] = await superRows<Record<string, unknown>>(
+      `SELECT * FROM communications.in_app_item WHERE source_event_id = $1`,
+      [m!.source_event_id],
+    );
+    await expect(
+      db.superPool.query(
+        `INSERT INTO communications.in_app_item (id, tenant_id, property_id, notification_id, source_event_id, recipient_kind,
+           recipient_id, template_key, data)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}')`,
+        [
+          ids.next(),
+          i!.tenant_id,
+          i!.property_id,
+          i!.notification_id,
+          i!.source_event_id,
+          i!.recipient_kind,
+          i!.recipient_id,
+          i!.template_key,
+        ],
+      ),
+    ).rejects.toThrow(/in_app_item_once/);
+  });
+
+  it('ADR-0018: only a queued message may hold a lease (claimed_until with a final status is refused)', async () => {
+    const id = await queuedMessage();
+    await expect(
+      db.superPool.query(
+        `UPDATE communications.message SET status = 'sent', claimed_until = now() + interval '1 minute' WHERE id = $1`,
+        [id],
+      ),
+    ).rejects.toThrow(/check constraint/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 3 fix pass (owner rulings R24, R25, 2026-12-12).
+// ---------------------------------------------------------------------------------------------------------------------------
+
+describe('R25 m4 / A02 the status move is guarded in the database', () => {
+  it('R25 m4 / A02: setStatus moves a row only from the stated status (AND status = $from); a row that left it is not touched (false)', async () => {
+    const id = await queuedMessage();
+    const uow = deps().uow;
+    const scope = { tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null };
+    expect(
+      await uow.run(scope, (tx) =>
+        tx.messages.setStatus(id, { from: 'queued', to: 'cancelled' }, { failureCode: 'opted_out' }),
+      ),
+    ).toBe(true);
+    expect(
+      await uow.run(scope, (tx) =>
+        tx.messages.setStatus(id, { from: 'queued', to: 'sent' }, { providerMessageId: 'late', failureCode: null }),
+      ),
+    ).toBe(false);
+    const [row] = await superRows<{ status: string; provider_message_id: string | null; failure_code: string | null }>(
+      `SELECT status, provider_message_id, failure_code FROM communications.message WHERE id = $1`,
+      [id],
+    );
+    expect(row).toEqual({ status: 'cancelled', provider_message_id: null, failure_code: 'opted_out' });
+  });
+});
+
+describe('R25 m2 the delivery log reads only its property', () => {
+  it('R25 m2 / NFR-08: page() filters property_id itself, so even a tenant-wide scope lists only the property asked for', async () => {
+    const mine = await queuedMessage();
+    const ev = ids.next();
+    const base = request(ev);
+    const otherProperty = ids.next();
+    let foreign = '';
+    await deps().uow.run({ tenantId: TENANT_A, propertyId: otherProperty, userId: null }, async (tx) => {
+      const nid = ids.next();
+      await tx.notifications.insert({
+        id: nid,
+        propertyId: otherProperty,
+        sourceEventId: ev,
+        sourceType: base.eventType,
+        templateKey: base.request.templateKey,
+        notificationType: 'invoice_posted',
+        recipientKey: `member:${MEMBER_A}`,
+        unitId: null,
+        data: base.request.data,
+        decisions: [],
+      });
+      foreign = ids.next();
+      await tx.messages.insert({
+        id: foreign,
+        notificationId: nid,
+        propertyId: otherProperty,
+        sourceEventId: ev,
+        recipientKind: 'member',
+        recipientId: MEMBER_A,
+        channel: 'email',
+        templateKey: base.request.templateKey,
+        notificationType: 'invoice_posted',
+        unitId: null,
+        data: base.request.data,
+        notBefore: null,
+      });
+    });
+    const page = await deps().uow.run({ tenantId: TENANT_A, propertyId: null, userId: null }, (tx) =>
+      tx.messages.page({ propertyId: PROPERTY_A }, { limit: 200 }),
+    );
+    const listed = page.items.map((m) => m.id);
+    expect(listed).toContain(mine);
+    expect(listed).not.toContain(foreign);
+    expect(page.items.every((m) => m.propertyId === PROPERTY_A)).toBe(true);
+  });
+});
+
+describe('R25 M2 the limiter wait ends before the lease (dispatch on PostgreSQL)', () => {
+  it('R25 M2 / BR-COM-02 @concurrency: limiter at 1, a slow provider, two messages, a sweep while the second waits: exactly one send per message', async () => {
+    const first = await queuedMessage();
+    const second = await queuedMessage();
+    const calls: string[] = [];
+    let release!: () => void;
+    const blocked = new Promise<void>((r) => (release = r));
+    const slow = {
+      send: async (m: EmailMessage) => {
+        calls.push(m.clientReference);
+        if (m.clientReference === first) await blocked;
+        return { ok: true as const, providerMessageId: `prov-${m.clientReference}` };
+      },
+    };
+    const limited = limitConcurrency(slow, 1, () => now);
+    const d = new DispatchService({ ...deps(), email: limited as unknown as ProbingEmail });
+    const t0 = now;
+    const one = d.dispatch({ tenantId: TENANT_A, propertyId: PROPERTY_A, messageId: first });
+    while (calls.length === 0) await new Promise((r) => setTimeout(r, 5));
+    const two = d.dispatch({ tenantId: TENANT_A, propertyId: PROPERTY_A, messageId: second });
+    await new Promise((r) => setTimeout(r, 50)); // the second attempt is now waiting for the limiter
+    // The first call is still inside its lease (a provider call is bounded by its timeout); the second's lease expires while it
+    // waits, so the sweep takes the second message over.
+    await db.superPool.query(`UPDATE communications.message SET claimed_until = $2 WHERE id = $1`, [
+      first,
+      new Date(t0.getTime() + 10 * 60_000),
+    ]);
+    now = new Date(t0.getTime() + 61_000);
+    const swept = d.sweep(TENANT_A);
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    expect(await one).toMatchObject({ status: 'sent' });
+    expect(await two).toEqual({ status: 'superseded' });
+    expect(await swept).toEqual({ dispatched: 1 });
+    expect(calls.sort()).toEqual([first, second].sort());
+    const rows = await superRows<{ id: string; status: string; attempts: number }>(
+      `SELECT id, status, attempts FROM communications.message WHERE id = ANY($1::uuid[]) ORDER BY id`,
+      [[first, second]],
+    );
+    expect(rows.map((r) => r.status)).toEqual(['sent', 'sent']);
+  });
+});
+
+describe('R25 m1 batched preference reads', () => {
+  it('R25 m1: entriesOf answers every recipient in one read (stored entries; an empty list for none)', async () => {
+    const uow = deps().uow;
+    const scope = { tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null };
+    const stored = { kind: 'member' as const, id: ids.next() };
+    const none = { kind: 'user' as const, id: ids.next() };
+    await uow.run(scope, (tx) =>
+      tx.preferences.insert(
+        stored,
+        PROPERTY_A,
+        [{ type: 'invoice_posted', channel: 'email', enabled: false }],
+        null,
+        null,
+      ),
+    );
+    const got = await uow.run(scope, (tx) => tx.preferences.entriesOf([stored, none]));
+    expect(got.get(`member:${stored.id}`)).toEqual([{ type: 'invoice_posted', channel: 'email', enabled: false }]);
+    expect(got.get(`user:${none.id}`)).toEqual([]);
   });
 });

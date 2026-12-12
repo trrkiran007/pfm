@@ -30,6 +30,22 @@ const A_P1 = ids.next();
 const A_P2 = ids.next();
 const USER = ids.next();
 const R = 'communications.notification_template_revision';
+/** R22 / OQ-369: the receivables keys whose platform texts migration 0123 rewrote to {{account.label}} (version 2). */
+const ACCOUNT_LABEL_KEYS = [
+  'receivables.invoice.issued',
+  'receivables.receipt.issued',
+  'receivables.receipt.provisional',
+  'receivables.receipt.cancelled',
+  'receivables.receipt.duplicate',
+  'receivables.payment.paid-meanwhile',
+  'receivables.payment.failed',
+  'receivables.cheque.bounced',
+  'receivables.payment.reversed',
+  'receivables.dues.reminder',
+];
+/** The version each platform default holds after every migration: 2 for the R22 rewrites (text channels), 1 otherwise. */
+const versionOf = (key: string, channel: string) =>
+  ACCOUNT_LABEL_KEYS.includes(key) && channel !== 'whatsapp' ? 2 : 1;
 let uow: PgCommunicationsUnitOfWork;
 
 const asApp = (ctx: RequestDbContext, sql: string, params: unknown[] = []) =>
@@ -100,7 +116,13 @@ describe('OQ-348 migration 0117: the platform defaults and mappings equal the Ty
     const wa = rows.filter((r) => r.channel === 'whatsapp');
     expect(wa.map((r) => r.template_key).sort()).toEqual(PLATFORM_WHATSAPP_MAPPINGS.map((m) => m.templateKey).sort());
     for (const r of wa) expect([r.mapping_key, r.subject, r.body]).toEqual([r.template_key, null, null]);
-    for (const r of rows) expect([r.tenant_id, r.property_id, r.version]).toEqual([null, null, 1]);
+    // A15 (R22 / OQ-369): migration 0123 rewrote the receivables texts, so those defaults are at version 2 (others stay 1).
+    for (const r of rows)
+      expect([r.tenant_id, r.property_id, r.version], r.template_key).toEqual([
+        null,
+        null,
+        versionOf(r.template_key, r.channel),
+      ]);
   });
 
   it('OQ-350: no secret notice has a platform row or a mapping (its text is a domain constant)', async () => {
@@ -116,16 +138,22 @@ describe('OQ-348 migration 0117: the platform defaults and mappings equal the Ty
     expect(PLATFORM_DEFAULT_TEMPLATES.some((t) => secret.includes(t.templateKey))).toBe(false);
   });
 
-  it('OQ-349: each migrated default has exactly one `loaded` revision with its content and version', async () => {
-    const { rows } = await db.superPool.query<{ ok: boolean; n: number }>(
-      `SELECT bool_and(r.subject IS NOT DISTINCT FROM t.subject AND r.body IS NOT DISTINCT FROM t.body
-                       AND r.whatsapp_template_id IS NOT DISTINCT FROM t.whatsapp_template_id AND r.template_version = t.version
+  // A15 (R22 / OQ-369): a rewritten default has its 0117 revision (version 1) and its 0123 revision (version 2); the revision at
+  // the template's current version carries its current content. Every revision is `loaded`.
+  it('OQ-349: each migrated default has a `loaded` revision per version, the current one with its content', async () => {
+    const { rows } = await db.superPool.query<{ ok: boolean; n: number; current: number }>(
+      `SELECT bool_and(r.tenant_id IS NULL AND r.property_id IS NULL AND r.change = 'loaded'
                        AND r.template_key = t.template_key AND r.channel = t.channel AND r.language = t.language
-                       AND r.tenant_id IS NULL AND r.property_id IS NULL AND r.change = 'loaded') AS ok,
-              count(*)::int AS n
+                       AND r.template_version <= t.version) AS ok,
+              count(*)::int AS n,
+              count(*) FILTER (WHERE r.template_version = t.version
+                       AND r.subject IS NOT DISTINCT FROM t.subject AND r.body IS NOT DISTINCT FROM t.body
+                       AND r.whatsapp_template_id IS NOT DISTINCT FROM t.whatsapp_template_id)::int AS current
          FROM communications.notification_template t JOIN ${R} r ON r.template_id = t.id`,
     );
-    expect(rows[0]).toEqual({ ok: true, n: PLATFORM_DEFAULT_TEMPLATES.length + PLATFORM_WHATSAPP_MAPPINGS.length });
+    const defaults = PLATFORM_DEFAULT_TEMPLATES.length + PLATFORM_WHATSAPP_MAPPINGS.length;
+    const rewritten = PLATFORM_DEFAULT_TEMPLATES.filter((t) => ACCOUNT_LABEL_KEYS.includes(t.templateKey)).length;
+    expect(rows[0]).toEqual({ ok: true, n: defaults + rewritten, current: defaults });
   });
 });
 
@@ -308,5 +336,30 @@ describe('OQ-352 the unit of work claims, releases and takes over test-send keys
     expect(
       await uow.run(other, (tx) => tx.idempotency.claim({ ...claim('uow-done-key-0001'), tenantId: TENANT_B })),
     ).toEqual({ kind: 'proceed' });
+  });
+});
+
+describe('R22 / OQ-369 migration 0123: the receivables notices name the account', () => {
+  it('R22 / OQ-369: every invoice, receipt, payment and dues default (in-app and email) names {{account.label}}, never {{unit.code}}', async () => {
+    const { rows } = await db.superPool.query<{ template_key: string; channel: string; subject: string; body: string }>(
+      `SELECT template_key, channel, subject, body FROM communications.notification_template
+        WHERE tenant_id IS NULL AND deleted_at IS NULL AND channel IN ('email', 'in_app') AND template_key = ANY($1::text[])`,
+      [ACCOUNT_LABEL_KEYS],
+    );
+    expect(rows).toHaveLength(ACCOUNT_LABEL_KEYS.length * 2);
+    for (const r of rows) {
+      const text = `${r.subject}\n${r.body}`;
+      expect(text, `${r.template_key} ${r.channel}`).toContain('{{account.label}}');
+      expect(text, `${r.template_key} ${r.channel}`).not.toContain('{{unit.code}}');
+    }
+  });
+
+  it('R22 / OQ-369: the WhatsApp mappings of those keys name no unit (their variable lists are unchanged and need no account)', async () => {
+    const { rows } = await db.superPool.query<{ template_key: string; variables: string[] }>(
+      `SELECT template_key, variables FROM communications.whatsapp_template WHERE template_key = ANY($1::text[])`,
+      [ACCOUNT_LABEL_KEYS],
+    );
+    expect(rows).toHaveLength(ACCOUNT_LABEL_KEYS.length);
+    for (const r of rows) expect(r.variables, r.template_key).not.toContain('unit.code');
   });
 });

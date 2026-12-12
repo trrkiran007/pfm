@@ -1,7 +1,7 @@
 import type { Booking } from '@propsquare/domain-bookings';
 import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DrizzleBookingRepository } from '../src/repositories';
+import { DrizzleAmenityRepository, DrizzleBookingRepository } from '../src/repositories';
 import { startDb, type TestDb } from './support/db';
 
 /** Booking repository against the migrated database as ps_app (RLS enforced). */
@@ -81,5 +81,40 @@ describe('BKG-04 booking repository persists the hold expiry', () => {
       new DrizzleBookingRepository(tx.db, tenantId, propertyId, null, ids).get(booking.id),
     );
     expect(stored?.holdExpiresAt?.toISOString()).toBe(expiry.toISOString());
+  });
+});
+
+describe('R25 m1 batched booking and amenity reads (notice display)', () => {
+  it('R25 m1: getMany answers the bookings and amenities of the given ids in one read each; unknown ids and other tenants are absent', async () => {
+    const tenantId = ids.next();
+    const propertyId = ids.next();
+    const amenityId = await seedAmenity(tenantId, propertyId);
+    const a = heldBooking(tenantId, propertyId, amenityId, null);
+    const b = {
+      ...heldBooking(tenantId, propertyId, amenityId, null),
+      startsAt: END,
+      endsAt: new Date(END.getTime() + 3_600_000),
+      blockedUntil: new Date(END.getTime() + 3_600_000),
+    };
+    await withTenantTransaction(db.appPool, { tenantId, propertyId }, async (tx) => {
+      const repo = new DrizzleBookingRepository(tx.db, tenantId, propertyId, null, ids);
+      await repo.insert(a);
+      await repo.insert(b);
+    });
+    const got = await withTenantTransaction(db.appPool, { tenantId, propertyId }, async (tx) => ({
+      bookings: await new DrizzleBookingRepository(tx.db, tenantId, propertyId, null, ids).getMany([
+        a.id,
+        b.id,
+        ids.next(),
+      ]),
+      amenities: await new DrizzleAmenityRepository(tx.db, tenantId, propertyId, null).getMany([amenityId, ids.next()]),
+    }));
+    expect(got.bookings.map((x) => x.id).sort()).toEqual([a.id, b.id].sort());
+    expect(got.amenities.map((x) => x.id)).toEqual([amenityId]);
+    const other = ids.next();
+    const foreign = await withTenantTransaction(db.appPool, { tenantId: other, propertyId }, async (tx) =>
+      new DrizzleBookingRepository(tx.db, other, propertyId, null, ids).getMany([a.id]),
+    );
+    expect(foreign).toEqual([]);
   });
 });
