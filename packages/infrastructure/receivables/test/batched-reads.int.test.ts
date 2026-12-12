@@ -223,8 +223,9 @@ describe('R25 m1 / R22 the notice display reads are batched and unlocked', () =>
     const q = createNoticeDisplayQueries(w.deps.uow);
     expect(await q.receipts(w.tenant, property, [w.deps.ids.next(), w.deps.ids.next()])).toEqual([]);
     expect(await q.payments(w.tenant, property, [w.deps.ids.next(), w.deps.ids.next()])).toEqual([]);
-    const receiptReads = log.filter((x) => /FROM receivables\.receipt\b/.test(x));
-    const paymentReads = log.filter((x) => /FROM receivables\.payment\b/.test(x));
+    // The display read of each kind (other statements, such as a column subquery, name the table too).
+    const receiptReads = log.filter((x) => /FROM receivables\.receipt r\s+WHERE r\.id = ANY/.test(x));
+    const paymentReads = log.filter((x) => /FROM receivables\.payment p\s+WHERE p\.id = ANY/.test(x));
     expect([receiptReads.length, paymentReads.length]).toEqual([1, 1]);
     expect([...receiptReads, ...paymentReads].some((x) => /FOR UPDATE/.test(x))).toBe(false);
   });

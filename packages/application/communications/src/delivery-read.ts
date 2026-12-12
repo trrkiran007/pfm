@@ -274,7 +274,10 @@ export class DeliveryLogService {
     const e = await this.enter(actor, propertyId, null, meta);
     if (!e.ok) return e;
     return this.d.uow.run({ tenantId: e.value, propertyId, userId: actor.userId }, async (tx) => {
-      const page = await tx.messages.page(query.filter, { limit: query.limit, cursor: query.cursor });
+      const page = await tx.messages.page(
+        { ...query.filter, propertyId },
+        { limit: query.limit, cursor: query.cursor },
+      );
       return ok({ items: page.items.map((m) => messageView(m)), nextCursor: page.nextCursor });
     });
   }

@@ -115,4 +115,8 @@ export class NoRecordedConsent implements WhatsAppConsentQuery {
   async hasConsent(_tenantId: string, _userId: string): Promise<boolean> {
     return false;
   }
+
+  async consentedUsers(): Promise<ReadonlySet<string>> {
+    return new Set();
+  }
 }

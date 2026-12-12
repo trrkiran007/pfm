@@ -89,9 +89,10 @@ describe('R25 m1 batched booking and amenity reads (notice display)', () => {
     const tenantId = ids.next();
     const propertyId = ids.next();
     const amenityId = await seedAmenity(tenantId, propertyId);
-    const a = heldBooking(tenantId, propertyId, amenityId, null);
+    const hold = new Date('2026-11-30T04:40:00Z');
+    const a = heldBooking(tenantId, propertyId, amenityId, hold);
     const b = {
-      ...heldBooking(tenantId, propertyId, amenityId, null),
+      ...heldBooking(tenantId, propertyId, amenityId, hold),
       startsAt: END,
       endsAt: new Date(END.getTime() + 3_600_000),
       blockedUntil: new Date(END.getTime() + 3_600_000),

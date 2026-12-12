@@ -604,6 +604,18 @@ export class PgInvoiceRepository implements InvoiceRepository {
     return rows[0] ? toInvoice(rows[0]) : null;
   }
 
+  /** R25 m1: the invoices of the given ids in one statement, no row lock. */
+  async getMany(ids: readonly string[]): Promise<InvoiceRow[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const { rows } = await this.client.query<InvoiceDbRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
+        WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL`,
+      [unique, this.tenantId, this.propertyId],
+    );
+    return rows.map(toInvoice);
+  }
+
   async recurringPeriodsOf(
     accountIds: readonly string[],
     periodStart: LocalDate,

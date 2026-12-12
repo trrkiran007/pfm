@@ -45,14 +45,19 @@ const required = (value: string | number | undefined, name: string): never | str
 
 /**
  * I7 slice 3 (COM-01, COM-15, ADR-0018): the email and WhatsApp adapters of the worker. Unset choices are the fakes in development
- * and test and fail closed elsewhere (every send answers `not_configured`, the message fails with that code); the fakes are refused
- * outside development and test. A provider chosen without a setting refuses to start, naming the setting only (never a value).
+ * and test; elsewhere each choice must be set explicitly (R25 m5), and `none` fails closed (every send answers `not_configured`,
+ * the message fails with that code); the fakes are refused outside development and test. A provider chosen without a setting refuses to start, naming the setting only (never a value).
  */
 export function messagingChannels(c: MessagingConfig): {
   readonly email: EmailChannel;
   readonly whatsapp: WhatsAppChannel;
 } {
   const local = c.nodeEnv === 'development' || c.nodeEnv === 'test';
+  // R25 m5: outside development and test every provider is a deliberate choice (`none` included); nothing defaults.
+  if (!local && c.emailProvider === undefined)
+    throw new Error('MESSAGING_EMAIL_PROVIDER must be set outside development and test (ses, smtp or none)');
+  if (!local && c.whatsappProvider === undefined)
+    throw new Error('MESSAGING_WHATSAPP_PROVIDER must be set outside development and test (touchbaze or none)');
   const emailChoice = c.emailProvider ?? (local ? 'fake' : 'none');
   const whatsappChoice = c.whatsappProvider ?? (local ? 'fake' : 'none');
   if (!local && (emailChoice === 'fake' || whatsappChoice === 'fake'))

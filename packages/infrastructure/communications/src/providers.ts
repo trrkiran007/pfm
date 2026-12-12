@@ -152,9 +152,11 @@ export class SesEmailChannel implements EmailChannel {
         return httpFailure('ses', res.status);
       }
       const json = (await res.json().catch(() => null)) as { MessageId?: unknown } | null;
+      // R25 M3: a 2xx is an accepted send; without a usable MessageId it is kept with no provider id (dispatch alerts
+      // provider_response_unparsed) and never retried, since a retry would send the email twice.
       return typeof json?.MessageId === 'string' && json.MessageId.length > 0 && json.MessageId.length <= 200
         ? { ok: true, providerMessageId: json.MessageId }
-        : transient('ses_bad_response');
+        : { ok: true, providerMessageId: null };
     } catch (e) {
       return thrown('ses', e);
     }
@@ -410,7 +412,10 @@ export class TouchbazeWhatsAppChannel implements WhatsAppChannel {
       }
       const json = (await res.json().catch(() => null)) as { id?: unknown; messageId?: unknown } | null;
       const id = typeof json?.id === 'string' ? json.id : typeof json?.messageId === 'string' ? json.messageId : null;
-      return id && id.length <= 200 ? { ok: true, providerMessageId: id } : transient('touchbaze_bad_response');
+      // R25 M3: as SES: a 2xx without a usable id is accepted with no provider id (alerted by dispatch), never retried.
+      return id && id.length > 0 && id.length <= 200
+        ? { ok: true, providerMessageId: id }
+        : { ok: true, providerMessageId: null };
     } catch (e) {
       return thrown('touchbaze', e);
     }
@@ -419,12 +424,52 @@ export class TouchbazeWhatsAppChannel implements WhatsAppChannel {
 
 // ----------------------------------------------------------------------------------------------- Per-provider limiter ------
 
-/** ADR-0018 "Providers": at most `max` calls of one provider in flight in this process; the rest wait their turn. */
-export function limitConcurrency<C extends { send(m: never): Promise<ChannelSendResult> }>(channel: C, max: number): C {
+/**
+ * ADR-0018 "Providers": at most `max` calls of one provider in flight in this process; the rest wait their turn.
+ *
+ * R25 M2: a message may carry `deadline` (the lease minus the provider timeout). A call still waiting at its deadline leaves the
+ * queue and answers `transient('limiter_timeout')` without calling the provider, so a sweep that took the message over after its
+ * lease expired is the only one to send it. The deadline is read on `clock` (the dispatcher's clock) when the turn comes, and a
+ * timer ends the wait in real time.
+ */
+export function limitConcurrency<C extends { send(m: never): Promise<ChannelSendResult> }>(
+  channel: C,
+  max: number,
+  clock: () => Date = () => new Date(),
+): C {
   let active = 0;
   const queue: (() => void)[] = [];
-  const acquire = () =>
-    active < max ? (active++, Promise.resolve()) : new Promise<void>((r) => queue.push(() => (active++, r())));
+  const pastDeadline = (deadline: Date | undefined) =>
+    deadline !== undefined && clock().getTime() >= deadline.getTime();
+  /** Resolves true with a slot taken, or false when the deadline passed first (no slot taken). */
+  const acquire = (deadline: Date | undefined): Promise<boolean> => {
+    if (active < max) {
+      active++;
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const turn = () => {
+        if (timer) clearTimeout(timer);
+        active++;
+        resolve(true);
+      };
+      queue.push(turn);
+      if (deadline) {
+        timer = setTimeout(
+          () => {
+            const i = queue.indexOf(turn);
+            if (i >= 0) {
+              queue.splice(i, 1);
+              resolve(false);
+            }
+          },
+          Math.max(0, deadline.getTime() - clock().getTime()),
+        );
+        timer.unref?.();
+      }
+    });
+  };
   const release = () => {
     active--;
     queue.shift()?.();
@@ -433,8 +478,12 @@ export function limitConcurrency<C extends { send(m: never): Promise<ChannelSend
   const limited = Object.create(channel) as C;
   Object.defineProperty(limited, 'send', {
     value: async (m: never) => {
-      await acquire();
+      const deadline = (m as { deadline?: Date | undefined }).deadline;
+      if (pastDeadline(deadline)) return transient('limiter_timeout');
+      if (!(await acquire(deadline))) return transient('limiter_timeout');
       try {
+        // The turn may come after the deadline (the clock moved while waiting): give it back without calling the provider.
+        if (pastDeadline(deadline)) return transient('limiter_timeout');
         return await channel.send(m);
       } finally {
         release();

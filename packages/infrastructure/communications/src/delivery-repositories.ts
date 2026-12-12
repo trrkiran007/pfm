@@ -192,22 +192,23 @@ export class PgMessageRepository implements MessageRepository {
     );
   }
 
+  /** R25 m4 / A02: the row moves only from `move.from` (`AND status = $from`); false when no row did. */
   async setStatus(
     id: string,
-    status: MessageStatus,
+    move: { readonly from: MessageStatus; readonly to: MessageStatus },
     f: { providerMessageId?: string | null; failureCode?: string | null; maskedDestination?: string | null },
-  ): Promise<void> {
-    await this.client.query(
+  ): Promise<boolean> {
+    const { rowCount } = await this.client.query(
       `UPDATE communications.message
           SET status = $2, claimed_until = NULL,
               provider_message_id = CASE WHEN $3::boolean THEN $4 ELSE provider_message_id END,
               failure_code = CASE WHEN $5::boolean THEN $6 ELSE failure_code END,
               masked_destination = CASE WHEN $7::boolean THEN $8 ELSE masked_destination END,
               version = version + 1, updated_at = $9
-        WHERE id = $1`,
+        WHERE id = $1 AND status = $10`,
       [
         id,
-        status,
+        move.to,
         f.providerMessageId !== undefined,
         f.providerMessageId ?? null,
         f.failureCode !== undefined,
@@ -215,8 +216,10 @@ export class PgMessageRepository implements MessageRepository {
         f.maskedDestination !== undefined,
         f.maskedDestination ?? null,
         this.now(),
+        move.from,
       ],
     );
+    return (rowCount ?? 0) > 0;
   }
 
   async scheduleRetry(id: string, notBefore: Date, failureCode: string): Promise<void> {
@@ -254,6 +257,8 @@ export class PgMessageRepository implements MessageRepository {
       params.push(value);
       where.push(sql.replace('?', `$${params.length}`));
     };
+    // R25 m2: the log filters its property itself (RLS is the second line, ADR-0004).
+    if (filter.propertyId) add('property_id = ?', filter.propertyId);
     if (filter.status) add('status = ?', filter.status);
     if (filter.channel) add('channel = ?', filter.channel);
     if (filter.notificationType) add('notification_type = ?', filter.notificationType);

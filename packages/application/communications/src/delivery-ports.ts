@@ -122,6 +122,8 @@ export interface MessageEventRow {
 }
 
 export interface MessageFilter {
+  /** R25 m2: the property the log is read for (the repository filters on it, RLS aside). */
+  readonly propertyId?: string | undefined;
   readonly status?: MessageStatus | undefined;
   readonly channel?: ChannelKind | undefined;
   readonly notificationType?: NotificationType | undefined;

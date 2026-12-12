@@ -38,6 +38,33 @@ export class PgNotificationPreferenceRepository implements NotificationPreferenc
     private readonly clock: Clock,
   ) {}
 
+  /** R25 m1: the entries of every recipient in one read (no lock), keyed `kind:id`; an empty list for one with none. */
+  async entriesOf(recipients: readonly RecipientRef[]): Promise<ReadonlyMap<string, readonly PreferenceEntry[]>> {
+    const out = new Map<string, PreferenceEntry[]>(recipients.map((r) => [`${r.kind}:${r.id}`, []]));
+    if (recipients.length === 0) return out;
+    const { rows } = await this.client.query<{
+      recipient_kind: string;
+      recipient_id: string;
+      notification_type: string;
+      channel: string;
+      enabled: boolean;
+    }>(
+      `SELECT p.recipient_kind, p.recipient_id::text AS recipient_id, p.notification_type, p.channel, p.enabled
+         FROM communications.notification_preference p
+         JOIN unnest($1::text[], $2::uuid[]) AS r(kind, id) ON p.recipient_kind = r.kind AND p.recipient_id = r.id
+        WHERE p.deleted_at IS NULL
+        ORDER BY p.created_at, p.id`,
+      [recipients.map((r) => r.kind), recipients.map((r) => r.id)],
+    );
+    for (const r of rows)
+      out.get(`${r.recipient_kind}:${r.recipient_id}`)?.push({
+        type: r.notification_type as NotificationType,
+        channel: r.channel as PreferenceEntry['channel'],
+        enabled: r.enabled,
+      });
+    return out;
+  }
+
   async get(recipient: RecipientRef, opts: { forUpdate?: boolean } = {}): Promise<StoredPreferenceSet | null> {
     const { rows } = await this.client.query<{
       notification_type: string;

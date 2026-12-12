@@ -27,47 +27,51 @@ export interface PlatformWhatsAppMapping {
   readonly approvalStatus: WhatsAppApprovalStatus;
 }
 
-/** Per key: the subject (in-app title) and the one-paragraph message; the email adds a greeting and a sign-off. */
+/**
+ * Per key: the subject (in-app title) and the one-paragraph message; the email adds a greeting and a sign-off. R22 / OQ-369: the
+ * invoice, receipt, payment and dues texts name the billed account as {{account.label}} (the unit code, or the member number of
+ * a membership account), loaded by migration 0123 (the 0117 rows held `{{term.unit}} {{unit.code}}`).
+ */
 const TEXT: Readonly<Record<string, { readonly subject: string; readonly line: string }>> = {
   'receivables.invoice.issued': {
-    subject: 'Invoice {{invoice.number}} for {{term.unit}} {{unit.code}}',
-    line: 'Invoice {{invoice.number}} of {{invoice.total}} for {{term.unit}} {{unit.code}} is due on {{invoice.dueDate}}. View and pay: {{invoice.link}}',
+    subject: 'Invoice {{invoice.number}} for {{account.label}}',
+    line: 'Invoice {{invoice.number}} of {{invoice.total}} for {{account.label}} is due on {{invoice.dueDate}}. View and pay: {{invoice.link}}',
   },
   'receivables.receipt.issued': {
-    subject: 'Receipt {{receipt.number}} for {{term.unit}} {{unit.code}}',
-    line: 'We received {{receipt.amount}} on {{receipt.date}} for {{term.unit}} {{unit.code}}. Receipt {{receipt.number}}: {{receipt.link}}',
+    subject: 'Receipt {{receipt.number}} for {{account.label}}',
+    line: 'We received {{receipt.amount}} on {{receipt.date}} for {{account.label}}. Receipt {{receipt.number}}: {{receipt.link}}',
   },
   'receivables.receipt.provisional': {
     subject: 'Provisional receipt {{receipt.number}}',
-    line: 'Your cheque of {{receipt.amount}} dated {{receipt.date}} for {{term.unit}} {{unit.code}} is received, subject to realisation. Provisional receipt {{receipt.number}}: {{receipt.link}}',
+    line: 'Your cheque of {{receipt.amount}} dated {{receipt.date}} for {{account.label}} is received, subject to realisation. Provisional receipt {{receipt.number}}: {{receipt.link}}',
   },
   'receivables.receipt.cancelled': {
     subject: 'Receipt {{receipt.number}} cancelled',
-    line: 'Receipt {{receipt.number}} of {{receipt.amount}} for {{term.unit}} {{unit.code}} has been cancelled. Details: {{receipt.link}}',
+    line: 'Receipt {{receipt.number}} of {{receipt.amount}} for {{account.label}} has been cancelled. Details: {{receipt.link}}',
   },
   'receivables.receipt.duplicate': {
     subject: 'Copy of receipt {{receipt.number}}',
-    line: 'Here is a copy of receipt {{receipt.number}} of {{receipt.amount}} dated {{receipt.date}} for {{term.unit}} {{unit.code}}: {{receipt.link}}',
+    line: 'Here is a copy of receipt {{receipt.number}} of {{receipt.amount}} dated {{receipt.date}} for {{account.label}}: {{receipt.link}}',
   },
   'receivables.payment.paid-meanwhile': {
     subject: 'Your payment was kept as advance credit',
-    line: 'Your payment of {{payment.amount}} on {{payment.date}} for {{term.unit}} {{unit.code}} arrived after the dues were settled, so it is kept as advance credit. Details: {{payment.link}}',
+    line: 'Your payment of {{payment.amount}} on {{payment.date}} for {{account.label}} arrived after the dues were settled, so it is kept as advance credit. Details: {{payment.link}}',
   },
   'receivables.payment.failed': {
     subject: 'Your payment did not go through',
-    line: 'Your payment of {{payment.amount}} on {{payment.date}} for {{term.unit}} {{unit.code}} did not go through. No money was taken. Try again: {{payment.link}}',
+    line: 'Your payment of {{payment.amount}} on {{payment.date}} for {{account.label}} did not go through. No money was taken. Try again: {{payment.link}}',
   },
   'receivables.cheque.bounced': {
     subject: 'Your cheque was returned',
-    line: 'Your cheque of {{payment.amount}} dated {{payment.date}} for {{term.unit}} {{unit.code}} was returned unpaid. The dues are open again: {{payment.link}}',
+    line: 'Your cheque of {{payment.amount}} dated {{payment.date}} for {{account.label}} was returned unpaid. The dues are open again: {{payment.link}}',
   },
   'receivables.payment.reversed': {
     subject: 'A payment was reversed',
-    line: 'The payment of {{payment.amount}} on {{payment.date}} for {{term.unit}} {{unit.code}} was reversed. Details: {{payment.link}}',
+    line: 'The payment of {{payment.amount}} on {{payment.date}} for {{account.label}} was reversed. Details: {{payment.link}}',
   },
   'receivables.dues.reminder': {
-    subject: '{{term.maintenance}} due for {{term.unit}} {{unit.code}}',
-    line: 'A balance of {{invoice.balance}} on invoice {{invoice.number}} for {{term.unit}} {{unit.code}} is due on {{invoice.dueDate}}. Pay now: {{invoice.link}}',
+    subject: '{{term.maintenance}} due for {{account.label}}',
+    line: 'A balance of {{invoice.balance}} on invoice {{invoice.number}} for {{account.label}} is due on {{invoice.dueDate}}. Pay now: {{invoice.link}}',
   },
   'booking.confirmed': {
     subject: 'Booking confirmed: {{booking.amenity}}',
