@@ -207,8 +207,15 @@ const cb = (over: Partial<NormalizedCallback>): NormalizedCallback => ({
 });
 
 async function receive(callbacks: NormalizedCallback[], body = `body-${++seq}`) {
-  stub.next = { valid: true, kind: 'callbacks', bodyHash: HASH(body), callbacks };
-  return new MessagingWebhookService(webhookDeps()).receive('ses', { rawBody: Buffer.from(body), headers: {} }, meta);
+  const reading: WebhookReading = { valid: true, kind: 'callbacks', bodyHash: HASH(body), callbacks };
+  stub.next = reading;
+  // Each delivery reads its own body (parallel deliveries in the storm must not share the stub's slot).
+  const own: MessagingWebhookReader = { enabled: () => true, read: async () => reading };
+  return new MessagingWebhookService(webhookDeps(own)).receive(
+    'ses',
+    { rawBody: Buffer.from(body), headers: {} },
+    meta,
+  );
 }
 
 /** Process every stored, unprocessed callback of the tenant (as the worker's consumer would, one event each). */
@@ -271,6 +278,9 @@ describe('ADR-0018 / ADR-0016 migration 0124: the callback projection, its funct
       { p: 'ops_setting.ops_setting_owner', roles: '{ps_migrator}' },
       { p: 'ops_setting.platform_update', roles: '{public}' },
       { p: 'ops_setting.tenant_read', roles: '{public}' },
+      // A15 (R30 / OQ-381): the purge's owner policies (SELECT and DELETE of matched rows only) are added by 0125.
+      { p: 'provider_callback.matched_purge_owner', roles: '{ps_migrator}' },
+      { p: 'provider_callback.matched_purge_read_owner', roles: '{ps_migrator}' },
       { p: 'provider_callback.property_scope', roles: '{public}' },
       { p: 'provider_callback.tenant_isolation', roles: '{public}' },
       { p: 'provider_callback.unmatched_owner', roles: '{ps_migrator}' },
@@ -822,6 +832,14 @@ async function holdLock(provider: string, providerMessageId: string) {
 }
 
 describe('R28 M1 the webhook lookup and dispatch transaction 2 serialise on the provider-id lock', () => {
+  // The fake provider numbers its sends per test (fake-email-1 first): earlier messages keep that id, which would make the id
+  // ambiguous for the lookup. They get another id here (as their own provider would have given).
+  beforeEach(async () => {
+    await db.superPool.query(
+      `UPDATE communications.message SET provider_message_id = 'retired-' || id WHERE provider_message_id = 'fake-email-1'`,
+    );
+  });
+
   it('ADR-0018: the webhook gets the lock first (looks up before transaction 2 commits): it records unmatched; transaction 2 then re-matches and applies it', async () => {
     const id = await queuedEmail();
     const release = await holdLock('ses', 'fake-email-1');
@@ -865,6 +883,10 @@ describe('R28 M1 the webhook lookup and dispatch transaction 2 serialise on the 
   });
 
   it('ADR-0018 (defect F1 probe, adapted): a callback left unmatched for a message that has its provider id is re-matched by the platform check before any alert', async () => {
+    // Earlier tests' unmatched callbacks are alerted already (this test counts its own alerts only).
+    await db.superPool.query(
+      `UPDATE communications.provider_callback SET alerted_at = now() WHERE tenant_id IS NULL AND alerted_at IS NULL`,
+    );
     const { id, providerId } = await sentEmail();
     // As if it slipped past the lock (or was stored before this fix): unmatched, for a provider id a message carries.
     await withRequestTransaction(db.appPool, { tenantId: null }, ({ client }) =>

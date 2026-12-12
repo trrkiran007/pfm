@@ -5,7 +5,10 @@ import type {
   WebhookReading,
 } from '@propsquare/application-communications';
 import {
+  TOUCHBAZE_MAX_EVENTS,
+  isUntrackedReference,
   sesStatusOf,
+  touchbazeErrorCode,
   touchbazeStatusOf,
   type CallbackProvider,
   type NormalizedCallback,
@@ -28,6 +31,8 @@ import { X509Certificate, createHash, createHmac, createVerify, timingSafeEqual 
 
 export interface TouchbazeWebhookConfig {
   readonly secret: string;
+  /** R29 m6 / OQ-378: the previous secret, accepted as well while a rotation is under way. */
+  readonly previousSecret?: string;
   /** Lower-case header name. */
   readonly header: string;
   readonly algorithm: 'sha256' | 'sha512';
@@ -39,6 +44,10 @@ export interface SesSnsWebhookConfig {
   readonly maxAgeSeconds: number;
   /** PEM certificates the SNS signing certificate must be issued by; empty: pinned host, name and validity only. */
   readonly trustAnchorsPem?: readonly string[];
+  /** R30 / OQ-377: SignatureVersion 1 (SHA1withRSA) is accepted only when true (absent: accepted; production config: false). */
+  readonly acceptSignatureV1?: boolean;
+  /** R30 / OQ-376: SES Open and Click count as read only when true (absent: true; the launch configuration: false, ignored). */
+  readonly openClickAsRead?: boolean;
 }
 
 /** ADR-0018: where the SNS signing certificate comes from (HTTPS in production, a fake in tests). */
@@ -48,6 +57,10 @@ export interface SnsCertificateSource {
 
 const FUTURE_SKEW_MS = 5 * 60_000;
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
+/** ADR-0018: an AWS region shape (`ap-south-1`); anything else pins nothing and refuses to start. */
+export const isAwsRegion = (region: string): boolean => REGION.test(region);
+/** R28 M4: how long a failed certificate fetch is remembered per URL. */
+const FAILED_FETCH_TTL_MS = 5 * 60_000;
 const MAX_CERT_BYTES = 16 * 1024;
 const FETCH_TIMEOUT_MS = 5_000;
 
@@ -84,22 +97,36 @@ export class HttpsSnsCertificateSource implements SnsCertificateSource {
   }
 }
 
-/** ADR-0018: one fetch per certificate URL (bounded; a failed fetch is not cached). */
+/**
+ * ADR-0018: one fetch per certificate URL (bounded). R28 M4: a failed fetch is remembered for 5 minutes per URL (bounded too), so
+ * a flood naming one pinned URL does not fetch again and again; after that the next delivery fetches again.
+ */
 export class CachingSnsCertificateSource implements SnsCertificateSource {
   private readonly cache = new Map<string, Promise<string>>();
+  private readonly failed = new Map<string, number>();
 
   constructor(
     private readonly inner: SnsCertificateSource,
     private readonly max = 32,
+    private readonly nowMs: () => number = Date.now,
   ) {}
 
   pem(url: string): Promise<string> {
     const hit = this.cache.get(url);
     if (hit) return hit;
+    const until = this.failed.get(url);
+    if (until !== undefined) {
+      if (this.nowMs() <= until) return Promise.reject(new Error('SNS certificate fetch failed recently'));
+      this.failed.delete(url);
+    }
     if (this.cache.size >= this.max) this.cache.delete(this.cache.keys().next().value as string);
     const p = this.inner.pem(url);
     this.cache.set(url, p);
-    p.catch(() => this.cache.delete(url));
+    p.catch(() => {
+      this.cache.delete(url);
+      if (this.failed.size >= this.max) this.failed.delete(this.failed.keys().next().value as string);
+      this.failed.set(url, this.nowMs() + FAILED_FETCH_TTL_MS);
+    });
     return p;
   }
 }
@@ -145,15 +172,6 @@ const parseJson = (raw: Uint8Array): unknown => {
     return undefined;
   }
 };
-
-/** A provider's free-text failure reason as a code (`touchbaze_<slug>`), never the text itself beyond 64 safe characters. */
-function touchbazeCode(v: unknown): string {
-  const slug = (str(v) ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  return `touchbaze_${slug || 'failed'}`.slice(0, 64).replace(/_+$/, '');
-}
 
 const SNS_NOTIFICATION_FIELDS = ['Message', 'MessageId', 'Subject', 'Timestamp', 'TopicArn', 'Type'] as const;
 const SNS_SUBSCRIPTION_FIELDS = [
@@ -231,31 +249,45 @@ export class ProviderWebhookReader implements MessagingWebhookReader {
     const given = delivery.headers[c.header.toLowerCase()];
     if (!given) return { valid: false, reason: 'missing_signature' };
     const hex = given.startsWith(`${c.algorithm}=`) ? given.slice(c.algorithm.length + 1) : given;
-    const expected = createHmac(c.algorithm, c.secret).update(delivery.rawBody).digest();
     const presented = /^[0-9a-fA-F]+$/.test(hex) ? Buffer.from(hex, 'hex') : Buffer.alloc(0);
-    if (presented.length !== expected.length || !timingSafeEqual(presented, expected))
-      return { valid: false, reason: 'bad_signature' };
+    // R29 m6 / OQ-378: the current secret, or the previous one during a rotation; each compared in constant time.
+    const secrets = c.previousSecret ? [c.secret, c.previousSecret] : [c.secret];
+    const verified = secrets.some((secret) => {
+      const expected = createHmac(c.algorithm, secret).update(delivery.rawBody).digest();
+      return presented.length === expected.length && timingSafeEqual(presented, expected);
+    });
+    if (!verified) return { valid: false, reason: 'bad_signature' };
     const bodyHash = createHash('sha256').update(delivery.rawBody).digest('hex');
     const json = rec(parseJson(delivery.rawBody));
     const list = json ? (Array.isArray(json.events) ? json.events : [json]) : null;
-    if (!list || list.length === 0) return { valid: true, kind: 'unreadable', bodyHash };
+    // R29 m7: at most TOUCHBAZE_MAX_EVENTS per delivery.
+    if (!list || list.length === 0 || list.length > TOUCHBAZE_MAX_EVENTS)
+      return { valid: true, kind: 'unreadable', bodyHash };
     const callbacks: NormalizedCallback[] = [];
+    let untracked = 0;
     for (const item of list) {
       const e = rec(item);
       const raw = e ? str(e.status) : null;
       if (!e || !raw) return { valid: true, kind: 'unreadable', bodyHash };
+      const clientReference = boundedId(e.clientReference);
+      // R28 M5: the callback of an untracked send (a template test) is left out and counted.
+      if (isUntrackedReference(clientReference)) {
+        untracked += 1;
+        continue;
+      }
       const status = touchbazeStatusOf(raw);
       callbacks.push({
         provider: 'touchbaze',
         providerEventId: boundedId(e.id),
-        clientReference: boundedId(e.clientReference),
+        clientReference,
         providerMessageId: boundedId(e.messageId),
         status,
-        errorCode: status === 'failed' ? touchbazeCode(e.errorCode ?? e.reason) : null,
+        // R28 M2: only `errorCode`, only as a short token; the free-text `reason` is never read.
+        errorCode: status === 'failed' ? touchbazeErrorCode(e.errorCode) : null,
         providerAt: instant(e.timestamp),
       });
     }
-    return { valid: true, kind: 'callbacks', bodyHash, callbacks };
+    return { valid: true, kind: 'callbacks', bodyHash, callbacks, ...(untracked > 0 ? { untracked } : {}) };
   }
 
   // ----------------------------------------------------------------------------------------------------------------- SES ----
@@ -266,8 +298,9 @@ export class ProviderWebhookReader implements MessagingWebhookReader {
     const signature = str(env.Signature);
     const certUrl = str(env.SigningCertURL);
     const version = env.SignatureVersion;
-    if (!signature || !certUrl || (version !== '1' && version !== '2'))
-      return { valid: false, reason: 'missing_signature' };
+    // R30 / OQ-377: version 1 only when the configuration accepts it (refused by default in production).
+    const v1 = version === '1' && c.acceptSignatureV1 !== false;
+    if (!signature || !certUrl || (!v1 && version !== '2')) return { valid: false, reason: 'missing_signature' };
     const text = snsStringToSign(env);
     if (text === null) return { valid: false, reason: 'bad_signature' };
     if (!isPinnedSnsUrl(certUrl, c.region, 'certificate')) return { valid: false, reason: 'untrusted_certificate' };
@@ -295,13 +328,19 @@ export class ProviderWebhookReader implements MessagingWebhookReader {
         : { valid: true, kind: 'unreadable', bodyHash };
     }
     if (env.Type === 'UnsubscribeConfirmation') return { valid: true, kind: 'ignored', bodyHash };
-    const callback = this.sesCallback(env, at);
+    const callback = this.sesCallback(c, env, at);
+    if (callback === 'untracked') return { valid: true, kind: 'callbacks', bodyHash, callbacks: [], untracked: 1 };
+    if (callback === 'ignored') return { valid: true, kind: 'ignored', bodyHash };
     return callback
       ? { valid: true, kind: 'callbacks', bodyHash, callbacks: [callback] }
       : { valid: true, kind: 'unreadable', bodyHash };
   }
 
-  private sesCallback(env: Record<string, unknown>, snsAt: Date): NormalizedCallback | null {
+  private sesCallback(
+    c: SesSnsWebhookConfig,
+    env: Record<string, unknown>,
+    snsAt: Date,
+  ): NormalizedCallback | 'untracked' | 'ignored' | null {
     const msg = rec(typeof env.Message === 'string' ? parseJson(Buffer.from(env.Message, 'utf8')) : undefined);
     if (!msg) return null;
     const eventType = str(msg.eventType) ?? str(msg.notificationType);
@@ -312,6 +351,11 @@ export class ProviderWebhookReader implements MessagingWebhookReader {
     const bounceType = detail && eventType === 'Bounce' ? str(detail.bounceType) : null;
     const tags = rec(mail.tags);
     const ours = tags && Array.isArray(tags.ps_message) ? boundedId(tags.ps_message[0]) : null;
+    // R28 M5: a send without a message (a template test) carries ps_kind=untracked: skipped and counted.
+    const kind = tags && Array.isArray(tags.ps_kind) ? tags.ps_kind[0] : null;
+    if (kind === 'untracked' || isUntrackedReference(ours)) return 'untracked';
+    // R30 / OQ-376: open and click tracking is off at launch: such an event is not a status.
+    if ((eventType === 'Open' || eventType === 'Click') && c.openClickAsRead === false) return 'ignored';
     const { status, errorCode } = sesStatusOf(eventType, bounceType);
     return {
       provider: 'ses',

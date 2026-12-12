@@ -38,9 +38,15 @@ export async function runMigrations(opts: {
   connectionString: string;
   dir: string;
   log?: (msg: string) => void;
+  /**
+   * I7 slice 4 fix (R29 M22): apply the stream only through this migration number (for example '0123'), so a test can write data
+   * as it existed then and apply the rest afterwards. Absent: every file.
+   */
+  through?: string;
 }): Promise<string[]> {
   const log = opts.log ?? (() => undefined);
-  const files = readMigrations(opts.dir);
+  const through = opts.through;
+  const files = readMigrations(opts.dir).filter((f) => through === undefined || f.name.slice(0, 4) <= through);
   const client = new pg.Client({ connectionString: opts.connectionString, application_name: 'propsquare-migrator' });
   await client.connect();
   try {

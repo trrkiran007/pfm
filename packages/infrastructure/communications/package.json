@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./test-kit": {
+      "types": "./dist/sns-test-kit.d.ts",
+      "default": "./dist/sns-test-kit.js"
     }
   },
   "files": [

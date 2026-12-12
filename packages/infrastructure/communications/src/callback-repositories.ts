@@ -1,10 +1,12 @@
 import type {
   CallbackOutcome,
+  CallbackScope,
   CallbackScopeResolver,
   CommunicationsOpsSettings,
   OpsThresholds,
   ProviderCallbackRepository,
   ProviderCallbackRow,
+  RematchCandidate,
   StoredProviderCallback,
   UnmatchedCallbackStore,
 } from '@propsquare/application-communications';
@@ -130,6 +132,8 @@ export class PgProviderCallbackRepository implements ProviderCallbackRepository 
   }
 
   async matchUnmatched(provider: CallbackProvider, providerMessageId: string, messageId: string): Promise<string[]> {
+    // R28 M1: the provider-id lock the webhook holds around its lookup and unmatched record (taken before the re-match).
+    await lockProviderId(this.client, provider, providerMessageId);
     const { rows } = await this.client.query<{ id: string }>(
       `SELECT communications.match_unmatched_callbacks($1, $2, $3) AS id`,
       [provider, providerMessageId, messageId],
@@ -138,39 +142,52 @@ export class PgProviderCallbackRepository implements ProviderCallbackRepository 
   }
 }
 
+/**
+ * R28 M1: the transaction-scoped advisory lock of one provider message id. Dispatch's transaction 2 takes it before its re-match;
+ * the webhook takes it around its lookup and unmatched record: whichever comes second sees what the first committed.
+ */
+async function lockProviderId(client: PoolClient, provider: string, providerMessageId: string): Promise<void> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2))`, [provider, providerMessageId]);
+}
+
 /** A runtime transaction without a tenant (ADR-0016): only the definer functions answer anything there. */
 const tenantless = <T>(pool: Pool, fn: (client: PoolClient) => Promise<T>) =>
   withRequestTransaction(pool, { tenantId: null }, ({ client }) => fn(client));
 
+const scopeOf = async (
+  c: PoolClient,
+  input: { provider: CallbackProvider; clientReference: string | null; providerMessageId: string | null },
+): Promise<CallbackScope | null> => {
+  if (!input.clientReference && !input.providerMessageId) return null;
+  const { rows } = await c.query<{ tenant_id: string; property_id: string | null; message_id: string }>(
+    `SELECT tenant_id, property_id, message_id FROM communications.callback_scope($1, $2, $3)`,
+    [callbackChannelOf(input.provider), input.clientReference, input.providerMessageId],
+  );
+  const r = rows.length === 1 ? rows[0] : undefined;
+  return r ? { tenantId: r.tenant_id, propertyId: r.property_id, messageId: r.message_id } : null;
+};
+
 export class PgCallbackScopeResolver implements CallbackScopeResolver {
   constructor(private readonly pool: Pool) {}
 
-  async resolve(input: {
+  /** The definer lookup alone (read-only, no lock): the tenant, property and message of a callback, or null. */
+  resolve(input: {
     provider: CallbackProvider;
     clientReference: string | null;
     providerMessageId: string | null;
-  }): Promise<{ tenantId: string; propertyId: string | null; messageId: string } | null> {
-    if (!input.clientReference && !input.providerMessageId) return null;
-    const rows = await tenantless(
-      this.pool,
-      async (c) =>
-        (
-          await c.query<{ tenant_id: string; property_id: string | null; message_id: string }>(
-            `SELECT tenant_id, property_id, message_id FROM communications.callback_scope($1, $2, $3)`,
-            [callbackChannelOf(input.provider), input.clientReference, input.providerMessageId],
-          )
-        ).rows,
-    );
-    const r = rows.length === 1 ? rows[0] : undefined;
-    return r ? { tenantId: r.tenant_id, propertyId: r.property_id, messageId: r.message_id } : null;
+  }): Promise<CallbackScope | null> {
+    return tenantless(this.pool, (c) => scopeOf(c, input));
   }
-}
 
-export class PgUnmatchedCallbackStore implements UnmatchedCallbackStore {
-  constructor(private readonly pool: Pool) {}
-
-  record(row: ProviderCallbackRow): Promise<boolean> {
+  /**
+   * R28 M1: one tenantless transaction: the provider-id lock (when the callback carries a provider id), the definer lookup and,
+   * when no message matches, the definer record of the unmatched callback.
+   */
+  resolveOrRecord(row: ProviderCallbackRow): Promise<{ scope: CallbackScope | null; recorded: boolean }> {
     return tenantless(this.pool, async (c) => {
+      if (row.providerMessageId) await lockProviderId(c, row.provider, row.providerMessageId);
+      const scope = await scopeOf(c, row);
+      if (scope) return { scope, recorded: false };
       const { rows } = await c.query<{ stored: boolean }>(
         `SELECT communications.record_unmatched_callback($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) AS stored`,
         [
@@ -186,7 +203,52 @@ export class PgUnmatchedCallbackStore implements UnmatchedCallbackStore {
           row.receivedAt,
         ],
       );
-      return rows[0]?.stored === true;
+      return { scope: null, recorded: rows[0]?.stored === true };
+    });
+  }
+}
+
+/** ADR-0018 / R29 nit: the platform side of unmatched callbacks; constructed on the ps_system pool (the definer functions). */
+export class PgUnmatchedCallbackStore implements UnmatchedCallbackStore {
+  constructor(private readonly pool: Pool) {}
+
+  rematchCandidates(limit: number): Promise<RematchCandidate[]> {
+    return tenantless(this.pool, async (c) => {
+      const { rows } = await c.query<{
+        callback_id: string;
+        provider: string;
+        provider_message_id: string;
+        tenant_id: string;
+        property_id: string | null;
+        message_id: string;
+      }>(
+        `SELECT callback_id, provider, provider_message_id, tenant_id, property_id, message_id
+           FROM communications.rematch_candidates($1)`,
+        [limit],
+      );
+      return rows
+        .filter((r): r is typeof r & { provider: CallbackProvider } => isCallbackProvider(r.provider))
+        .map((r) => ({
+          callbackId: r.callback_id,
+          provider: r.provider,
+          providerMessageId: r.provider_message_id,
+          tenantId: r.tenant_id,
+          propertyId: r.property_id,
+          messageId: r.message_id,
+        }));
+    });
+  }
+
+  purge(cutoffs: {
+    unmatchedAlertedBefore: Date;
+    matchedBefore: Date;
+  }): Promise<{ unmatched: number; matched: number }> {
+    return tenantless(this.pool, async (c) => {
+      const { rows } = await c.query<{ unmatched: string; matched: string }>(
+        `SELECT unmatched, matched FROM communications.purge_provider_callbacks($1, $2)`,
+        [cutoffs.unmatchedAlertedBefore, cutoffs.matchedBefore],
+      );
+      return { unmatched: Number(rows[0]?.unmatched ?? 0), matched: Number(rows[0]?.matched ?? 0) };
     });
   }
 

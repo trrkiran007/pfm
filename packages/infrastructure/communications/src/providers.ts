@@ -5,7 +5,7 @@ import type {
   WhatsAppChannel,
   WhatsAppMessage,
 } from '@propsquare/application-communications';
-import { PROVIDER_TIMEOUT_MS } from '@propsquare/domain-communications';
+import { PROVIDER_TIMEOUT_MS, isUntrackedReference } from '@propsquare/domain-communications';
 import { createHash, createHmac } from 'node:crypto';
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect, type TLSSocket } from 'node:tls';
@@ -125,7 +125,11 @@ export class SesEmailChannel implements EmailChannel {
           Body: { Text: { Data: m.text, Charset: 'UTF-8' }, Html: { Data: m.html, Charset: 'UTF-8' } },
         },
       },
-      EmailTags: [{ Name: 'ps_message', Value: m.clientReference }],
+      // R28 M5: a send without a message (a template test) is marked, so the webhook skips its status callbacks.
+      EmailTags: [
+        { Name: 'ps_message', Value: m.clientReference },
+        ...(isUntrackedReference(m.clientReference) ? [{ Name: 'ps_kind', Value: 'untracked' }] : []),
+      ],
       ...(this.c.configurationSet ? { ConfigurationSetName: this.c.configurationSet } : {}),
     });
     const headers = signV4({

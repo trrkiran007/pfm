@@ -745,7 +745,7 @@ describe('R30 / OQ-376 SES open and click events', () => {
 
 describe('ADR-0018 the synthetic test kit is not part of the production package (tester observation)', () => {
   it('ADR-0018: the package index exports no test kit (it has its own test-only entry)', async () => {
-    const prod = (await import('./index')) as Record<string, unknown>;
+    const prod = (await import('./index.js')) as Record<string, unknown>;
     for (const name of ['SyntheticAuthority', 'signSnsEnvelope', 'sesEvent', 'signTouchbaze'])
       expect(prod[name], name).toBeUndefined();
   });
