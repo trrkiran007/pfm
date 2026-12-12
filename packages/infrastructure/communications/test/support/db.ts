@@ -19,13 +19,26 @@ export interface TestDb {
 
 /** Throwaway PostgreSQL 16 with the ADR-0004 roles and the real migrations. */
 export async function startDb(): Promise<TestDb> {
+  return startDbAt(undefined);
+}
+
+/**
+ * I7 slice 4 fix (R29 M22): a migration-on-existing-data harness, reusable by later slices. The database is migrated through the
+ * given migration number only (for example '0123'); the test writes rows as they existed then, and `migrate()` applies the rest
+ * (the names applied are answered), so a data migration is checked against data written before it.
+ */
+export async function startDbAt(
+  through: string | undefined,
+): Promise<TestDb & { readonly migrate: () => Promise<string[]> }> {
   const container = await new PostgreSqlContainer('postgres:16-alpine')
     .withDatabase('propsquare')
     .withCopyFilesToContainer([{ source: ROLES_SQL, target: '/docker-entrypoint-initdb.d/01-roles.sql' }])
     .start();
   const url = (role: keyof typeof PASSWORDS) =>
     `postgres://${role}:${PASSWORDS[role]}@${container.getHost()}:${container.getPort()}/propsquare`;
-  await runMigrations({ connectionString: url('ps_migrator'), dir: MIGRATIONS_DIR });
+  const migrate = (upTo?: string) =>
+    runMigrations({ connectionString: url('ps_migrator'), dir: MIGRATIONS_DIR, ...(upTo ? { through: upTo } : {}) });
+  await migrate(through);
   const pools: Pool[] = [];
   const open = (cs: string) => {
     const p = createPool({ connectionString: cs, max: 8, applicationName: 'propsquare-infra-test' });
@@ -35,6 +48,7 @@ export async function startDb(): Promise<TestDb> {
   };
   return {
     container,
+    migrate: () => migrate(),
     appPool: open(url('ps_app')),
     systemPool: open(url('ps_system')),
     superPool: open(container.getConnectionUri()),

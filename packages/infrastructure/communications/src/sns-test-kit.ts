@@ -161,6 +161,8 @@ export function sesEvent(o: {
   readonly at: Date;
   readonly bounceType?: string;
   readonly destination?: string;
+  /** Extra message tags (R28 M5: `ps_kind: ['untracked']`). */
+  readonly tags?: Readonly<Record<string, readonly string[]>>;
 }): string {
   const at = o.at.toISOString();
   const detailKey = o.eventType.charAt(0).toLowerCase() + o.eventType.slice(1);
@@ -170,7 +172,7 @@ export function sesEvent(o: {
       timestamp: at,
       messageId: o.sesMessageId,
       destination: [o.destination ?? 'synthetic.resident@example.test'],
-      tags: o.ourMessageId ? { ps_message: [o.ourMessageId] } : {},
+      tags: { ...(o.ourMessageId ? { ps_message: [o.ourMessageId] } : {}), ...(o.tags ?? {}) },
     },
     [detailKey]: {
       timestamp: at,

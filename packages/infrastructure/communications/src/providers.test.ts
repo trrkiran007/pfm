@@ -100,6 +100,17 @@ describe('COM-01 Amazon SES v2 adapter', () => {
     });
   });
 
+  it('R28 M5: an untracked send (a template test) also carries ps_kind=untracked, so its status callbacks are skipped', async () => {
+    const srv = await http(() => ({ status: 200, json: { MessageId: 'ses-0002' } }));
+    const ref = 'untracked-0193a1c2-7b4e-7c1d-9f00-000000000777';
+    await ses(srv.url).send({ ...MESSAGE, clientReference: ref });
+    const body = JSON.parse(srv.seen[0]!.body) as Record<string, unknown>;
+    expect(body.EmailTags).toEqual([
+      { Name: 'ps_message', Value: ref },
+      { Name: 'ps_kind', Value: 'untracked' },
+    ]);
+  });
+
   it('BR-COM-04: 429 and 5xx are transient; another 4xx is permanent; a timeout or refused connection is transient', async () => {
     for (const [status, expected] of [
       [429, { ok: false, failure: 'transient', code: 'ses_429' }],

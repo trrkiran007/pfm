@@ -1,5 +1,6 @@
 import {
   CallbackProcessor,
+  CallbackPurge,
   DispatchService,
   IntakeService,
   MessagingWebhookService,
@@ -7,6 +8,7 @@ import {
   type DeliveryDeps,
   type MessagingWebhookDeps,
   type MessagingWebhookReader,
+  type UnmatchedCallbackCheckDeps,
   type NoticeRequestInput,
   type WebhookReading,
 } from '@propsquare/application-communications';
@@ -24,10 +26,8 @@ import {
   PgCommunicationsOpsSettings,
   PgUnmatchedCallbackStore,
   ProviderWebhookReader,
-  SyntheticAuthority,
-  sesEvent,
-  signSnsEnvelope,
 } from '../src';
+import { SyntheticAuthority, sesEvent, signSnsEnvelope } from '../src/sns-test-kit';
 import { startDb, type TestDb } from './support/db';
 
 /**
@@ -175,11 +175,21 @@ function webhookDeps(reader: MessagingWebhookReader = stub): MessagingWebhookDep
     clock,
     reader,
     scopes: new PgCallbackScopeResolver(db.appPool),
-    unmatched: new PgUnmatchedCallbackStore(db.appPool),
     subscriptions: { confirm: async () => true },
-    limiter: { hit: async () => ({ allowed: true }) },
+    limiter: { hit: async () => ({ allowed: true }), peek: async () => ({ allowed: true }) },
     monitor: deps().monitor,
     settings: new PgCommunicationsOpsSettings(db.appPool),
+  };
+}
+
+/** R28 M1 / nit: the platform check runs its definer calls as ps_system (enumerate and fan out) and re-matches as ps_app. */
+function checkDeps(): UnmatchedCallbackCheckDeps {
+  return {
+    uow: deps().uow,
+    unmatched: new PgUnmatchedCallbackStore(db.systemPool),
+    settings: new PgCommunicationsOpsSettings(db.systemPool),
+    clock,
+    monitor: deps().monitor,
   };
 }
 
@@ -328,11 +338,12 @@ describe('ADR-0018 / ADR-0016 migration 0124: the callback projection, its funct
           AND p.proname IN ('callback_scope', 'record_unmatched_callback', 'match_unmatched_callbacks', 'alert_unmatched_callbacks', 'ops_thresholds')
         ORDER BY 1`,
     );
+    // A15 (R29 nit): the platform job's alert function moved to ps_system only; the thresholds are read by both runtime roles.
     expect(fns.map((f) => [f.name, f.definer, f.app, f.system, f.ro])).toEqual([
-      ['alert_unmatched_callbacks', true, true, false, false],
+      ['alert_unmatched_callbacks', true, false, true, false],
       ['callback_scope', true, true, false, false],
       ['match_unmatched_callbacks', true, true, false, false],
-      ['ops_thresholds', true, true, false, false],
+      ['ops_thresholds', true, true, true, false],
       ['record_unmatched_callback', true, true, false, false],
     ]);
   });
@@ -584,7 +595,7 @@ describe('ADR-0018 unmatched, then re-matched by dispatch; the grace alert on a 
       `UPDATE communications.provider_callback SET alerted_at = now() WHERE tenant_id IS NULL AND alerted_at IS NULL`,
     );
     await receive([cb({ providerMessageId: `late-${ids.next()}` }), cb({ providerMessageId: `late-${ids.next()}` })]);
-    const check = () => new UnmatchedCallbackCheck(webhookDeps()).run();
+    const check = () => new UnmatchedCallbackCheck(checkDeps()).run();
     now = new Date(now.getTime() + 14 * 60_000);
     expect(await check()).toEqual({ alerted: 0 });
     now = new Date(now.getTime() + 2 * 60_000);
@@ -615,5 +626,377 @@ describe('ADR-0018 @concurrency webhook storm', () => {
       [id],
     );
     expect(left?.n).toBe(0);
+  });
+});
+
+describe('ADR-0016 / ADR-0018 migration 0124 definer functions (contract-tester additions, slice 4)', () => {
+  it('ADR-0016: every SECURITY DEFINER function of 0124 pins search_path to communications, pg_temp', async () => {
+    const rows = await superRows<{ name: string; config: string[] | null }>(
+      `SELECT p.proname AS name, p.proconfig AS config FROM pg_proc p
+        WHERE p.pronamespace = 'communications'::regnamespace AND p.prosecdef
+          AND p.proname IN ('callback_scope', 'record_unmatched_callback', 'match_unmatched_callbacks',
+                            'alert_unmatched_callbacks', 'ops_thresholds', 'message_ref_sync')
+        ORDER BY 1`,
+    );
+    expect(rows.map((r) => [r.name, r.config])).toEqual([
+      ['alert_unmatched_callbacks', ['search_path=communications, pg_temp']],
+      ['callback_scope', ['search_path=communications, pg_temp']],
+      ['match_unmatched_callbacks', ['search_path=communications, pg_temp']],
+      ['message_ref_sync', ['search_path=communications, pg_temp']],
+      ['ops_thresholds', ['search_path=communications, pg_temp']],
+      ['record_unmatched_callback', ['search_path=communications, pg_temp']],
+    ]);
+  });
+
+  it('NFR-08 @isolation: transaction 2 of tenant B naming a message of tenant A claims nothing and does not fail', async () => {
+    const { id: aMessage } = await sentEmail(TENANT_A);
+    const providerId = `cross-${ids.next()}`;
+    await db.superPool.query(`UPDATE communications.message SET provider_message_id = $2 WHERE id = $1`, [
+      aMessage,
+      providerId,
+    ]);
+    // An unmatched callback carrying tenant A's provider id (as if it arrived before A's transaction 2 recorded it).
+    await db.superPool.query(
+      `SELECT communications.record_unmatched_callback($1, 'ses', $2, NULL, $3, 'delivered', NULL, now(), repeat('a', 64), now())`,
+      [ids.next(), `id:x-${ids.next()}`, providerId],
+    );
+    const claimed = await deps().uow.run({ tenantId: TENANT_B, propertyId: PROPERTY_B, userId: null }, (tx) =>
+      tx.callbacks.matchUnmatched('ses', providerId, aMessage),
+    );
+    expect(claimed).toEqual([]);
+    const rows = await superRows<{ tenant_id: string | null }>(
+      `SELECT tenant_id FROM communications.provider_callback WHERE provider_message_id = $1 AND tenant_id IS NULL`,
+      [providerId],
+    );
+    expect(rows).toHaveLength(1);
+  });
+});
+
+describe('ADR-0018 a callback matched on arrival (contract-tester additions, slice 4)', () => {
+  it('ADR-0018: a callback matched when it arrives records matched_at at its receipt instant (matched once, never re-matched)', async () => {
+    const { id } = await sentEmail();
+    await receive([cb({ clientReference: id })]);
+    const [row] = await superRows<{ matched_at: Date | null; received_at: Date }>(
+      `SELECT matched_at, received_at FROM communications.provider_callback WHERE message_id = $1`,
+      [id],
+    );
+    expect(row?.matched_at).not.toBeNull();
+    expect(row?.matched_at?.toISOString()).toBe(row?.received_at.toISOString());
+  });
+});
+
+describe('NFR-08 callback_scope answers nothing for an ambiguous provider id (contract-tester additions, slice 4)', () => {
+  it('NFR-08 @isolation: the definer function itself returns no row (no tenant of either message) when two messages share the id', async () => {
+    const a = await queuedEmail(TENANT_A);
+    const b = await queuedEmail(TENANT_B);
+    const shared = `shared-${ids.next()}`;
+    await db.superPool.query(`UPDATE communications.message SET provider_message_id = $2 WHERE id = ANY($1::uuid[])`, [
+      [a, b],
+      shared,
+    ]);
+    const rows = await withRequestTransaction(
+      db.appPool,
+      { tenantId: null },
+      async ({ client }) =>
+        (await client.query(`SELECT * FROM communications.callback_scope('email', NULL, $1)`, [shared])).rows,
+    );
+    expect(rows).toEqual([]);
+  });
+});
+
+describe('ADR-0018 migration 0124 guards and boundaries (contract-tester additions, slice 4)', () => {
+  it('ADR-0018: the re-match moves only callbacks of the provider of the message channel (a touchbaze callback never lands on an email)', async () => {
+    const id = await queuedEmail();
+    const providerId = `chan-${ids.next()}`;
+    await db.superPool.query(`UPDATE communications.message SET provider_message_id = $2 WHERE id = $1`, [
+      id,
+      providerId,
+    ]);
+    await db.superPool.query(
+      `SELECT communications.record_unmatched_callback($1, 'touchbaze', $2, NULL, $3, 'delivered', NULL, now(), repeat('a', 64), now())`,
+      [ids.next(), `id:tb-${ids.next()}`, providerId],
+    );
+    const claimed = await deps().uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, (tx) =>
+      tx.callbacks.matchUnmatched('touchbaze', providerId, id),
+    );
+    expect(claimed).toEqual([]);
+  });
+
+  it('ADR-0018: a callback received exactly at the grace boundary (15 minutes) is not alerted yet', async () => {
+    await db.superPool.query(
+      `UPDATE communications.provider_callback SET alerted_at = now() WHERE tenant_id IS NULL AND alerted_at IS NULL`,
+    );
+    await receive([cb({ providerMessageId: `edge-${ids.next()}` })]);
+    now = new Date(now.getTime() + 15 * 60_000);
+    expect(await new UnmatchedCallbackCheck(checkDeps()).run()).toEqual({ alerted: 0 });
+    now = new Date(now.getTime() + 1);
+    expect(await new UnmatchedCallbackCheck(checkDeps()).run()).toEqual({ alerted: 1 });
+  });
+
+  it('ADR-0018: a matched callback cannot be re-pointed (message_id or matched_at) by the runtime role, even within its tenant', async () => {
+    const { id } = await sentEmail();
+    const other = await queuedEmail();
+    await receive([cb({ clientReference: id })]);
+    const [c] = await superRows<{ id: string }>(
+      `SELECT id FROM communications.provider_callback WHERE message_id = $1`,
+      [id],
+    );
+    for (const set of [`message_id = '${other}'`, `matched_at = now() + interval '1 hour'`]) {
+      await expect(
+        withRequestTransaction(db.appPool, { tenantId: TENANT_A }, ({ client }) =>
+          client.query(`UPDATE communications.provider_callback SET ${set} WHERE id = $1`, [c!.id]),
+        ),
+        set,
+      ).rejects.toThrow();
+    }
+  });
+
+  it('ADR-0018: an unmatched callback is alerted once: the alerted mark cannot be moved, even by the owner', async () => {
+    await receive([cb({ providerMessageId: `once-${ids.next()}` })]);
+    now = new Date(now.getTime() + 16 * 60_000);
+    await new UnmatchedCallbackCheck(checkDeps()).run();
+    const [row] = await superRows<{ id: string }>(
+      `SELECT id FROM communications.provider_callback WHERE tenant_id IS NULL AND alerted_at IS NOT NULL ORDER BY received_at DESC LIMIT 1`,
+    );
+    await expect(
+      db.superPool.query(
+        `UPDATE communications.provider_callback SET alerted_at = alerted_at + interval '1 minute' WHERE id = $1`,
+        [row!.id],
+      ),
+    ).rejects.toThrow(/alerted once/);
+  });
+});
+
+describe('BR-COM-02 / ADR-0018 unmatched retries and the matched shape (contract-tester additions, slice 4)', () => {
+  it('BR-COM-02: the same unmatched provider event delivered twice is 200 both times and stored once (no unique-violation 500)', async () => {
+    const event = cb({ providerMessageId: `retry-${ids.next()}` });
+    const body = `retry-body-${ids.next()}`;
+    expect(await receive([event], body)).toEqual({ ok: true, value: { received: 1 } });
+    expect(await receive([event], body)).toEqual({ ok: true, value: { received: 1 } });
+    const [n] = await superRows<{ n: number }>(
+      `SELECT count(*)::int AS n FROM communications.provider_callback WHERE provider_message_id = $1`,
+      [event.providerMessageId],
+    );
+    expect(n?.n).toBe(1);
+  });
+
+  it('ADR-0018: a row with a tenant but no message (or a message but no tenant) is refused by the database', async () => {
+    for (const [tenant, message] of [
+      [TENANT_A, null],
+      [null, (await sentEmail()).id],
+    ] as const) {
+      await expect(
+        db.superPool.query(
+          `INSERT INTO communications.provider_callback (id, tenant_id, provider, event_key, message_id, status, body_hash, received_at)
+           VALUES ($1, $2, 'ses', $3, $4, 'delivered', repeat('a', 64), now())`,
+          [ids.next(), tenant, `id:shape-${ids.next()}`, message],
+        ),
+        String(tenant),
+      ).rejects.toThrow(/provider_callback_matched/);
+    }
+  });
+});
+
+/** Waits until `n` sessions wait for an advisory lock (the barrier of the interleaving tests). */
+async function lockWaiters(n: number): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const [r] = await superRows<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`,
+    );
+    if ((r?.n ?? 0) >= n) return;
+    if (Date.now() > deadline) throw new Error(`fewer than ${n} lock waiters`);
+    await new Promise((res) => setTimeout(res, 20));
+  }
+}
+
+/** Holds the provider-id lock in a superuser session until released (the barrier). */
+async function holdLock(provider: string, providerMessageId: string) {
+  const c = await db.superPool.connect();
+  await c.query('BEGIN');
+  await c.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2))`, [provider, providerMessageId]);
+  return async () => {
+    await c.query('COMMIT');
+    c.release();
+  };
+}
+
+describe('R28 M1 the webhook lookup and dispatch transaction 2 serialise on the provider-id lock', () => {
+  it('ADR-0018: the webhook gets the lock first (looks up before transaction 2 commits): it records unmatched; transaction 2 then re-matches and applies it', async () => {
+    const id = await queuedEmail();
+    const release = await holdLock('ses', 'fake-email-1');
+    const hook = receive([cb({ providerMessageId: 'fake-email-1', status: 'delivered' })]);
+    await lockWaiters(1);
+    const dispatch = new DispatchService(deps()).dispatch({
+      tenantId: TENANT_A,
+      propertyId: PROPERTY_A,
+      messageId: id,
+    });
+    await lockWaiters(2);
+    await release();
+    expect(await hook).toEqual({ ok: true, value: { received: 1 } });
+    expect(await dispatch).toMatchObject({ status: 'sent' });
+    expect(await statusOf(id)).toBe('delivered');
+    expect(await movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered']);
+    const rows = await superRows<{ tenant_id: string | null; outcome: string | null }>(
+      `SELECT tenant_id, outcome FROM communications.provider_callback WHERE provider_message_id = 'fake-email-1' AND message_id = $1`,
+      [id],
+    );
+    expect(rows).toEqual([{ tenant_id: TENANT_A, outcome: 'applied' }]);
+  });
+
+  it('ADR-0018: transaction 2 gets the lock first: the webhook then finds the message and stores the callback matched', async () => {
+    const id = await queuedEmail();
+    const release = await holdLock('ses', 'fake-email-1');
+    const dispatch = new DispatchService(deps()).dispatch({
+      tenantId: TENANT_A,
+      propertyId: PROPERTY_A,
+      messageId: id,
+    });
+    await lockWaiters(1);
+    const hook = receive([cb({ providerMessageId: 'fake-email-1', status: 'delivered' })]);
+    await lockWaiters(2);
+    await release();
+    await dispatch;
+    expect(await hook).toEqual({ ok: true, value: { received: 1 } });
+    await processAll();
+    expect(await statusOf(id)).toBe('delivered');
+    expect(await movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered']);
+  });
+
+  it('ADR-0018 (defect F1 probe, adapted): a callback left unmatched for a message that has its provider id is re-matched by the platform check before any alert', async () => {
+    const { id, providerId } = await sentEmail();
+    // As if it slipped past the lock (or was stored before this fix): unmatched, for a provider id a message carries.
+    await withRequestTransaction(db.appPool, { tenantId: null }, ({ client }) =>
+      client.query(
+        `SELECT communications.record_unmatched_callback($1, 'ses', $2, NULL, $3, 'delivered', NULL, $4, repeat('a', 64), $4)`,
+        [ids.next(), `id:slip-${ids.next()}`, providerId, now],
+      ),
+    );
+    alerts.length = 0;
+    now = new Date(now.getTime() + 16 * 60_000);
+    await new UnmatchedCallbackCheck(checkDeps()).run();
+    await processAll();
+    expect(alerts.filter((a) => a.name === 'webhook_unmatched')).toEqual([]);
+    expect(await statusOf(id)).toBe('delivered');
+    expect(await movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered']);
+  });
+});
+
+describe('R29 nit the platform functions belong to ps_system', () => {
+  it('ADR-0016: rematch_candidates, purge_provider_callbacks and alert_unmatched_callbacks run as ps_system only; definer with a pinned path', async () => {
+    const fns = await superRows<{
+      name: string;
+      definer: boolean;
+      app: boolean;
+      system: boolean;
+      config: string[] | null;
+    }>(
+      `SELECT p.proname AS name, p.prosecdef AS definer, p.proconfig AS config,
+              has_function_privilege('ps_app', p.oid, 'EXECUTE') AS app,
+              has_function_privilege('ps_system', p.oid, 'EXECUTE') AS system
+         FROM pg_proc p WHERE p.pronamespace = 'communications'::regnamespace
+          AND p.proname IN ('rematch_candidates', 'purge_provider_callbacks', 'alert_unmatched_callbacks')
+        ORDER BY 1`,
+    );
+    expect(fns.map((f) => [f.name, f.definer, f.app, f.system, f.config])).toEqual([
+      ['alert_unmatched_callbacks', true, false, true, ['search_path=communications, pg_temp']],
+      ['purge_provider_callbacks', true, false, true, ['search_path=communications, pg_temp']],
+      ['rematch_candidates', true, false, true, ['search_path=communications, pg_temp']],
+    ]);
+    await expect(
+      withRequestTransaction(db.appPool, { tenantId: null }, ({ client }) =>
+        client.query(`SELECT * FROM communications.rematch_candidates(10)`),
+      ),
+    ).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe('R29 m9 message_ref follows only provider id changes', () => {
+  it('ADR-0018: the update trigger fires only when the provider id changes (a status move does not touch message_ref)', async () => {
+    const defs = await superRows<{ def: string }>(
+      `SELECT pg_get_triggerdef(t.oid) AS def FROM pg_trigger t
+        WHERE t.tgrelid = 'communications.message'::regclass AND t.tgname LIKE 'message_ref_sync%' ORDER BY t.tgname`,
+    );
+    expect(defs.map((d) => d.def.replace(/^CREATE TRIGGER \S+ /, ''))).toEqual([
+      'AFTER INSERT ON communications.message FOR EACH ROW EXECUTE FUNCTION communications.message_ref_sync()',
+      'AFTER UPDATE OF provider_message_id ON communications.message FOR EACH ROW WHEN ((old.provider_message_id IS DISTINCT FROM new.provider_message_id)) EXECUTE FUNCTION communications.message_ref_sync()',
+    ]);
+    const { id } = await sentEmail();
+    const before = await superRows<{ version: number }>(
+      `SELECT version FROM communications.message_ref WHERE id = $1`,
+      [id],
+    );
+    const cbId = (await receive([cb({ clientReference: id, status: 'delivered' })])) && id;
+    await processAll();
+    expect(await statusOf(cbId)).toBe('delivered');
+    expect(await superRows(`SELECT version FROM communications.message_ref WHERE id = $1`, [id])).toEqual(before);
+  });
+});
+
+describe('R30 / OQ-382 message_ref in the isolation suite', () => {
+  it('NFR-08 @isolation: message_ref holds rows of two tenants, yet ps_app reads none of them under either tenant or none', async () => {
+    await queuedEmail(TENANT_A);
+    await queuedEmail(TENANT_B);
+    const per = await superRows<{ tenant_id: string; n: number }>(
+      `SELECT tenant_id, count(*)::int AS n FROM communications.message_ref WHERE tenant_id = ANY($1::uuid[]) GROUP BY 1`,
+      [[TENANT_A, TENANT_B]],
+    );
+    expect(per.length).toBe(2);
+    for (const tenantId of [TENANT_A, TENANT_B, null])
+      expect(
+        await withRequestTransaction(
+          db.appPool,
+          { tenantId },
+          async ({ client }) =>
+            (await client.query(`SELECT count(*)::int AS n FROM communications.message_ref`)).rows[0],
+        ),
+        String(tenantId),
+      ).toEqual({ n: 0 });
+  });
+});
+
+describe('R30 / OQ-381 the callback purge (definer function, platform job, injected clock)', () => {
+  it('OQ-381: unmatched callbacks 30 days after their alert and matched ones 90 days after processing are deleted; younger ones stay', async () => {
+    const { id } = await sentEmail();
+    const at = (days: number) => new Date(now.getTime() - days * 86_400_000);
+    const unmatched = async (alertedDaysAgo: number) => {
+      const cid = ids.next();
+      await db.superPool.query(
+        `INSERT INTO communications.provider_callback (id, provider, event_key, provider_message_id, status, body_hash, received_at, alerted_at)
+         VALUES ($1, 'ses', $2, $3, 'delivered', repeat('a', 64), $4, $4)`,
+        [cid, `id:purge-${cid}`, `purge-${cid}`, at(alertedDaysAgo)],
+      );
+      return cid;
+    };
+    const matched = async (processedDaysAgo: number | null, matchedDaysAgo: number) => {
+      const cid = ids.next();
+      await db.superPool.query(
+        `INSERT INTO communications.provider_callback (id, tenant_id, property_id, provider, event_key, message_id, status, body_hash,
+           received_at, matched_at, processed_at, outcome)
+         VALUES ($1, $2, $3, 'ses', $4, $5, 'delivered', repeat('a', 64), $6, $6, $7, $8)`,
+        [
+          cid,
+          TENANT_A,
+          PROPERTY_A,
+          `id:purge-${cid}`,
+          id,
+          at(matchedDaysAgo),
+          processedDaysAgo === null ? null : at(processedDaysAgo),
+          processedDaysAgo === null ? null : 'applied',
+        ],
+      );
+      return cid;
+    };
+    const gone = [await unmatched(31), await matched(91, 92), await matched(null, 91)];
+    const kept = [await unmatched(29), await matched(89, 95), await matched(null, 89)];
+    const r = await new CallbackPurge({ unmatched: new PgUnmatchedCallbackStore(db.systemPool), clock }).run();
+    expect(r.unmatched).toBeGreaterThanOrEqual(1);
+    expect(r.matched).toBeGreaterThanOrEqual(2);
+    const left = await superRows<{ id: string }>(
+      `SELECT id FROM communications.provider_callback WHERE id = ANY($1::uuid[]) ORDER BY id`,
+      [[...gone, ...kept]],
+    );
+    expect(left.map((x) => x.id)).toEqual([...kept].sort());
   });
 });
