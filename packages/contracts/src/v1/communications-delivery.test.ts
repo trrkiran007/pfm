@@ -111,7 +111,10 @@ describe('COM-01 / COM-07 delivery contracts', () => {
     const at = V1_ROUTES.findIndex((r) => r.operationId === I7S2_LAST);
     expect(at).toBeGreaterThanOrEqual(0);
     expect(V1_ROUTES.slice(at + 1, at + 1 + I7S3_OPS.length).map((r) => r.operationId)).toEqual(I7S3_OPS);
-    expect(V1_ROUTES.slice(-I7S3_OPS.length).map((r) => r.operationId)).toEqual(I7S3_OPS);
+    // A15 (R12 / OQ-354, as slice 2 did for slice 1's pin): later slices append after this block, so "last" became "contiguous,
+    // with every later route after it".
+    const last = V1_ROUTES.findIndex((r) => r.operationId === I7S3_OPS.at(-1));
+    expect(last).toBe(at + I7S3_OPS.length);
   });
 
   it('BR-ACC-01: the delivery log is staff-only (auth) and every path names the property; /me routes address the caller only', () => {

@@ -7,15 +7,27 @@ import {
   InAppCentreService,
   type NoticeDisplayQuery,
   PreferenceService,
+  MessagingWebhookService,
   RecordedWhatsAppConsent,
   TemplateService,
   UsageService,
   WhatsAppTemplateAdminService,
+  type CommunicationsMonitor,
+  type SnsSubscriptionConfirmer,
 } from '@propsquare/application-communications';
 import {
+  CachingSnsCertificateSource,
   FakeEmailChannel,
   FakeWhatsAppChannel,
   FakeWhatsAppTemplateDirectory,
+  HttpsSnsCertificateSource,
+  messagingWebhookConfig,
+  PgCallbackScopeResolver,
+  PgCommunicationsOpsSettings,
+  PgUnmatchedCallbackStore,
+  PinnedSnsSubscriptionConfirmer,
+  ProviderWebhookReader,
+  type SnsCertificateSource,
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
   NotConfiguredWhatsAppTemplateDirectory,
@@ -184,6 +196,12 @@ export interface BuildOptions {
   readonly paymentGateway?: PaymentGateway;
   /** I5 slice 4 (NFR-13): tests may inject a recording monitor. */
   readonly gatewayMonitor?: GatewayMonitor;
+  /** I7 slice 4 (ADR-0018): tests inject a synthetic SNS certificate source; otherwise HTTPS on the pinned host, cached by URL. */
+  readonly snsCertificates?: SnsCertificateSource;
+  /** I7 slice 4 (ADR-0018): tests inject a recording confirmer; otherwise HTTPS on the pinned host only. */
+  readonly snsSubscriptions?: SnsSubscriptionConfirmer;
+  /** I7 slice 4 (NFR-13): tests may inject a recording communications monitor. */
+  readonly communicationsMonitor?: CommunicationsMonitor;
 }
 
 export interface Built {
@@ -745,6 +763,9 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     members: {
       memberIdForUser: (i: { tenantId: string; propertyId: string; userId: string }) =>
         residencyQueries.memberIdForUser(i),
+      // R27 (OQ-374): the consent check reads the members of all users in one batched residency read.
+      memberIdsForUsers: (i: { tenantId: string; propertyId: string; userIds: readonly string[] }) =>
+        residencyQueries.memberIdsForUsers(i),
     },
     monitor: new LoggingGatewayMonitor(
       monitorLogger,
@@ -792,6 +813,43 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     display: noticeDisplay,
     webBaseUrl: env.WEB_BASE_URL,
   };
+  // I7 slice 4 (COM-07, COM-15, ADR-0018, OQ-333): the provider status webhooks. A provider's webhook is served when its settings
+  // are present; outside development and test a provider chosen for sending without them refuses to start.
+  const webhookSettings = messagingWebhookConfig({
+    nodeEnv: env.NODE_ENV,
+    emailProvider: env.MESSAGING_EMAIL_PROVIDER,
+    whatsappProvider: env.MESSAGING_WHATSAPP_PROVIDER,
+    touchbaze: {
+      secret: env.TOUCHBAZE_WEBHOOK_SECRET,
+      header: env.TOUCHBAZE_WEBHOOK_SIGNATURE_HEADER,
+      algorithm: env.TOUCHBAZE_WEBHOOK_SIGNATURE_ALGORITHM,
+    },
+    ses: {
+      region: env.SES_SNS_REGION,
+      sesRegion: env.SES_REGION,
+      topicArn: env.SES_SNS_TOPIC_ARN,
+      maxAgeSeconds: env.SES_SNS_MAX_AGE_SECONDS,
+      trustAnchorsPem: env.SES_SNS_TRUST_ANCHORS_PEM,
+    },
+  });
+  const snsRegion = webhookSettings.ses?.region ?? 'us-east-1';
+  const webhooks = new MessagingWebhookService({
+    uow: new PgCommunicationsDeliveryUnitOfWork({ pool, ...auditDeps }),
+    ids,
+    clock,
+    reader: new ProviderWebhookReader({
+      touchbaze: webhookSettings.touchbaze,
+      ses: webhookSettings.ses,
+      certificates: opts.snsCertificates ?? new CachingSnsCertificateSource(new HttpsSnsCertificateSource(snsRegion)),
+      clock,
+    }),
+    scopes: new PgCallbackScopeResolver(pool),
+    unmatched: new PgUnmatchedCallbackStore(pool),
+    subscriptions: opts.snsSubscriptions ?? new PinnedSnsSubscriptionConfirmer(snsRegion),
+    limiter: communicationsDeps.limiter,
+    monitor: opts.communicationsMonitor ?? communicationsSettingsDeps.monitor,
+    settings: new PgCommunicationsOpsSettings(pool),
+  });
   const communications = {
     templates: new TemplateService(communicationsDeps),
     whatsappTemplates: new WhatsAppTemplateAdminService(communicationsDeps),
@@ -804,6 +862,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     // I7 slice 3 (COM-01, COM-07): the in-app centre and the delivery log (read side; intake and dispatch run in the worker).
     inApp: new InAppCentreService(deliveryReadDeps),
     deliveryLog: new DeliveryLogService(deliveryReadDeps),
+    webhooks,
   };
 
   return {

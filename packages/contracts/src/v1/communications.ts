@@ -384,3 +384,38 @@ export const MessageSchema = z
 export const MessagesResponse = z
   .object({ items: z.array(MessageSchema), pageInfo: PageInfoSchema })
   .openapi('Messages');
+
+/**
+ * I7 slice 4 (COM-07, COM-15, ADR-0018 "Webhooks", OQ-333): the provider status webhook. Unauthenticated: the signature over the
+ * exact bytes is the only proof, so the body is documented loosely and read raw by the server. `touchbaze` and `ses` are served
+ * when configured; any other provider is 404.
+ */
+export const MESSAGING_WEBHOOK_PROVIDERS = ['touchbaze', 'ses'] as const;
+export const MessagingWebhookParams = z.object({
+  provider: z.string().min(1).max(64).openapi({
+    description: 'touchbaze or ses; any other value (or a provider not configured here) is 404.',
+    example: 'ses',
+  }),
+});
+export const MessagingWebhookBody = z.object({}).passthrough().openapi('MessagingWebhookBody', {
+  description:
+    'The provider’s callback as sent (Touchbaze: a status event or { events: [...] }; SES: the SNS message, any content type). Verified against its signature before it is read.',
+});
+export const MessagingWebhookReceipt = z
+  .object({ received: z.number().int().min(0) })
+  .strict()
+  .openapi('MessagingWebhookReceipt', {
+    description: 'How many status callbacks the delivery carried (0 for an SNS subscription).',
+  });
+export const TOUCHBAZE_WEBHOOK_SIGNATURE_HEADER = 'x-touchbaze-signature';
+export const SNS_MESSAGE_TYPE_HEADER = 'x-amz-sns-message-type';
+export const MessagingWebhookHeaders = {
+  [TOUCHBAZE_WEBHOOK_SIGNATURE_HEADER]: z.string().optional().openapi({
+    description:
+      'Touchbaze: `sha256=<hex>` (or the bare hex) HMAC of the exact body under the configured secret; the header name and the algorithm are configurable. Missing or wrong: 401 MESSAGING_WEBHOOK_SIGNATURE_INVALID.',
+  }),
+  [SNS_MESSAGE_TYPE_HEADER]: z.string().optional().openapi({
+    description:
+      'SES through SNS: informational only; the signed Type field of the body decides (SignatureVersion 1 or 2, signing certificate only from https://sns.<region>.amazonaws.com).',
+  }),
+};

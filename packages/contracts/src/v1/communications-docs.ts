@@ -169,6 +169,12 @@ export const codes = {
   markAllMyNotificationsRead: { 404: ['NOT_FOUND'] },
   listPropertyMessages: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getPropertyMessage: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  receiveMessagingWebhook: {
+    400: ['VALIDATION_FAILED'],
+    401: ['MESSAGING_WEBHOOK_SIGNATURE_INVALID'],
+    404: ['NOT_FOUND'],
+    429: ['RATE_LIMITED'],
+  },
 } as const;
 
 const PROPERTY = '0196f3e2-3333-7aaa-8bbb-000000000006';
@@ -292,5 +298,9 @@ export const examples = {
         { fromStatus: 'queued', toStatus: 'sent', code: null, at: AT },
       ],
     },
+  },
+  receiveMessagingWebhook: {
+    request: { id: 'tb-evt-0001', messageId: 'tb-msg-0001', status: 'delivered', timestamp: AT },
+    response: { received: 1 },
   },
 } as const;

@@ -3889,6 +3889,26 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: CMD.examples.getPropertyMessage,
     errors: [400, 403, 404],
   },
+  // I7 slice 4 (COM-07, COM-15, ADR-0018, OQ-333): the provider status webhook, appended after the earlier routes (R12).
+  {
+    method: 'post',
+    path: '/webhooks/messaging/{provider}',
+    operationId: 'receiveMessagingWebhook',
+    tag: 'communications',
+    summary: 'Status callback of a messaging provider (unauthenticated; signature only)',
+    description:
+      'COM-07 / COM-15 / ADR-0018 / OQ-333 / NFR-07 / NFR-08 / NFR-13 (I7 slice 4). `touchbaze` or `ses` when configured; any other provider is 404 NOT_FOUND. The exact body is verified first: Touchbaze by an HMAC under the configured secret, header and algorithm (constant time); SES by the SNS signature (SignatureVersion 1 or 2), the signing certificate taken only from https://sns.<region>.amazonaws.com and checked (valid now, issued for sns.amazonaws.com, by a configured trust anchor when set), the configured topic and a replay window. A bad or missing signature is 401 MESSAGING_WEBHOOK_SIGNATURE_INVALID, stores nothing, is counted and alerted, and counts against the source address (429 past 60 a minute, as an unknown provider does). A verified callback stores a projection (our message id, the provider’s message id, the status, an error code, the provider’s instant and a hash of the body; never an address, number or text) once per provider event, under the tenant of its message found through a SECURITY DEFINER lookup, with its outbox event; the worker applies it forward-only. A callback for no message yet is kept unmatched and re-matched when the provider id is recorded; still unmatched after the grace period it is alerted. A signed body that is not a status is 400 VALIDATION_FAILED. An SNS subscription is confirmed at its pinned URL. Signed deliveries count against the provider’s limit (429). Exempt from the client-version check.',
+    requirements: ['COM-07', 'COM-15', 'OQ-333', 'NFR-07', 'NFR-08', 'NFR-13'],
+    auth: false,
+    clientVersionExempt: true,
+    headers: CM.MessagingWebhookHeaders,
+    params: CM.MessagingWebhookParams,
+    body: CM.MessagingWebhookBody,
+    response: CM.MessagingWebhookReceipt,
+    codes: CMD.codes.receiveMessagingWebhook,
+    examples: CMD.examples.receiveMessagingWebhook,
+    errors: [400, 401, 404, 429],
+  },
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */

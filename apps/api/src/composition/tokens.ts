@@ -16,6 +16,7 @@ import type {
   TemplateService,
   UsageService,
   WhatsAppTemplateAdminService,
+  MessagingWebhookService,
 } from '@propsquare/application-communications';
 import type { AuditService } from '@propsquare/application-audit';
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
@@ -168,5 +169,7 @@ export interface AppServices {
     readonly inApp: InAppCentreService;
     /** I7 slice 3 (COM-07): the property's delivery log. */
     readonly deliveryLog: DeliveryLogService;
+    /** I7 slice 4 (COM-07, COM-15, ADR-0018): the provider status webhooks (unauthenticated; signature only). */
+    readonly webhooks: MessagingWebhookService;
   };
 }

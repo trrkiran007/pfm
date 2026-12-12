@@ -14,6 +14,7 @@ import {
 import { HealthController } from './health/health.controller';
 import { AuthGuard } from './http/auth.guard';
 import { IdempotencyInterceptor } from './http/idempotency';
+import { MessagingWebhookController } from './modules/communications-webhooks.controller';
 import { AuditController } from './modules/audit.controller';
 import { AmenitiesController } from './modules/amenities.controller';
 import { BookingsController } from './modules/bookings.controller';
@@ -132,6 +133,8 @@ export class AppModule {
         // I7 slice 3 (COM-01, COM-07): the in-app centre and the delivery log (appended, R12).
         MyNotificationsController,
         DeliveryLogController,
+        // I7 slice 4 (COM-07, COM-15): the provider status webhook (appended, R12).
+        MessagingWebhookController,
       ],
       providers: [
         ...base,

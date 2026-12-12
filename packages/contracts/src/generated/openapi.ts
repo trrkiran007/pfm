@@ -4665,6 +4665,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/webhooks/messaging/{provider}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Status callback of a messaging provider (unauthenticated; signature only)
+     * @description COM-07 / COM-15 / ADR-0018 / OQ-333 / NFR-07 / NFR-08 / NFR-13 (I7 slice 4). `touchbaze` or `ses` when configured; any other provider is 404 NOT_FOUND. The exact body is verified first: Touchbaze by an HMAC under the configured secret, header and algorithm (constant time); SES by the SNS signature (SignatureVersion 1 or 2), the signing certificate taken only from https://sns.<region>.amazonaws.com and checked (valid now, issued for sns.amazonaws.com, by a configured trust anchor when set), the configured topic and a replay window. A bad or missing signature is 401 MESSAGING_WEBHOOK_SIGNATURE_INVALID, stores nothing, is counted and alerted, and counts against the source address (429 past 60 a minute, as an unknown provider does). A verified callback stores a projection (our message id, the provider’s message id, the status, an error code, the provider’s instant and a hash of the body; never an address, number or text) once per provider event, under the tenant of its message found through a SECURITY DEFINER lookup, with its outbox event; the worker applies it forward-only. A callback for no message yet is kept unmatched and re-matched when the provider id is recorded; still unmatched after the grace period it is alerted. A signed body that is not a status is 400 VALIDATION_FAILED. An SNS subscription is confirmed at its pinned URL. Signed deliveries count against the provider’s limit (429). Exempt from the client-version check.
+     *
+     *     Requirements: COM-07, COM-15, OQ-333, NFR-07, NFR-08, NFR-13
+     */
+    post: operations['receiveMessagingWebhook'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9895,6 +9917,12 @@ export interface components {
         hasNextPage: boolean;
       };
     };
+    /** @description How many status callbacks the delivery carried (0 for an SNS subscription). */
+    MessagingWebhookReceipt: {
+      received: number;
+    };
+    /** @description The provider’s callback as sent (Touchbaze: a status event or { events: [...] }; SES: the SNS message, any content type). Verified against its signature before it is read. */
+    MessagingWebhookBody: Record<string, never>;
   };
   responses: never;
   parameters: never;
@@ -41678,6 +41706,133 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  receiveMessagingWebhook: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-touchbaze-signature'?: string;
+        'x-amz-sns-message-type'?: string;
+      };
+      path: {
+        provider: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "id": "tb-evt-0001",
+         *       "messageId": "tb-msg-0001",
+         *       "status": "delivered",
+         *       "timestamp": "2026-12-10T04:30:00.000Z"
+         *     }
+         */
+        'application/json': components['schemas']['MessagingWebhookBody'];
+      };
+    };
+    responses: {
+      /** @description Status callback of a messaging provider (unauthenticated; signature only) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "received": 1
+           *     }
+           */
+          'application/json': components['schemas']['MessagingWebhookReceipt'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED). Operation codes: MESSAGING_WEBHOOK_SIGNATURE_INVALID. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "MESSAGING_WEBHOOK_SIGNATURE_INVALID",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

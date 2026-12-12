@@ -137,6 +137,20 @@ export const EnvSchema = z.object({
   SMTP_HELO_NAME: z.string().optional(),
   TOUCHBAZE_BASE_URL: z.string().url().optional(),
   TOUCHBAZE_API_KEY: z.string().optional(),
+  /**
+   * I7 slice 4 (COM-07, COM-15, ADR-0018, OQ-333): the API's provider status webhooks. A provider's webhook is served when its
+   * settings are present; outside development and test a chosen provider without them refuses to start (the composition checks).
+   */
+  TOUCHBAZE_WEBHOOK_SECRET: z.string().optional(),
+  TOUCHBAZE_WEBHOOK_SIGNATURE_HEADER: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{1,64}$/)
+    .optional(),
+  TOUCHBAZE_WEBHOOK_SIGNATURE_ALGORITHM: z.enum(['sha256', 'sha512']).optional(),
+  SES_SNS_REGION: z.string().optional(),
+  SES_SNS_TOPIC_ARN: z.string().optional(),
+  SES_SNS_MAX_AGE_SECONDS: z.coerce.number().int().min(60).max(86_400).optional(),
+  SES_SNS_TRUST_ANCHORS_PEM: z.string().optional(),
   /** BR-COM-04 / ADR-0018: the delivery sweep (retries due, queued messages whose event was lost). */
   COMMUNICATIONS_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1000).default(60_000),
   /** I5 slice 4 fix (OQ-141): how often online orders past their window are asked of the gateway, per tenant. */

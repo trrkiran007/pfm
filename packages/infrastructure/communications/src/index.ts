@@ -11,3 +11,4 @@ export * from './messaging-choice';
 export * from './sns-test-kit';
 export * from './callback-repositories';
 export * from './webhooks';
+export * from './webhook-config';
