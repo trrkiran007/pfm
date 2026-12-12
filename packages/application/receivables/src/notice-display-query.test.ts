@@ -18,8 +18,14 @@ const PAY = '0195f3a0-0000-7000-8000-0000000000e5';
 const ACC = '0195f3a0-0000-7000-8000-0000000000e6';
 const UNIT = '0195f3a0-0000-7000-8000-0000000000e7';
 
+const MEMBER_ACC = '0195f3a0-0000-7000-8000-0000000000e8';
+const MEMBER = '0195f3a0-0000-7000-8000-0000000000e9';
+const CLUB_RCT = '0195f3a0-0000-7000-8000-0000000000ea';
+
 function harness() {
   const scopes: unknown[] = [];
+  /** m1 (R25): every read the query makes, per repository and method (a per-id `get` is an N+1). */
+  const reads: string[] = [];
   const invoices: Record<string, unknown> = {
     [INV]: {
       id: INV,
@@ -52,26 +58,51 @@ function harness() {
       dueDate: '2026-12-15',
     },
   };
+  const receiptOf = (id: string) =>
+    id === CLUB_RCT
+      ? {
+          id: CLUB_RCT,
+          propertyId: P,
+          accountId: MEMBER_ACC,
+          number: 'MC/RC/2026-27/000003',
+          amountMinor: 295000n,
+          issueDate: '2026-12-11',
+        }
+      : id === RCT
+        ? {
+            id: RCT,
+            propertyId: P,
+            accountId: ACC,
+            number: 'RC/2026-27/000007',
+            amountMinor: 118000n,
+            issueDate: '2026-12-11',
+          }
+        : null;
+  const paymentOf = (id: string) =>
+    id === PAY ? { id: PAY, propertyId: P, accountId: ACC, amountMinor: 118000n, paymentDate: '2026-12-10' } : null;
+  const many =
+    <R>(name: string, one: (id: string) => R | null) =>
+    async (ids: readonly string[], opts?: { forUpdate?: boolean }) => {
+      reads.push(`${name}.getMany${opts?.forUpdate ? ':forUpdate' : ''}`);
+      return ids.map(one).filter((r): r is R => r !== null);
+    };
+  const single =
+    <R>(name: string, one: (id: string) => R | null) =>
+    async (id: string) => {
+      reads.push(`${name}.get`);
+      return one(id);
+    };
+  const invoiceOf = (id: string) => (invoices[id] ?? null) as Record<string, unknown> | null;
   const tx = {
-    invoices: { get: async (id: string) => invoices[id] ?? null },
-    receipts: {
-      get: async (id: string) =>
-        id === RCT
-          ? {
-              id: RCT,
-              propertyId: P,
-              accountId: ACC,
-              number: 'RC/2026-27/000007',
-              amountMinor: 118000n,
-              issueDate: '2026-12-11',
-            }
-          : null,
+    invoices: { get: single('invoices', invoiceOf), getMany: many('invoices', invoiceOf) },
+    receipts: { get: single('receipts', receiptOf), getMany: many('receipts', receiptOf) },
+    payments: { get: single('payments', paymentOf), getMany: many('payments', paymentOf) },
+    accounts: {
+      getMany: async (ids: readonly string[]) =>
+        ids.map((id) =>
+          id === MEMBER_ACC ? { id, unitId: null, memberId: MEMBER } : { id, unitId: UNIT, memberId: null },
+        ),
     },
-    payments: {
-      get: async (id: string) =>
-        id === PAY ? { id: PAY, propertyId: P, accountId: ACC, amountMinor: 118000n, paymentDate: '2026-12-10' } : null,
-    },
-    accounts: { getMany: async (ids: readonly string[]) => ids.map((id) => ({ id, unitId: UNIT, memberId: null })) },
   } as unknown as ReceivablesTx;
   const uow = {
     run: async <X>(scope: unknown, fn: (t: ReceivablesTx) => Promise<X>) => {
@@ -79,7 +110,7 @@ function harness() {
       return fn(tx);
     },
   } as unknown as ReceivablesUnitOfWork;
-  return { q: createNoticeDisplayQueries(uow), scopes };
+  return { q: createNoticeDisplayQueries(uow), scopes, reads };
 }
 
 describe('COM-01 notice display facts (receivables published query)', () => {
@@ -93,6 +124,7 @@ describe('COM-01 notice display facts (receivables published query)', () => {
         balanceMinor: '1000000',
         dueDate: '2026-12-15',
         unitId: UNIT,
+        accountMemberId: null,
       },
     ]);
     expect(scopes).toEqual([{ tenantId: T, propertyId: P, userId: null }]);
@@ -103,10 +135,41 @@ describe('COM-01 notice display facts (receivables published query)', () => {
   it('COM-01: a receipt shows its number, amount and date; a payment its amount and date; each with the account’s unit', async () => {
     const { q } = harness();
     expect(await q.receipts(T, P, [RCT])).toEqual([
-      { id: RCT, number: 'RC/2026-27/000007', amountMinor: '118000', date: '2026-12-11', unitId: UNIT },
+      {
+        id: RCT,
+        number: 'RC/2026-27/000007',
+        amountMinor: '118000',
+        date: '2026-12-11',
+        unitId: UNIT,
+        accountMemberId: null,
+      },
     ]);
     expect(await q.payments(T, P, [PAY, INV])).toEqual([
-      { id: PAY, amountMinor: '118000', date: '2026-12-10', unitId: UNIT },
+      { id: PAY, amountMinor: '118000', date: '2026-12-10', unitId: UNIT, accountMemberId: null },
     ]);
+  });
+});
+
+describe('R22 / OQ-369 and R25 m1: the account of a member and batched reads', () => {
+  it('R22 / OQ-369: a member account (no unit, a club membership) is named by its member id, so Communications can label it', async () => {
+    const { q } = harness();
+    expect(await q.receipts(T, P, [CLUB_RCT])).toEqual([
+      {
+        id: CLUB_RCT,
+        number: 'MC/RC/2026-27/000003',
+        amountMinor: '295000',
+        date: '2026-12-11',
+        unitId: null,
+        accountMemberId: MEMBER,
+      },
+    ]);
+  });
+
+  it('R25 m1: each call reads its records in one batched read (getMany, no row lock), never one read per id', async () => {
+    const { q, reads } = harness();
+    await q.invoices(T, P, [INV, DRAFT, FOREIGN]);
+    await q.receipts(T, P, [RCT, CLUB_RCT]);
+    await q.payments(T, P, [PAY, INV]);
+    expect(reads).toEqual(['invoices.getMany', 'receipts.getMany', 'payments.getMany']);
   });
 });

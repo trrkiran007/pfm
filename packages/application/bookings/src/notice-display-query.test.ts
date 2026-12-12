@@ -61,3 +61,43 @@ describe('COM-01 booking notice display facts (bookings published query)', () =>
     expect(await q.bookings(T, P, [])).toEqual([]);
   });
 });
+
+describe('R25 m1 batched booking display reads', () => {
+  it('R25 m1: the bookings and their amenities are read in one batched read each (getMany, no row lock), never per id', async () => {
+    const reads: string[] = [];
+    const booking = (id: string) =>
+      id === B1
+        ? {
+            id: B1,
+            propertyId: P,
+            amenityId: AM,
+            unitId: UNIT,
+            startsAt: new Date('2026-12-20T12:30:00.000Z'),
+            endsAt: new Date('2026-12-20T14:30:00.000Z'),
+          }
+        : null;
+    const amenity = (id: string) => (id === AM ? { id: AM, name: 'Clubhouse Hall' } : null);
+    const tx = {
+      bookings: {
+        get: async (id: string) => (reads.push('bookings.get'), booking(id)),
+        getMany: async (ids: readonly string[]) => (
+          reads.push('bookings.getMany'),
+          ids.map(booking).filter((b) => b !== null)
+        ),
+      },
+      amenities: {
+        get: async (id: string) => (reads.push('amenities.get'), amenity(id)),
+        getMany: async (ids: readonly string[]) => (
+          reads.push('amenities.getMany'),
+          ids.map(amenity).filter((a) => a !== null)
+        ),
+      },
+    } as unknown as BookingsTx;
+    const uow = {
+      run: async <X>(_s: unknown, fn: (t: BookingsTx) => Promise<X>) => fn(tx),
+    } as unknown as BookingsUnitOfWork;
+    const q = createBookingNoticeDisplayQueries(uow);
+    expect((await q.bookings(T, P, [B1, B2])).map((b) => b.amenityName)).toEqual(['Clubhouse Hall']);
+    expect(reads).toEqual(['bookings.getMany', 'amenities.getMany']);
+  });
+});

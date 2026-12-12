@@ -1,10 +1,20 @@
 import type { OutboxEvent, RequestMeta } from '@propsquare/application-kernel';
-import { MAX_SEND_ATTEMPTS, type ChannelKind, type PreferenceEntry } from '@propsquare/domain-communications';
+import {
+  MAX_SEND_ATTEMPTS,
+  noticeMergeValues,
+  sendDeadline,
+  type ChannelKind,
+  type PreferenceEntry,
+} from '@propsquare/domain-communications';
 import type { Actor, Grant, TenantRole, Uuid } from '@propsquare/shared-kernel';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CommunicationsEvents,
+  DELIVERY_LOG_PERMISSION,
   DeliveryLogService,
+  NoticeDeferred,
+  isDeferredDelivery,
+  resolveNotices,
   DispatchService,
   InAppCentreService,
   IntakeService,
@@ -41,6 +51,7 @@ const STAFF_B = ID(7);
 const INVOICE = ID(20);
 const UNIT = ID(21);
 const EVENT = ID(30);
+const CLUB_INVOICE = ID(22);
 const T0 = new Date('2026-12-11T04:30:00.000Z');
 const meta: RequestMeta = { requestId: 'req-1', ip: null, userAgent: null };
 const ALL_TYPES = [
@@ -83,7 +94,7 @@ interface World {
   propertyStatus: string;
   plan: string[];
   limit: number | null;
-  members: Map<string, { email: string | null; mobile: string | null; name: string }>;
+  members: Map<string, { email: string | null; mobile: string | null; name: string; memberNo?: string | null }>;
   users: Map<string, { email: string | null; mobile: string | null }>;
   staffHolders: string[];
   backfills: string[];
@@ -93,6 +104,14 @@ interface World {
   alertsRaised: { name: string; attrs: Record<string, string> }[];
   mappings: StoredWhatsAppMapping[];
   staffConsent: Set<string>;
+  /** R25 M4: the tenants whose R15 backfill marker is stored (intake reads only the marker). */
+  backfillDone: Set<string>;
+  /** R25 m1: the reads intake makes, to prove they are batched. */
+  reads: string[];
+  /** R25 M2: the wait deadline each provider call carried. */
+  deadlines: (Date | undefined)[];
+  /** R25 m4: the status moves the store refused because the row was no longer in the `from` state. */
+  refusedMoves: string[];
 }
 
 let w: World;
@@ -128,7 +147,12 @@ function txOf(tenantId: string): CommunicationsDeliveryTx {
     outbox: { append: async (e) => void w.outbox.push(e) },
     audit: { record: async () => undefined },
     preferences: {
+      entriesOf: async (rs) => {
+        w.reads.push('preferences.entriesOf');
+        return new Map(rs.map((r) => [`${r.kind}:${r.id}`, w.prefs.get(`${r.kind}:${r.id}`) ?? []] as const));
+      },
       get: async (r) => {
+        w.reads.push('preferences.get');
         const entries = w.prefs.get(`${r.kind}:${r.id}`);
         return entries
           ? { entries, version: 1, updatedAt: T0, mirroredMemberVersion: null, directEditedAt: null }
@@ -140,7 +164,10 @@ function txOf(tenantId: string): CommunicationsDeliveryTx {
     consent: {
       append: async () => undefined,
       history: async () => [],
-      consented: async (rs) => new Set(rs.filter((r) => w.consent.has(`${r.kind}:${r.id}`)).map((r) => r.id)),
+      consented: async (rs) => {
+        w.reads.push('consent.consented');
+        return new Set(rs.filter((r) => w.consent.has(`${r.kind}:${r.id}`)).map((r) => r.id));
+      },
     },
     channelSettings: {
       get: async () =>
@@ -216,14 +243,23 @@ function txOf(tenantId: string): CommunicationsDeliveryTx {
         return m;
       },
       recordAttempt: async (id, attempts, claimedUntil) => patch(id, { attempts, claimedUntil }),
-      setStatus: async (id, status, f) =>
+      // R25 m4 / A02: the store moves the row only from the stated status (`AND status = $from`); no row → false.
+      setStatus: async (id, move, f) => {
+        const { from, to } = typeof move === 'string' ? { from: null, to: move } : move;
+        const m = msg(id);
+        if (!m || (from !== null && m.status !== from)) {
+          w.refusedMoves.push(`${from}->${to}`);
+          return false;
+        }
         patch(id, {
-          status,
+          status: to,
           claimedUntil: null,
           ...(f.providerMessageId !== undefined ? { providerMessageId: f.providerMessageId } : {}),
           ...(f.failureCode !== undefined ? { failureCode: f.failureCode } : {}),
           ...(f.maskedDestination !== undefined ? { maskedDestination: f.maskedDestination } : {}),
-        }),
+        });
+        return true;
+      },
       scheduleRetry: async (id, notBefore, failureCode) => patch(id, { notBefore, claimedUntil: null, failureCode }),
       claimableIds: async (now, before, limit) =>
         mine(w.messages)
@@ -318,8 +354,9 @@ const uow = {
 };
 
 const sender = (channel: string) => ({
-  send: async (m: { clientReference: string; to: string }) => {
+  send: async (m: { clientReference: string; to: string; deadline?: Date }) => {
     w.sendLog.push({ channel, to: m.to, ref: m.clientReference, openTx: w.openTx });
+    w.deadlines.push(m.deadline);
     return w.nextResult.shift() ?? { ok: true as const, providerMessageId: `prov-${w.sendLog.length}` };
   },
 });
@@ -352,7 +389,18 @@ function deps(): DeliveryDeps {
           ? []
           : ids.flatMap((id) => {
               const m = w.members.get(id);
-              return m ? [{ id, name: m.name, email: m.email, mobile: m.mobile, status: 'active' }] : [];
+              return m
+                ? [
+                    {
+                      id,
+                      name: m.name,
+                      email: m.email,
+                      mobile: m.mobile,
+                      status: 'active',
+                      memberNo: m.memberNo ?? null,
+                    },
+                  ]
+                : [];
             }),
     },
     userContacts: {
@@ -361,7 +409,13 @@ function deps(): DeliveryDeps {
     },
     staffNames: { displayNames: async (_t, ids) => new Map(ids.map((id) => [id, 'Staff Example'] as const)) },
     staff: { withPermission: async () => w.staffHolders },
-    consent: { hasConsent: async (_t, u) => w.staffConsent.has(u) },
+    consent: {
+      hasConsent: async (_t, u) => (w.reads.push('consent.hasConsent'), w.staffConsent.has(u)),
+      consentedUsers: async (_t, us) => (
+        w.reads.push('consent.consentedUsers'),
+        new Set(us.filter((u) => w.staffConsent.has(u)))
+      ),
+    },
     display: {
       invoices: async (_t, _p, ids) =>
         ids.includes(INVOICE)
@@ -373,9 +427,22 @@ function deps(): DeliveryDeps {
                 balanceMinor: '1250000',
                 dueDate: '2026-12-15',
                 unitId: UNIT,
+                accountMemberId: null,
               },
             ]
-          : [],
+          : ids.includes(CLUB_INVOICE)
+            ? [
+                {
+                  id: CLUB_INVOICE,
+                  number: 'MC/2026-27/000003',
+                  totalMinor: '295000',
+                  balanceMinor: '295000',
+                  dueDate: '2026-12-15',
+                  unitId: null,
+                  accountMemberId: MEMBER,
+                },
+              ]
+            : [],
       receipts: async () => [],
       payments: async () => [],
       bookings: async () => [],
@@ -384,7 +451,12 @@ function deps(): DeliveryDeps {
     },
     email: sender('email'),
     whatsapp: sender('whatsapp'),
-    backfill: { run: async (t) => void w.backfills.push(t) },
+    // R25 M4: intake reads the marker only; when absent it schedules the backfill job and defers.
+    backfill: {
+      isDone: async (t) => w.backfillDone.has(t),
+      schedule: async (t) => void w.backfills.push(t),
+      run: async (t: string) => void w.backfills.push(t),
+    } as DeliveryDeps['backfill'],
     monitor: {
       count: (metric, attrs) => void w.monitor.push({ metric, attrs: { ...attrs } }),
       alert: (name, attrs) => void w.alertsRaised.push({ name, attrs: { ...attrs } }),
@@ -440,6 +512,10 @@ beforeEach(() => {
     alertsRaised: [],
     mappings: [],
     staffConsent: new Set(),
+    backfillDone: new Set([TENANT]),
+    reads: [],
+    deadlines: [],
+    refusedMoves: [],
   };
 });
 
@@ -603,14 +679,19 @@ describe('ADR-0018 intake (BR-COM-01, BR-COM-02)', () => {
     expect([w.messages.length, w.inApp.length]).toEqual([0, 0]);
   });
 
-  it('R15 / OQ-360: a member notice runs the tenant preference backfill before deciding; a staff-only notice does not', async () => {
+  // A15 (R25 M4, owner ruling 2026-12-12): intake no longer runs the backfill inline; it reads the R15 marker only, and without
+  // it schedules the backfill job and defers (see the M4 describe below). A staff-only notice still needs no marker.
+  it('R15 / OQ-360 / R25 M4: a member notice of a backfilled tenant decides at once and schedules nothing; a staff-only notice needs no marker', async () => {
     await new IntakeService(deps()).handle(invoiceRequest());
-    expect(w.backfills).toEqual([TENANT]);
+    expect(w.backfills).toEqual([]);
+    expect(w.notifications).toHaveLength(1);
+    w.backfillDone.clear();
     w.staffHolders = [STAFF_A];
     await new IntakeService(deps()).handle(
       invoiceRequest({ recipient: { kind: 'user', userId: STAFF_A }, idempotencyKey: ID(88) }, ID(88)),
     );
-    expect(w.backfills).toEqual([TENANT]);
+    expect(w.backfills).toEqual([]);
+    expect(w.notifications).toHaveLength(2);
   });
 
   it('Item 9 (R14 m4): a staff user is a WhatsApp recipient when hasConsent(tenant, user, property) answers yes', async () => {
@@ -1006,5 +1087,433 @@ describe('R20 / OQ-365 month-end usage check', () => {
   it('OQ-365: previousUsageMonth crosses the year', () => {
     expect(previousUsageMonth('2027-01')).toBe('2026-12');
     expect(previousUsageMonth('2026-10')).toBe('2026-09');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 3 contract-tester additions (append to packages/application/communications/src/delivery.test.ts). They reuse the
+// file's world `w`, `deps()`, `uow`, `queued()` and `invoiceRequest()`.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+/** A sender that lets the test act while the provider call is in flight (no transaction is open then). */
+const inFlight = (during: () => void) => ({
+  send: async (m: { clientReference: string; to: string }) => {
+    w.sendLog.push({ channel: 'email', to: m.to, ref: m.clientReference, openTx: w.openTx });
+    during();
+    return { ok: true as const, providerMessageId: `prov-${w.sendLog.length}` };
+  },
+});
+
+describe('ADR-0018 dispatch transaction 2 (contract-tester additions)', () => {
+  it('BR-COM-02 / ADR-0018: a dispatcher whose lease expired and was taken over records nothing (superseded), nothing is metered', async () => {
+    const m = await queued();
+    // Another dispatcher claims the message once our lease has expired: attempts move on, a fresh lease is held.
+    const takeOver = () => {
+      const i = w.messages.findIndex((x) => x.id === m.id);
+      w.messages[i] = {
+        ...w.messages[i]!,
+        attempts: w.messages[i]!.attempts + 1,
+        claimedUntil: new Date(T0.getTime() + 120_000),
+      };
+    };
+    const out = await new DispatchService({ ...deps(), email: inFlight(takeOver) }).dispatch({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      messageId: m.id,
+    });
+    expect(out).toEqual({ status: 'superseded' });
+    expect(w.messages[0]).toMatchObject({ status: 'queued', attempts: 2, providerMessageId: null });
+    expect(w.events.map((e) => e.toStatus)).toEqual(['queued']);
+    expect(w.usage.size).toBe(0);
+  });
+
+  it('OQ-335 / CLAUDE.md section 12: a message cancelled meanwhile stays cancelled; our late answer never turns it into sent', async () => {
+    const m = await queued();
+    // A second dispatcher (lease expired) found the recipient opted out and cancelled it without a new attempt.
+    const cancel = () => {
+      const i = w.messages.findIndex((x) => x.id === m.id);
+      w.messages[i] = { ...w.messages[i]!, status: 'cancelled', claimedUntil: null, failureCode: 'opted_out' };
+    };
+    const out = await new DispatchService({ ...deps(), email: inFlight(cancel) }).dispatch({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      messageId: m.id,
+    });
+    expect(out).toEqual({ status: 'superseded' });
+    expect(w.messages[0]).toMatchObject({ status: 'cancelled', failureCode: 'opted_out' });
+    expect(w.events.map((e) => e.toStatus)).not.toContain('sent');
+    expect(w.usage.size).toBe(0);
+  });
+
+  it('BR-COM-06 / R17 (ADR-0018 addendum A): metering is the last work of the queued -> sent transaction; the ops alert is raised with no transaction open', async () => {
+    w.limit = 1;
+    const m = await queued();
+    const calls: string[] = [];
+    const recordingUow = {
+      run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>): Promise<T> =>
+        uow.run(scope, (tx) => {
+          calls.push('BEGIN');
+          const wrapped = Object.fromEntries(
+            Object.entries(tx).map(([repo, impl]) => [
+              repo,
+              Object.fromEntries(
+                Object.entries(impl as Record<string, unknown>).map(([name, f]) => [
+                  name,
+                  typeof f === 'function'
+                    ? (...args: unknown[]) => {
+                        calls.push(`${repo}.${name}`);
+                        return (f as (...a: unknown[]) => unknown)(...args);
+                      }
+                    : f,
+                ]),
+              ),
+            ]),
+          ) as unknown as CommunicationsDeliveryTx;
+          return fn(wrapped);
+        }),
+    };
+    const alertOpenTx: number[] = [];
+    const d = deps();
+    await new DispatchService({
+      ...d,
+      uow: recordingUow,
+      monitor: { count: () => undefined, alert: () => void alertOpenTx.push(w.openTx) },
+    }).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+    const sentTx = calls.slice(calls.lastIndexOf('BEGIN'));
+    const firstMetering = sentTx.findIndex((c) => c.startsWith('usage.'));
+    expect(firstMetering).toBeGreaterThan(0);
+    // Nothing but the metering (counter, total, marker and its event) follows the first metering statement.
+    expect(sentTx.slice(firstMetering).every((c) => c.startsWith('usage.') || c === 'outbox.append')).toBe(true);
+    expect(sentTx.slice(0, firstMetering)).toEqual(
+      expect.arrayContaining(['messages.lock', 'messages.setStatus', 'messages.appendEvent']),
+    );
+    expect(alertOpenTx).toEqual([0]);
+  });
+});
+
+describe('R15 / OQ-360 backfill before the decision (contract-tester additions, adapted to R25 M4)', () => {
+  it('R15 / OQ-360 / R25 M4: nothing is decided before the backfill completed; once the job seeded a preference (email off) and stored the marker, the decision honours it', async () => {
+    w.backfillDone.clear();
+    await expect(new IntakeService(deps()).handle(invoiceRequest())).rejects.toMatchObject({ deferred: true });
+    expect(w.backfills).toEqual([TENANT]);
+    // The backfill job runs (worker): it seeds the member's preferences, then stores the marker last.
+    w.prefs.set(`member:${MEMBER}`, [{ type: 'invoice_posted', channel: 'email', enabled: false }]);
+    w.backfillDone.add(TENANT);
+    await new IntakeService(deps()).handle(invoiceRequest());
+    expect(w.messages).toHaveLength(0);
+    expect(w.notifications[0]?.decisions).toContainEqual({
+      channel: 'email',
+      outcome: 'skipped',
+      reason: 'opted_out',
+      heldUntil: null,
+    });
+  });
+
+  it('R15 / OQ-360 / R25 M4: while the marker is absent the intake stops: nothing is decided and the inbox stays open, so the event is retried', async () => {
+    w.backfillDone.clear();
+    await expect(new IntakeService(deps()).handle(invoiceRequest())).rejects.toThrow();
+    expect([w.notifications.length, w.messages.length, w.inApp.length, w.inbox.size]).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe('BR-COM-04 / BR-COM-06 / ADR-0018 sweep and failure records (contract-tester additions)', () => {
+  it('BR-COM-06: a send below the limit, or past it once the month is alerted, raises no ops alert (only the send that stored the marker does)', async () => {
+    w.limit = null;
+    const first = await queued();
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: first.id });
+    expect(w.alertsRaised.filter((a) => a.name === 'notification_plan_limit_reached')).toEqual([]);
+    w.limit = 2;
+    await new IntakeService(deps()).handle(invoiceRequest({ idempotencyKey: ID(97) }, ID(97)));
+    const second = w.messages.find((x) => x.sourceEventId === ID(97))!;
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: second.id });
+    expect(w.alertsRaised.filter((a) => a.name === 'notification_plan_limit_reached')).toHaveLength(1);
+    await new IntakeService(deps()).handle(invoiceRequest({ idempotencyKey: ID(98) }, ID(98)));
+    const third = w.messages.find((x) => x.sourceEventId === ID(98))!;
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: third.id });
+    expect(w.usage.get(`${TENANT}|2026-12|email`)).toBe(3);
+    expect(w.alertsRaised.filter((a) => a.name === 'notification_plan_limit_reached')).toHaveLength(1);
+  });
+
+  it('ADR-0018: inside the 2-minute grace the sweep leaves a fresh queued message to its queued event', async () => {
+    const m = await queued();
+    w.now = new Date(T0.getTime() + 60_000);
+    expect(await new DispatchService(deps()).sweep(TENANT)).toEqual({ dispatched: 0 });
+    expect(w.messages.find((x) => x.id === m.id)).toMatchObject({ status: 'queued', attempts: 0 });
+    expect(w.sendLog).toHaveLength(0);
+  });
+
+  it('ADR-0018: a message claimed by a live dispatcher between the sweep read and its claim is skipped and not counted', async () => {
+    const m = await queued();
+    w.now = new Date(T0.getTime() + 3 * 60_000);
+    let runs = 0;
+    const racing = {
+      run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>): Promise<T> => {
+        runs += 1;
+        if (runs === 2) {
+          // Another dispatcher took the message just now (its queued event arrived late).
+          const i = w.messages.findIndex((x) => x.id === m.id);
+          w.messages[i] = { ...w.messages[i]!, attempts: 1, claimedUntil: new Date(w.now.getTime() + 60_000) };
+        }
+        return uow.run(scope, fn);
+      },
+    };
+    expect(await new DispatchService({ ...deps(), uow: racing }).sweep(TENANT)).toEqual({ dispatched: 0 });
+    expect(w.sendLog).toHaveLength(0);
+  });
+
+  it('COM-07 / BR-COM-04: a failed attempt keeps the masked destination it was sent to (the delivery log shows where it failed)', async () => {
+    const m = await queued();
+    w.nextResult.push({ ok: false, failure: 'permanent', code: 'invalid_address' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+    expect(w.messages[0]).toMatchObject({
+      status: 'failed',
+      failureCode: 'invalid_address',
+      maskedDestination: 'r•••@e•••.test',
+    });
+  });
+});
+
+describe('COM-07 delivery log guards (contract-tester additions)', () => {
+  it('COM-07 / ORG-08: with the communications module disabled for the property the log is 403 MODULE_DISABLED', async () => {
+    const m = await queued();
+    const d = { ...readDeps(), modules: { isEnabled: async () => false } };
+    const log = new DeliveryLogService(d);
+    const list = await log.list(actor('ACCOUNTANT'), PROPERTY, { limit: 10, filter: {} }, meta);
+    expect(list.ok).toBe(false);
+    if (!list.ok) expect(list.error.code).toBe('MODULE_DISABLED');
+    const one = await log.get(actor('ACCOUNTANT'), PROPERTY, m.id, meta);
+    expect(!one.ok && one.error.code).toBe('MODULE_DISABLED');
+  });
+
+  it('BR-ACC-01 / NFR-08: a message of another property of the same tenant is 404 under this property path (application check, not only RLS)', async () => {
+    const m = await queued();
+    const OTHER_PROPERTY = ID(4);
+    const base = readDeps();
+    const d = {
+      ...base,
+      properties: {
+        facts: async (t: string, list: readonly string[]) => [
+          ...(await base.properties.facts(t, list)),
+          ...(t === TENANT && list.includes(OTHER_PROPERTY)
+            ? [
+                {
+                  id: OTHER_PROPERTY,
+                  name: 'Meadows Club',
+                  status: 'active',
+                  timezone: 'Asia/Kolkata',
+                  notificationTypes: ALL_TYPES,
+                },
+              ]
+            : []),
+        ],
+      },
+    };
+    const admin = actor('TENANT_ADMIN', { activePropertyId: OTHER_PROPERTY });
+    const r = await new DeliveryLogService(d).get(admin, OTHER_PROPERTY, m.id, meta);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('NOT_FOUND');
+    expect(d.denied).toContain('message');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 3 fix pass (owner rulings R22 to R25, 2026-12-12).
+// ---------------------------------------------------------------------------------------------------------------------------
+
+describe('R25 M4 intake reads only the R15 marker', () => {
+  it('R25 M4 / OQ-360: without the marker the intake schedules the backfill job and defers (retryable, never a dead letter); nothing is decided', async () => {
+    w.backfillDone.clear();
+    const err = await new IntakeService(deps()).handle(invoiceRequest()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NoticeDeferred);
+    expect(err).toMatchObject({ deferred: true, reason: 'preferences_backfill_pending' });
+    expect(isDeferredDelivery(err)).toBe(true);
+    expect(isDeferredDelivery(new Error('boom'))).toBe(false);
+    expect(w.backfills).toEqual([TENANT]);
+    expect([w.notifications.length, w.inbox.size]).toEqual([0, 0]);
+  });
+
+  it('R25 M4: 20 concurrent intakes on an un-backfilled tenant all defer; each asks for the one tenant job (the worker job id dedupes)', async () => {
+    w.backfillDone.clear();
+    const all = await Promise.allSettled(
+      Array.from({ length: 20 }, (_, i) =>
+        new IntakeService(deps()).handle(invoiceRequest({ idempotencyKey: ID(700 + i) }, ID(700 + i))),
+      ),
+    );
+    expect(all.every((r) => r.status === 'rejected' && isDeferredDelivery(r.reason))).toBe(true);
+    expect(new Set(w.backfills)).toEqual(new Set([TENANT]));
+    w.backfillDone.add(TENANT);
+    for (let i = 0; i < 20; i += 1)
+      await new IntakeService(deps()).handle(invoiceRequest({ idempotencyKey: ID(700 + i) }, ID(700 + i)));
+    expect(w.notifications).toHaveLength(20);
+  });
+});
+
+describe('R25 M2 / M3 dispatch and the provider answer', () => {
+  it('R25 M2 / BR-COM-02: every provider call carries the wait deadline (lease minus provider timeout) of its attempt', async () => {
+    const m = await queued();
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+    expect(w.deadlines).toEqual([sendDeadline(T0)]);
+  });
+
+  it('R25 M3 / ADR-0018: a 2xx without a usable provider id is accepted: sent with no provider id, alerted provider_response_unparsed, metered, never retried', async () => {
+    const m = await queued();
+    w.nextResult.push({ ok: true, providerMessageId: null });
+    const out = await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+    expect(out).toEqual({ status: 'sent', providerMessageId: null });
+    expect(w.messages[0]).toMatchObject({ status: 'sent', providerMessageId: null, attempts: 1, notBefore: null });
+    expect(w.alertsRaised.map((a) => a.name)).toEqual(['provider_response_unparsed']);
+    expect(w.alertsRaised[0]?.attrs).toEqual({ tenantId: TENANT, messageId: m.id, channel: 'email' });
+    expect(w.usage.get(`${TENANT}|2026-12|email`)).toBe(1);
+    w.now = new Date(T0.getTime() + 3_600_000);
+    expect(await new DispatchService(deps()).sweep(TENANT)).toEqual({ dispatched: 0 });
+    expect(w.sendLog).toHaveLength(1);
+  });
+});
+
+describe('R25 m4 / A02 the status machine guards every move', () => {
+  it('R25 m4: a move the store refuses (the row left `queued` under a stale read) is superseded: no event, nothing metered', async () => {
+    const m = await queued();
+    const cancelMeanwhile = () => {
+      const i = w.messages.findIndex((x) => x.id === m.id);
+      w.messages[i] = { ...w.messages[i]!, status: 'cancelled', claimedUntil: null };
+    };
+    // A stale lock read (it still shows queued with our attempt), so only the guarded UPDATE can catch it.
+    const stale = {
+      run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>): Promise<T> =>
+        uow.run(scope, (tx) =>
+          fn({
+            ...tx,
+            messages: {
+              ...tx.messages,
+              lock: async (id: string) => {
+                const r = await tx.messages.lock(id);
+                return r ? { ...r, status: 'queued' as const } : r;
+              },
+            },
+          }),
+        ),
+    };
+    const out = await new DispatchService({ ...deps(), uow: stale, email: inFlight(cancelMeanwhile) }).dispatch({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      messageId: m.id,
+    });
+    expect(out).toEqual({ status: 'superseded' });
+    expect(w.refusedMoves).toEqual(['queued->sent']);
+    expect(w.events.map((e) => e.toStatus)).toEqual(['queued']);
+    expect(w.usage.size).toBe(0);
+  });
+
+  it('R25 m4: dispatch states each move along the message machine (a permanent failure is queued -> failed)', async () => {
+    const moves: string[] = [];
+    const watching = {
+      run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>): Promise<T> =>
+        uow.run(scope, (tx) =>
+          fn({
+            ...tx,
+            messages: {
+              ...tx.messages,
+              setStatus: (async (id: string, move: { from: string; to: string }, f: object) => {
+                moves.push(`${move.from}->${move.to}`);
+                return (tx.messages.setStatus as (...a: unknown[]) => Promise<boolean>)(id, move, f);
+              }) as unknown as CommunicationsDeliveryTx['messages']['setStatus'],
+            },
+          }),
+        ),
+    };
+    const a = await queued();
+    w.nextResult.push({ ok: false, failure: 'permanent', code: 'invalid_address' });
+    await new DispatchService({ ...deps(), uow: watching }).dispatch({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      messageId: a.id,
+    });
+    expect(moves).toEqual(['queued->failed']);
+  });
+});
+
+describe('R25 m7 / R24 permissions and counters', () => {
+  it('R25 m7: a refused markRead is logged under the delivery resource (notification_message:read), not announcement:read', async () => {
+    await queued();
+    const permissions: string[] = [];
+    const d = readDeps();
+    const svc = new InAppCentreService({
+      ...d,
+      denials: { recordDenied: async (x) => void permissions.push(x.permission) },
+    });
+    await svc.markRead(actor('CONSUMER', { userId: ID(99) }), w.inApp[0]!.id, meta);
+    expect(permissions).toEqual(['notification_message:read']);
+  });
+
+  it('R25 m7 / NFR-13: a cancelled message is counted under its real channel', async () => {
+    const m = await queued();
+    w.prefs.set(`member:${MEMBER}`, [{ type: 'invoice_posted', channel: 'email', enabled: false }]);
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+    expect(w.monitor.filter((x) => x.attrs.status === 'cancelled').map((x) => x.attrs.channel)).toEqual(['email']);
+  });
+
+  it('R24 / OQ-368: the delivery log is guarded by notification_message:read (a consumer is refused under it)', async () => {
+    expect(DELIVERY_LOG_PERMISSION).toBe('notification_message:read');
+    const permissions: string[] = [];
+    const d = readDeps();
+    const log = new DeliveryLogService({
+      ...d,
+      denials: { recordDenied: async (x) => void permissions.push(x.permission) },
+    });
+    const r = await log.list(actor('CONSUMER'), PROPERTY, { limit: 10, filter: {} }, meta);
+    expect(r.ok).toBe(false);
+    expect(permissions).toEqual(['notification_message:read']);
+  });
+});
+
+describe('R25 m1 / m6 batched intake reads and tenant-wide notices', () => {
+  it('R25 m1: a staff audience is decided with one preference read, one consent read and one staff-consent read for all holders', async () => {
+    w.channelSettings = ['in_app', 'email', 'whatsapp'];
+    w.staffHolders = [STAFF_A, STAFF_B];
+    w.reads = [];
+    await new IntakeService(deps()).handle(
+      invoiceRequest({ recipient: { kind: 'staff', permission: 'invoice:read' }, idempotencyKey: ID(90) }, ID(90)),
+    );
+    expect(w.notifications).toHaveLength(2);
+    expect(w.reads.filter((r) => r.startsWith('preferences.')).sort()).toEqual(['preferences.entriesOf']);
+    expect(w.reads.filter((r) => r === 'consent.consentedUsers')).toHaveLength(1);
+    expect(w.reads.filter((r) => r === 'consent.hasConsent')).toHaveLength(0);
+  });
+
+  it('R25 m6 (ADR-0018 addendum): a tenant-wide notice expands to the tenant-wide holders only (no property) and uses the platform default channels', async () => {
+    const asked: (string | null)[] = [];
+    w.staffHolders = [STAFF_A];
+    w.channelSettings = ['in_app'];
+    const d = deps();
+    await new IntakeService({
+      ...d,
+      staff: { withPermission: async (_t, p) => (asked.push(p), w.staffHolders) },
+    }).planLimitReached({
+      eventId: ID(91),
+      tenantId: TENANT,
+      payload: { usageMonth: '2026-12', limitCount: 2, totalCount: 2 },
+    });
+    expect(asked).toEqual([null]);
+    // The property's own channel setting (in-app only) does not apply: the platform default allows email too.
+    expect(w.notifications[0]?.decisions.map((x) => [x.channel, x.outcome])).toContainEqual(['email', 'allowed']);
+  });
+});
+
+describe('R22 / OQ-369 the account label facts', () => {
+  it('R22 / OQ-369: a member account (no unit) is labelled by its member number, read through the published member query', async () => {
+    w.members.set(MEMBER, { email: 'resident@example.test', mobile: null, name: 'Asha Example', memberNo: 'MC-0007' });
+    const d = deps();
+    const [club, flat] = await resolveNotices(d, TENANT, [
+      {
+        propertyId: PROPERTY,
+        recipient: { kind: 'member', id: MEMBER },
+        unitId: null,
+        data: { invoiceId: CLUB_INVOICE },
+      },
+      { propertyId: PROPERTY, recipient: { kind: 'member', id: MEMBER }, unitId: null, data: { invoiceId: INVOICE } },
+    ]);
+    expect(club?.facts).toMatchObject({ unitCode: null, memberNumber: 'MC-0007' });
+    expect(noticeMergeValues({ invoiceId: CLUB_INVOICE }, club!.facts)['account.label']).toBe('MC-0007');
+    expect(noticeMergeValues({ invoiceId: INVOICE }, flat!.facts)['account.label']).toBe('A-101');
   });
 });
