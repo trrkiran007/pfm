@@ -110,6 +110,14 @@ function txFor(scope: CommunicationsScope): CommunicationsSettingsTx {
   if (!tenant) throw new Error('a settings transaction needs a tenant');
   return {
     preferences: {
+      // R25 m1 (compile only): the batched read intake uses; settings never call it.
+      async entriesOf(rs) {
+        return new Map(
+          rs.map(
+            (r) => [rkey(r), w.prefs.find((p) => p.tenantId === tenant && p.key === rkey(r))?.entries ?? []] as const,
+          ),
+        );
+      },
       async get(r) {
         const row = w.prefs.find((p) => p.tenantId === tenant && p.key === rkey(r));
         return row

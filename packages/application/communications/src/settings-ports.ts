@@ -32,6 +32,11 @@ export interface StoredPreferenceSet {
 export interface NotificationPreferenceRepository {
   /** The recipient's rows; `forUpdate` locks them for the rest of the transaction. Null when none is stored. */
   get(recipient: RecipientRef, opts?: { readonly forUpdate?: boolean }): Promise<StoredPreferenceSet | null>;
+  /**
+   * R25 m1: the stored entries of each recipient (keyed `kind:id`; an empty list when none is stored), in one read, no lock.
+   * Intake decides a whole audience with it.
+   */
+  entriesOf(recipients: readonly RecipientRef[]): Promise<ReadonlyMap<string, readonly PreferenceEntry[]>>;
   /** The first write of a recipient: every entry at version 1. False when another transaction stored them first. */
   insert(
     recipient: RecipientRef,

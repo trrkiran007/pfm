@@ -61,7 +61,7 @@ export async function resolveNotices(
   const perProperty = new Map<
     string,
     {
-      members: Map<string, { name: string; email: string | null; mobile: string | null }>;
+      members: Map<string, { name: string; email: string | null; mobile: string | null; memberNo?: string | null }>;
       invoices: Map<string, Awaited<ReturnType<NoticeDisplayQuery['invoices']>>[number]>;
       receipts: Map<string, Awaited<ReturnType<NoticeDisplayQuery['receipts']>>[number]>;
       payments: Map<string, Awaited<ReturnType<NoticeDisplayQuery['payments']>>[number]>;
@@ -86,6 +86,12 @@ export async function resolveNotices(
     for (const r of [...invoices.values(), ...receipts.values(), ...payments.values(), ...bookings.values()])
       if (r.unitId) unitIds.add(r.unitId);
     const units = unitIds.size ? await d.display.unitCodes(tenantId, propertyId, [...unitIds]) : new Map();
+    // R22 / OQ-369: the members of member accounts (no unit) not already read as recipients, for their member numbers.
+    const accountMembers = new Set<string>();
+    for (const r of [...invoices.values(), ...receipts.values(), ...payments.values()])
+      if (!r.unitId && r.accountMemberId && !members.has(r.accountMemberId)) accountMembers.add(r.accountMemberId);
+    if (accountMembers.size)
+      for (const m of await d.members.getMembers(tenantId, propertyId, [...accountMembers])) members.set(m.id, m);
     perProperty.set(propertyId, { members, invoices, receipts, payments, bookings, units });
   }
 
@@ -102,6 +108,8 @@ export async function resolveNotices(
     const payment = pick(facts?.payments, 'paymentId');
     const booking = pick(facts?.bookings, 'bookingId');
     const unitId = s.unitId ?? invoice?.unitId ?? receipt?.unitId ?? payment?.unitId ?? booking?.unitId ?? null;
+    const accountMemberId = invoice?.accountMemberId ?? receipt?.accountMemberId ?? payment?.accountMemberId ?? null;
+    const memberNumber = accountMemberId ? (facts?.members.get(accountMemberId)?.memberNo ?? null) : null;
     const recipientName = member ? member.name : (staffNames.get(s.recipient.id) ?? null);
     const contact =
       s.recipient.kind === 'member'
@@ -120,6 +128,7 @@ export async function resolveNotices(
         property: property ? { name: property.name, terminology: property.terminology ?? {} } : null,
         tenantName,
         unitCode: unitId ? (facts?.units.get(unitId) ?? null) : null,
+        memberNumber,
         invoice:
           invoice && invoice.number !== null
             ? {

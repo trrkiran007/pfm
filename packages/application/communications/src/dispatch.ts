@@ -6,14 +6,17 @@ import {
   leaseUntil,
   maskEmail,
   maskPhone,
+  messageMachine,
   noticeMergeValues,
   renderTemplate,
   renderWhatsApp,
+  sendDeadline,
   usageMonth,
   whatsAppSkipReason,
   type MessageCancelReason,
+  type MessageStatus,
 } from '@propsquare/domain-communications';
-import type { DeliveryDeps, MessageRow, SendAttemptResult } from './delivery-ports';
+import type { CommunicationsDeliveryTx, DeliveryDeps, MessageRow, SendAttemptResult } from './delivery-ports';
 import { resolveNotices } from './notice-facts';
 import type { StoredWhatsAppMapping } from './ports';
 import { meterAcceptedSend, type MeteringOutcome } from './settings-services';
@@ -23,7 +26,7 @@ export const STRANDED_AFTER_MS = 2 * 60 * 1000;
 export const SWEEP_BATCH = 100;
 
 export type DispatchOutcome =
-  | { readonly status: 'sent'; readonly providerMessageId: string }
+  | { readonly status: 'sent'; readonly providerMessageId: string | null }
   | { readonly status: 'retry'; readonly notBefore: Date; readonly code: string }
   | { readonly status: 'failed'; readonly code: string }
   | { readonly status: 'cancelled'; readonly reason: MessageCancelReason }
@@ -33,7 +36,11 @@ export type DispatchOutcome =
   | { readonly status: 'superseded' };
 
 type Prepared =
-  | { readonly kind: 'send'; readonly send: () => Promise<SendAttemptResult>; readonly masked: string | null }
+  | {
+      readonly kind: 'send';
+      readonly send: (deadline: Date) => Promise<SendAttemptResult>;
+      readonly masked: string | null;
+    }
   | { readonly kind: 'fail'; readonly code: string; readonly masked: string | null; readonly alert?: string };
 
 /**
@@ -47,6 +54,22 @@ type Prepared =
  * after the backoff (3 retries), a permanent one fails at once with its code. The ops alert of a plan limit is raised after
  * transaction 2 commits, only by the send that stored the month's marker.
  */
+/**
+ * R25 m4: one status move, checked against the message machine first (an illegal move is a defect, thrown), then applied by the
+ * store only from `from` (`AND status = $from`). False when the row was no longer in `from` (superseded).
+ */
+async function move(
+  tx: CommunicationsDeliveryTx,
+  id: string,
+  from: MessageStatus,
+  to: MessageStatus,
+  fields: Parameters<CommunicationsDeliveryTx['messages']['setStatus']>[2],
+): Promise<boolean> {
+  const checked = messageMachine.transition(from, to);
+  if (!checked.ok) throw new Error(`illegal message move ${from} -> ${to}`);
+  return tx.messages.setStatus(id, { from, to }, fields);
+}
+
 export class DispatchService {
   constructor(private readonly d: DeliveryDeps) {}
 
@@ -67,7 +90,7 @@ export class DispatchService {
       const row = await tx.messages.claim(messageId, now);
       if (!row) return null;
       const cancel = async (reason: MessageCancelReason) => {
-        await tx.messages.setStatus(row.id, 'cancelled', { failureCode: reason });
+        if (!(await move(tx, row.id, 'queued', 'cancelled', { failureCode: reason }))) return null;
         await tx.messages.appendEvent({
           id: this.d.ids.next(),
           messageId: row.id,
@@ -76,7 +99,7 @@ export class DispatchService {
           code: reason,
           at: now,
         });
-        return { cancelled: reason } as const;
+        return { cancelled: reason, channel: row.channel } as const;
       };
       if (property?.status === 'archived') return cancel('property_archived');
       if (row.notificationType) {
@@ -102,20 +125,28 @@ export class DispatchService {
             )
           : [];
       const mappings = row.channel === 'whatsapp' ? await tx.whatsapp.list() : [];
-      return { row, attempts, template: templates[0] ?? null, whatsappRow: whatsappRows[0] ?? null, mappings };
+      return {
+        row,
+        attempts,
+        deadline: sendDeadline(now),
+        template: templates[0] ?? null,
+        whatsappRow: whatsappRows[0] ?? null,
+        mappings,
+      };
     });
     if (!claimed) return { status: 'skipped' };
     if ('cancelled' in claimed) {
-      this.d.monitor.count('notification_message', { tenantId, channel: 'unknown', status: 'cancelled' });
+      // R25 m7: counted under the message's real channel.
+      this.d.monitor.count('notification_message', { tenantId, channel: claimed.channel, status: 'cancelled' });
       return { status: 'cancelled', reason: claimed.cancelled as MessageCancelReason };
     }
-    const { row, attempts } = claimed;
+    const { row, attempts, deadline } = claimed;
 
     // ---- outside any transaction: contact, facts, render, provider ----
     const prepared = await this.prepare(tenantId, row, claimed);
     const result: SendAttemptResult =
       prepared.kind === 'send'
-        ? await prepared.send().catch((e: unknown): SendAttemptResult => ({
+        ? await prepared.send(deadline).catch((e: unknown): SendAttemptResult => ({
             ok: false,
             failure: 'transient',
             code: e instanceof Error && /timeout/i.test(e.message) ? 'timeout' : 'adapter_error',
@@ -136,11 +167,12 @@ export class DispatchService {
         if (!current || current.status !== 'queued' || current.attempts !== attempts)
           return { outcome: { status: 'superseded' }, metering: null };
         if (result.ok) {
-          await tx.messages.setStatus(row.id, 'sent', {
+          const moved = await move(tx, row.id, 'queued', 'sent', {
             providerMessageId: result.providerMessageId,
             maskedDestination: prepared.masked,
             failureCode: null,
           });
+          if (!moved) return { outcome: { status: 'superseded' }, metering: null };
           await tx.messages.appendEvent({
             id: this.d.ids.next(),
             messageId: row.id,
@@ -157,7 +189,11 @@ export class DispatchService {
           await tx.messages.scheduleRetry(row.id, next.notBefore, next.code);
           return { outcome: { status: 'retry', notBefore: next.notBefore, code: next.code }, metering: null };
         }
-        await tx.messages.setStatus(row.id, 'failed', { failureCode: next.code, maskedDestination: prepared.masked });
+        const failed = await move(tx, row.id, 'queued', 'failed', {
+          failureCode: next.code,
+          maskedDestination: prepared.masked,
+        });
+        if (!failed) return { outcome: { status: 'superseded' }, metering: null };
         await tx.messages.appendEvent({
           id: this.d.ids.next(),
           messageId: row.id,
@@ -171,6 +207,9 @@ export class DispatchService {
     );
     // NFR-13: counters by channel and status; the plan-limit ops alert only after the marker's transaction committed.
     this.d.monitor.count('notification_message', { tenantId, channel: row.channel, status: outcome.outcome.status });
+    // R25 M3: an accepted send whose answer carried no usable provider id is kept (never retried) and alerted.
+    if (outcome.outcome.status === 'sent' && outcome.outcome.providerMessageId === null)
+      this.d.monitor.alert('provider_response_unparsed', { tenantId, messageId, channel: row.channel });
     if (outcome.metering?.alerted)
       this.d.monitor.alert('notification_plan_limit_reached', { tenantId, usageMonth: usageMonth(after) });
     return outcome.outcome;
@@ -232,8 +271,9 @@ export class DispatchService {
       return {
         kind: 'send',
         masked,
-        send: () =>
+        send: (deadline) =>
           this.d.email.send({
+            deadline,
             clientReference: row.id,
             to,
             subject: rendered.subject,
@@ -259,8 +299,9 @@ export class DispatchService {
       return {
         kind: 'send',
         masked,
-        send: () =>
+        send: (deadline) =>
           this.d.whatsapp.send({
+            deadline,
             clientReference: row.id,
             to,
             providerTemplateName: rendered.providerTemplateName,

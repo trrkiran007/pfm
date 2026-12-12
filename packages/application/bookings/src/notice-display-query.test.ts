@@ -41,6 +41,11 @@ describe('COM-01 booking notice display facts (bookings published query)', () =>
       },
       amenities: { get: async (id: string) => (id === AM ? { id: AM, name: 'Clubhouse Hall' } : null) },
     } as unknown as BookingsTx;
+    // A15 (R25 m1): the query reads in batches now; the fake answers getMany from the same rows (assertions unchanged).
+    const fake = tx as unknown as Record<string, { get: (id: string) => Promise<unknown>; getMany?: unknown }>;
+    for (const repo of ['bookings', 'amenities'])
+      fake[repo]!.getMany = async (ids: readonly string[]) =>
+        (await Promise.all(ids.map((id) => fake[repo]!.get(id)))).filter((r) => r !== null);
     const uow = {
       run: async <X>(scope: unknown, fn: (t: BookingsTx) => Promise<X>) => {
         scopes.push(scope);

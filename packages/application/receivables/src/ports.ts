@@ -789,6 +789,8 @@ export interface InvoiceRepository {
   ): Promise<{ readonly accountId: string; readonly feePlanId: string }[]>;
   /** One invoice of the property; `forUpdate` takes the row lock. */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<InvoiceRow | null>;
+  /** R25 m1: the invoices of the given ids in one read, no row lock (unknown ids are absent; any order). */
+  getMany(ids: readonly string[]): Promise<InvoiceRow[]>;
   /** I5 slice 6 fix (m3): the display numbers of the given invoices (one query; a draft has none and is absent). */
   numbersOf(invoiceIds: readonly string[]): Promise<Map<string, string>>;
   /** The lines of the given invoices in position order (one query, no N+1). */
@@ -1576,6 +1578,8 @@ export interface PaymentRepository {
   insert(row: PaymentRow): Promise<void>;
   /** One payment of the property; `forUpdate` takes its row lock. */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<PaymentRow | null>;
+  /** R25 m1: the payments of the given ids in one read, no row lock (unknown ids are absent; any order). */
+  getMany(ids: readonly string[]): Promise<PaymentRow[]>;
   /** Moves the state (and the posting instant) at `expectedVersion`; false when stale. */
   update(row: PaymentRow, expectedVersion: number): Promise<boolean>;
   /** API-08: one keyset page by id, newest first. */
@@ -1741,6 +1745,8 @@ export interface ReceiptRepository {
   /** OQ-120: the sealed token copy is written once with the row and is never read back here (renderer port only). */
   insert(row: ReceiptRow, sealed: SealedReceiptToken): Promise<void>;
   get(id: string): Promise<ReceiptRow | null>;
+  /** R25 m1: the receipts of the given ids in one read (unknown ids are absent; any order). */
+  getMany(ids: readonly string[]): Promise<ReceiptRow[]>;
   /** The receipt of each payment that has one (BR-PAY-08: at most one). */
   ofPayments(paymentIds: readonly string[]): Promise<Map<string, ReceiptRow>>;
   page(request: PageRequest, filter: ReceiptFilter): Promise<Page<ReceiptRow>>;

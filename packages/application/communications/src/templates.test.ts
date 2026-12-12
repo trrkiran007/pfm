@@ -248,6 +248,7 @@ function deps(): CommunicationsDeps {
       contacts: async (t, ids) => new Map([...w.contacts].filter(([id]) => t === TENANT && ids.includes(id))),
     },
     consent: {
+      consentedUsers: async () => new Set<string>(),
       hasConsent: async (...args: unknown[]) => {
         w.consentAsks.push(args);
         return w.consent;

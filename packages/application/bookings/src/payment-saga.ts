@@ -419,9 +419,9 @@ export class BookingPaymentDecider {
             requestedMinor: p.requestedMinor,
             creditedMinor: p.creditedMinor,
             appliedMinor: p.appliedMinor,
-            ...(decision
-              ? { heldMinor: decision.heldMinor.toString(), deductedMinor: decision.deductedMinor.toString() }
-              : {}),
+            // R23 / OQ-370: held and deducted are always sent. Without a decision row, held is the booking's deposit and
+            // deducted what was not credited (held - credited, never below 0).
+            ...depositAmounts(decision, b.depositMinor, BigInt(p.creditedMinor)),
           },
           idempotencyKey: e.eventId,
         });
@@ -448,7 +448,13 @@ export class BookingPaymentDecider {
           propertyId,
           recipient: { memberId: p.memberId },
           templateKey: 'booking.deposit_forfeited',
-          data: { bookingId: p.bookingId, heldMinor: p.heldMinor, deductedMinor: p.deductedMinor },
+          // R23 / OQ-370: released = held - deducted ('0' when fully forfeited), so the template's {{deposit.released}} renders.
+          data: {
+            bookingId: p.bookingId,
+            heldMinor: p.heldMinor,
+            deductedMinor: p.deductedMinor,
+            creditedMinor: nonNegative(BigInt(p.heldMinor) - BigInt(p.deductedMinor)).toString(),
+          },
           idempotencyKey: e.eventId,
         });
       await tx.inbox.record(BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER, e.eventId, e.tenantId);
@@ -533,4 +539,19 @@ export class BookingPaymentDecider {
       });
     return result;
   }
+}
+
+const nonNegative = (n: bigint): bigint => (n < 0n ? 0n : n);
+
+/** R23 / OQ-370: the deposit amounts of a released-deposit notice (paise strings). */
+function depositAmounts(
+  decision: { readonly heldMinor: bigint; readonly deductedMinor: bigint } | null,
+  bookingDepositMinor: bigint,
+  creditedMinor: bigint,
+): { heldMinor: string; deductedMinor: string } {
+  if (decision) return { heldMinor: decision.heldMinor.toString(), deductedMinor: decision.deductedMinor.toString() };
+  return {
+    heldMinor: bookingDepositMinor.toString(),
+    deductedMinor: nonNegative(bookingDepositMinor - creditedMinor).toString(),
+  };
 }

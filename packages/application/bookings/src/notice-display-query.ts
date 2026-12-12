@@ -22,12 +22,18 @@ export function createBookingNoticeDisplayQueries(uow: BookingsUnitOfWork): Book
       const unique = [...new Set(ids)];
       if (unique.length === 0) return [];
       return uow.run({ tenantId, propertyId, userId: null }, async (tx) => {
+        // R25 m1: one batched read of the bookings and one of their amenities, no row lock.
+        const byId = new Map((await tx.bookings.getMany(unique)).map((b) => [b.id, b] as const));
+        const own = unique.flatMap((id) => {
+          const b = byId.get(id);
+          return b && b.propertyId === propertyId ? [b] : [];
+        });
+        const amenityIds = [...new Set(own.map((b) => b.amenityId))];
+        const names = new Map(
+          (amenityIds.length ? await tx.amenities.getMany(amenityIds) : []).map((a) => [a.id, a.name] as const),
+        );
         const out: BookingNoticeFact[] = [];
-        const names = new Map<string, string | null>();
-        for (const id of unique) {
-          const b = await tx.bookings.get(id);
-          if (!b || b.propertyId !== propertyId) continue;
-          if (!names.has(b.amenityId)) names.set(b.amenityId, (await tx.amenities.get(b.amenityId))?.name ?? null);
+        for (const b of own) {
           const amenityName = names.get(b.amenityId);
           if (!amenityName) continue;
           out.push({

@@ -241,7 +241,7 @@ function deps(): CommunicationsDeps {
             : [],
         ),
     },
-    consent: { hasConsent: async () => w.consent },
+    consent: { hasConsent: async () => w.consent, consentedUsers: async () => new Set<string>() },
     email: { send: channel('email') },
     whatsapp: { send: channel('whatsapp') },
     whatsappDirectory: { list: async () => w.directory },

@@ -13,6 +13,8 @@ export interface InvoiceNoticeFact {
   readonly balanceMinor: string;
   readonly dueDate: string;
   readonly unitId: string | null;
+  /** R22 / OQ-369: the account's member when the account has no unit (a membership account); null otherwise. */
+  readonly accountMemberId: string | null;
 }
 
 export interface ReceiptNoticeFact {
@@ -21,6 +23,7 @@ export interface ReceiptNoticeFact {
   readonly amountMinor: string;
   readonly date: string;
   readonly unitId: string | null;
+  readonly accountMemberId: string | null;
 }
 
 export interface PaymentNoticeFact {
@@ -28,6 +31,7 @@ export interface PaymentNoticeFact {
   readonly amountMinor: string;
   readonly date: string;
   readonly unitId: string | null;
+  readonly accountMemberId: string | null;
 }
 
 export interface NoticeDisplayQueries {
@@ -37,25 +41,30 @@ export interface NoticeDisplayQueries {
 }
 
 export function createNoticeDisplayQueries(uow: ReceivablesUnitOfWork): NoticeDisplayQueries {
-  const read = async <R extends { propertyId: string; accountId: string }, F>(
+  const read = async <R extends { id: string; propertyId: string; accountId: string }, F>(
     tenantId: string,
     propertyId: string,
     ids: readonly string[],
-    get: (tx: Parameters<Parameters<ReceivablesUnitOfWork['run']>[1]>[0], id: string) => Promise<R | null>,
+    getMany: (tx: Parameters<Parameters<ReceivablesUnitOfWork['run']>[1]>[0], ids: readonly string[]) => Promise<R[]>,
     keep: (row: R) => boolean,
-    map: (row: R, unitId: string | null) => F,
+    map: (row: R, account: { unitId: string | null; accountMemberId: string | null }) => F,
   ): Promise<F[]> => {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return [];
     return uow.run({ tenantId, propertyId, userId: null }, async (tx) => {
-      const rows: R[] = [];
-      for (const id of unique) {
-        const r = await get(tx, id);
-        if (r && r.propertyId === propertyId && keep(r)) rows.push(r);
-      }
+      // R25 m1: one batched read per kind, no row lock (a display read never blocks a posting).
+      const byId = new Map((await getMany(tx, unique)).map((r) => [r.id, r] as const));
+      const rows = unique.flatMap((id) => {
+        const r = byId.get(id);
+        return r && r.propertyId === propertyId && keep(r) ? [r] : [];
+      });
       const accounts = rows.length ? await tx.accounts.getMany([...new Set(rows.map((r) => r.accountId))]) : [];
-      const unitOf = new Map(accounts.map((a) => [a.id, a.unitId] as const));
-      return rows.map((r) => map(r, unitOf.get(r.accountId) ?? null));
+      const accountOf = new Map(accounts.map((a) => [a.id, a] as const));
+      return rows.map((r) => {
+        const a = accountOf.get(r.accountId);
+        const unitId = a?.unitId ?? null;
+        return map(r, { unitId, accountMemberId: unitId === null ? (a?.memberId ?? null) : null });
+      });
     });
   };
   return {
@@ -64,15 +73,15 @@ export function createNoticeDisplayQueries(uow: ReceivablesUnitOfWork): NoticeDi
         tenantId,
         propertyId,
         ids,
-        (tx, id) => tx.invoices.get(id),
+        (tx, list) => tx.invoices.getMany(list),
         (r) => r.status !== 'draft' && r.number !== null,
-        (r, unitId) => ({
+        (r, account) => ({
           id: r.id,
           number: r.number,
           totalMinor: r.totalMinor.toString(),
           balanceMinor: (r.totalMinor - r.amountPaidMinor).toString(),
           dueDate: r.dueDate,
-          unitId,
+          ...account,
         }),
       ),
     receipts: (tenantId, propertyId, ids) =>
@@ -80,14 +89,14 @@ export function createNoticeDisplayQueries(uow: ReceivablesUnitOfWork): NoticeDi
         tenantId,
         propertyId,
         ids,
-        (tx, id) => tx.receipts.get(id),
+        (tx, list) => tx.receipts.getMany(list),
         () => true,
-        (r, unitId) => ({
+        (r, account) => ({
           id: r.id,
           number: r.number,
           amountMinor: r.amountMinor.toString(),
           date: r.issueDate,
-          unitId,
+          ...account,
         }),
       ),
     payments: (tenantId, propertyId, ids) =>
@@ -95,9 +104,9 @@ export function createNoticeDisplayQueries(uow: ReceivablesUnitOfWork): NoticeDi
         tenantId,
         propertyId,
         ids,
-        (tx, id) => tx.payments.get(id),
+        (tx, list) => tx.payments.getMany(list),
         () => true,
-        (r, unitId) => ({ id: r.id, amountMinor: r.amountMinor.toString(), date: r.paymentDate, unitId }),
+        (r, account) => ({ id: r.id, amountMinor: r.amountMinor.toString(), date: r.paymentDate, ...account }),
       ),
   };
 }

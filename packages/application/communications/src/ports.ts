@@ -155,6 +155,8 @@ export interface UserContactQuery {
  */
 export interface WhatsAppConsentQuery {
   hasConsent(tenantId: string, userId: string, propertyId?: string | null): Promise<boolean>;
+  /** R25 m1: the users (of those given) with a recorded consent, in one consent read (intake decides an audience at once). */
+  consentedUsers(tenantId: string, userIds: readonly string[], propertyId: string | null): Promise<ReadonlySet<string>>;
 }
 
 // ---------------- Channel ports (COM-01, ADR-0018): callers never name a provider ----------------
@@ -164,7 +166,11 @@ export interface WhatsAppConsentQuery {
  * address, unapproved template); `not_configured`: no adapter is bound here (BR-COM-04 classes, OQ-335).
  */
 export type ChannelSendResult =
-  | { readonly ok: true; readonly providerMessageId: string }
+  /**
+   * R25 M3: a 2xx is an accepted send. `providerMessageId` is null when the answer carried no usable id (recorded sent, alerted
+   * `provider_response_unparsed`, never retried).
+   */
+  | { readonly ok: true; readonly providerMessageId: string | null }
   | { readonly ok: false; readonly failure: 'transient' | 'permanent' | 'not_configured'; readonly code: string };
 
 export interface EmailMessage {
@@ -174,6 +180,11 @@ export interface EmailMessage {
   readonly subject: string;
   readonly text: string;
   readonly html: string;
+  /**
+   * R25 M2 (ADR-0018): the latest instant this call may still wait for the provider limiter (the lease minus the provider
+   * timeout). Past it the limiter answers `transient('limiter_timeout')` without calling the provider.
+   */
+  readonly deadline?: Date | undefined;
 }
 
 export interface WhatsAppMessage {
@@ -182,6 +193,8 @@ export interface WhatsAppMessage {
   readonly providerTemplateName: string;
   readonly language: string;
   readonly variables: readonly string[];
+  /** R25 M2: see EmailMessage.deadline. */
+  readonly deadline?: Date | undefined;
 }
 
 /** Adapters (SES, SMTP) arrive in slice 3; the fake is used in every automated test and locally. */

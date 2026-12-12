@@ -417,32 +417,28 @@ function deps(): DeliveryDeps {
       ),
     },
     display: {
+      // Every id asked for that the fake knows (a flat's invoice and a club member account's invoice).
       invoices: async (_t, _p, ids) =>
-        ids.includes(INVOICE)
-          ? [
-              {
-                id: INVOICE,
-                number: 'GM/2026-27/000042',
-                totalMinor: '1250000',
-                balanceMinor: '1250000',
-                dueDate: '2026-12-15',
-                unitId: UNIT,
-                accountMemberId: null,
-              },
-            ]
-          : ids.includes(CLUB_INVOICE)
-            ? [
-                {
-                  id: CLUB_INVOICE,
-                  number: 'MC/2026-27/000003',
-                  totalMinor: '295000',
-                  balanceMinor: '295000',
-                  dueDate: '2026-12-15',
-                  unitId: null,
-                  accountMemberId: MEMBER,
-                },
-              ]
-            : [],
+        [
+          {
+            id: INVOICE,
+            number: 'GM/2026-27/000042',
+            totalMinor: '1250000',
+            balanceMinor: '1250000',
+            dueDate: '2026-12-15',
+            unitId: UNIT,
+            accountMemberId: null,
+          },
+          {
+            id: CLUB_INVOICE,
+            number: 'MC/2026-27/000003',
+            totalMinor: '295000',
+            balanceMinor: '295000',
+            dueDate: '2026-12-15',
+            unitId: null,
+            accountMemberId: MEMBER,
+          },
+        ].filter((r) => ids.includes(r.id)),
       receipts: async () => [],
       payments: async () => [],
       bookings: async () => [],
@@ -1452,7 +1448,7 @@ describe('R25 m7 / R24 permissions and counters', () => {
     expect(w.monitor.filter((x) => x.attrs.status === 'cancelled').map((x) => x.attrs.channel)).toEqual(['email']);
   });
 
-  it('R24 / OQ-368: the delivery log is guarded by notification_message:read (a consumer is refused under it)', async () => {
+  it('R24 / OQ-368: the delivery log is guarded by notification_message:read (a consumer is refused; a miss is logged under it)', async () => {
     expect(DELIVERY_LOG_PERMISSION).toBe('notification_message:read');
     const permissions: string[] = [];
     const d = readDeps();
@@ -1461,7 +1457,9 @@ describe('R25 m7 / R24 permissions and counters', () => {
       denials: { recordDenied: async (x) => void permissions.push(x.permission) },
     });
     const r = await log.list(actor('CONSUMER'), PROPERTY, { limit: 10, filter: {} }, meta);
-    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error.code).toBe('FORBIDDEN');
+    const miss = await log.get(actor('ACCOUNTANT'), PROPERTY, ID(98), meta);
+    expect(!miss.ok && miss.error.code).toBe('NOT_FOUND');
     expect(permissions).toEqual(['notification_message:read']);
   });
 });

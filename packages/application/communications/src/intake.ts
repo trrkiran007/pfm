@@ -45,6 +45,23 @@ export interface NoticeRequestInput {
   };
 }
 
+/**
+ * R25 M4 (OQ-360): a request that cannot be decided yet because the tenant's R15 preference backfill has not completed. The
+ * backfill job has been asked for; the worker retries the event (it is never dead-lettered for this cause while its budget lasts).
+ * Nothing is written: the inbox stays open.
+ */
+export class NoticeDeferred extends Error {
+  readonly deferred = true as const;
+  constructor(readonly reason: 'preferences_backfill_pending') {
+    super(`notice deferred: ${reason}`);
+    this.name = 'NoticeDeferred';
+  }
+}
+
+/** True for a deferral (a retry that is expected and not a fault), whatever realm built the error. */
+export const isDeferredDelivery = (e: unknown): boolean =>
+  typeof e === 'object' && e !== null && (e as { deferred?: unknown }).deferred === true;
+
 export interface IntakeOutcome {
   readonly duplicate: boolean;
   readonly notifications: number;
@@ -72,8 +89,12 @@ const recordOf = (d: ChannelDecision): ChannelDecisionRecord =>
  * in-app item when in-app is allowed. The inbox row and every write share one transaction; the facts of other contexts (property,
  * plan, contacts, staff holders, a staff user's consent) are read before it through their published queries.
  *
- * R15 / OQ-360: before a member's preferences are read, the tenant's one-shot preference backfill is run (idempotent; a completed
- * tenant costs one indexed read), so no resident notice is decided, nor dispatched, before the backfill has completed.
+ * R15 / OQ-360, R25 M4: before a member's preferences are read, intake reads the tenant's backfill marker (one indexed read). When
+ * it is absent, it asks for the tenant's backfill job and defers (NoticeDeferred, retried by the worker), so no resident notice is
+ * decided, nor dispatched, before the backfill has completed; the backfill itself never runs inside an intake.
+ *
+ * ADR-0018 addendum (R25 m6): a tenant-wide notice (no property; internal producers only, such as the plan-limit notice) runs the
+ * property step against the platform default channel set and expands a staff audience to the tenant-wide holders only.
  */
 export class IntakeService {
   constructor(private readonly d: DeliveryDeps) {}
@@ -144,17 +165,21 @@ export class IntakeService {
     const plan = deciding ? await this.d.plans.enabledChannels(tenantId) : [];
     const memberIds = persons.filter((p) => p.kind === 'member').map((p) => p.id);
     const userIds = persons.filter((p) => p.kind === 'user').map((p) => p.id);
-    // R15 / OQ-360: the backfill before any resident preference is read.
-    if (deciding && memberIds.length > 0) await this.d.backfill.run(tenantId);
+    // R15 / OQ-360, R25 M4: the marker before any resident preference is read; absent → the job is asked for and we defer.
+    if (deciding && memberIds.length > 0 && !(await this.d.backfill.isDone(tenantId))) {
+      await this.d.backfill.schedule(tenantId);
+      throw new NoticeDeferred('preferences_backfill_pending');
+    }
     const members =
       deciding && memberIds.length && propertyId
         ? new Map((await this.d.members.getMembers(tenantId, propertyId, memberIds)).map((m) => [m.id, m] as const))
         : new Map<string, { email: string | null; mobile: string | null; status: string }>();
     const users = deciding && userIds.length ? await this.d.userContacts.contacts(tenantId, userIds) : new Map();
-    // Item 9 (R14 m4): a staff user's WhatsApp consent counts their member consent in the property too.
-    const staffConsent = new Map<string, boolean>();
-    if (deciding && candidates.channels.includes('whatsapp'))
-      for (const u of userIds) staffConsent.set(u, await this.d.consent.hasConsent(tenantId, u, propertyId));
+    // Item 9 (R14 m4): a staff user's WhatsApp consent counts their member consent in the property too. R25 m1: one read.
+    const staffConsent =
+      deciding && candidates.channels.includes('whatsapp') && userIds.length
+        ? await this.d.consent.consentedUsers(tenantId, userIds, propertyId)
+        : new Set<string>();
 
     const now = this.d.clock.now();
     const sourceType = input.eventType;
@@ -189,12 +214,16 @@ export class IntakeService {
       const inAppRevision = candidates.channels.includes('in_app')
         ? await this.inAppRevision(tx, req.templateKey)
         : null;
+      // R25 m1: one preference read and one member-consent read for the whole audience.
+      const prefsOf = await tx.preferences.entriesOf(persons);
+      const memberPersons = persons.filter((p) => p.kind === 'member');
+      const consentedMembers =
+        memberPersons.length && candidates.channels.includes('whatsapp')
+          ? await tx.consent.consented(memberPersons, 'whatsapp')
+          : new Set<string>();
       for (const person of persons) {
-        const prefs = (await tx.preferences.get(person))?.entries ?? [];
-        const whatsapp =
-          person.kind === 'member'
-            ? (await tx.consent.consented([person], 'whatsapp')).size > 0
-            : (staffConsent.get(person.id) ?? false);
+        const prefs = prefsOf.get(personKey(person)) ?? [];
+        const whatsapp = person.kind === 'member' ? consentedMembers.has(person.id) : staffConsent.has(person.id);
         const contact = person.kind === 'member' ? members.get(person.id) : users.get(person.id);
         const decisions = decideChannels({
           type: entry!.notificationType!,

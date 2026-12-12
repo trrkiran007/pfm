@@ -144,16 +144,19 @@ export interface MessageRepository {
   lock(id: string): Promise<MessageRow | null>;
   /** Transaction 1: one more attempt and the lease. */
   recordAttempt(id: string, attempts: number, claimedUntil: Date): Promise<void>;
-  /** Moves the state (clearing the lease); `fields` set what the transition carries. */
+  /**
+   * Moves the state along the message machine (clearing the lease); `fields` set what the transition carries. R25 m4: the row
+   * moves only from `move.from` (`AND status = $from`); false when no row did (another dispatcher moved it: superseded).
+   */
   setStatus(
     id: string,
-    status: MessageStatus,
+    move: { readonly from: MessageStatus; readonly to: MessageStatus },
     fields: {
       readonly providerMessageId?: string | null;
       readonly failureCode?: string | null;
       readonly maskedDestination?: string | null;
     },
-  ): Promise<void>;
+  ): Promise<boolean>;
   /** BR-COM-04: a transient failure keeps the message queued until `notBefore`, lease cleared. */
   scheduleRetry(id: string, notBefore: Date, failureCode: string): Promise<void>;
   /** ADR-0018 sweep: claimable messages (queued, hold passed, lease expired) created before `createdBefore` or retried. */
@@ -239,6 +242,8 @@ export interface MemberDirectoryQuery {
       readonly mobile: string | null;
       readonly email: string | null;
       readonly status: string;
+      /** R22 / OQ-369: the member number (the account label of a member account). */
+      readonly memberNo?: string | null;
     }[]
   >;
 }
@@ -252,6 +257,12 @@ export interface StaffNameQuery {
  * OQ-332: identity's `StaffRecipientQueries.withPermission`: the active users of the tenant holding `permission` in the property
  * (a tenant-wide role covers every property); with no property, the tenant-wide holders only.
  */
+/** R25 M4: the R15 marker and the tenant's backfill job. */
+export interface PreferenceBackfillGate {
+  isDone(tenantId: string): Promise<boolean>;
+  schedule(tenantId: string): Promise<void>;
+}
+
 export interface StaffRecipientQuery {
   withPermission(tenantId: string, propertyId: string | null, permission: string): Promise<readonly string[]>;
 }
@@ -270,6 +281,8 @@ export interface NoticeDisplayQuery {
       readonly balanceMinor: string;
       readonly dueDate: string;
       readonly unitId: string | null;
+      /** R22 / OQ-369: the billed account's member when the account has no unit. */
+      readonly accountMemberId?: string | null;
     }[]
   >;
   receipts(
@@ -283,6 +296,7 @@ export interface NoticeDisplayQuery {
       readonly amountMinor: string;
       readonly date: string;
       readonly unitId: string | null;
+      readonly accountMemberId?: string | null;
     }[]
   >;
   payments(
@@ -295,6 +309,7 @@ export interface NoticeDisplayQuery {
       readonly amountMinor: string;
       readonly date: string;
       readonly unitId: string | null;
+      readonly accountMemberId?: string | null;
     }[]
   >;
   bookings(
@@ -316,7 +331,7 @@ export interface NoticeDisplayQuery {
 
 /** The provider answer of one send attempt (`ChannelSendResult`), widened with the failure class names of the domain. */
 export type SendAttemptResult =
-  | { readonly ok: true; readonly providerMessageId: string }
+  | { readonly ok: true; readonly providerMessageId: string | null }
   | { readonly ok: false; readonly failure: SendFailureClass; readonly code: string };
 
 export interface DeliveryDeps {
@@ -336,8 +351,11 @@ export interface DeliveryDeps {
   readonly display: NoticeDisplayQuery;
   readonly email: EmailChannel;
   readonly whatsapp: WhatsAppChannel;
-  /** R15 (OQ-360): the tenant's one-shot preference backfill (the residency published page query behind it). */
-  readonly backfill: { run(tenantId: string): Promise<unknown> };
+  /**
+   * R15 (OQ-360), R25 M4: intake reads only the tenant's backfill marker (`isDone`, one indexed read); when it is absent it asks
+   * for the tenant's backfill job (`schedule`, one job per tenant: the worker's job id dedupes) and defers the request.
+   */
+  readonly backfill: PreferenceBackfillGate;
   readonly monitor: CommunicationsMonitor;
   /** The web origin of deep links. */
   readonly webBaseUrl: string;

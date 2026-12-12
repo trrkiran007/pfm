@@ -245,6 +245,35 @@ export class RecordedWhatsAppConsent implements WhatsAppConsentQuery {
       async (tx) => (await tx.consent.consented(recipients, 'whatsapp')).size > 0,
     );
   }
+
+  /**
+   * R25 m1: the users (of those given) with a recorded consent, their member consent in the property included, in one consent
+   * read. Residency publishes no batched member-of-user query, so each user's member is read through memberIdForUser first.
+   */
+  async consentedUsers(tenantId: string, userIds: readonly string[], propertyId: string | null): Promise<Set<string>> {
+    const unique = [...new Set(userIds)];
+    if (unique.length === 0) return new Set();
+    const memberOf = new Map<string, string>();
+    if (propertyId)
+      for (const userId of unique) {
+        const memberId = await this.d.members.memberIdForUser({ tenantId, propertyId, userId });
+        if (memberId) memberOf.set(memberId, userId);
+      }
+    const recipients: RecipientRef[] = [
+      ...unique.map((id) => ({ kind: 'user' as const, id })),
+      ...[...memberOf.keys()].map((id) => ({ kind: 'member' as const, id })),
+    ];
+    const consented = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, (tx) =>
+      tx.consent.consented(recipients, 'whatsapp'),
+    );
+    const out = new Set<string>();
+    for (const id of consented) {
+      if (unique.includes(id)) out.add(id);
+      const viaMember = memberOf.get(id);
+      if (viaMember) out.add(viaMember);
+    }
+    return out;
+  }
 }
 
 // ---------------------------------------------------------------- COM-08 property channel settings ----------------------------
@@ -653,11 +682,15 @@ export class PreferenceBackfill {
     this.pageSize = opts.pageSize ?? 200;
   }
 
-  async run(tenantId: string): Promise<BackfillOutcome> {
-    const done = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, (tx) =>
+  /** R25 M4: whether the tenant's completion marker is stored (one indexed read; intake reads only this). */
+  async isDone(tenantId: string): Promise<boolean> {
+    return this.d.uow.run({ tenantId, propertyId: null, userId: null }, (tx) =>
       tx.inbox.seen(PREFERENCE_BACKFILL_CONSUMER, tenantId),
     );
-    if (done) return { alreadyDone: true, seeded: 0, pages: 0 };
+  }
+
+  async run(tenantId: string): Promise<BackfillOutcome> {
+    if (await this.isDone(tenantId)) return { alreadyDone: true, seeded: 0, pages: 0 };
     let after: string | null = null;
     let seeded = 0;
     let pages = 0;

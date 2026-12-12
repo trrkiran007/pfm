@@ -79,7 +79,8 @@ export interface ListQuery {
 }
 
 /** I7.md "Endpoints": the delivery log is staff-only (auditor read); the template permission is the staff read of messaging. */
-export const DELIVERY_LOG_PERMISSION: Permission = 'notification_template:read';
+/** R24 / OQ-368: the delivery log has its own resource (every staff role reads it; the consumer has none). */
+export const DELIVERY_LOG_PERMISSION: Permission = 'notification_message:read';
 const ENTITY = 'message';
 
 const forbidden = (permission: string): DomainError =>
@@ -170,7 +171,8 @@ export class InAppCentreService {
     if (!read?.item) {
       await this.d.denials.recordDenied({
         actor,
-        permission: 'announcement:read',
+        // R25 m7: logged under the delivery resource (R24 / OQ-368), not announcement:read.
+        permission: DELIVERY_LOG_PERMISSION,
         target: { tenantId, propertyId: null, entityType: 'in_app_item', entityId: itemId },
         meta,
       });
