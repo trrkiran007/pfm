@@ -17,6 +17,11 @@ export interface NoticeFacts {
   readonly property: { readonly name: string; readonly terminology: Readonly<Record<string, string>> } | null;
   readonly tenantName: string | null;
   readonly unitCode: string | null;
+  /**
+   * R22 / OQ-369: the member number of the billed account's member when the account has no unit (a club membership). Optional:
+   * absent where no account is named.
+   */
+  readonly memberNumber?: string | null;
   readonly invoice: {
     readonly number: string;
     readonly totalMinor: string;
@@ -88,6 +93,8 @@ export function noticeMergeValues(data: NoticeData, facts: NoticeFacts): Record<
   } else for (const [term, fallback] of Object.entries(TERM_DEFAULTS)) put(`term.${term}`, fallback);
   put('tenant.name', facts.tenantName);
   put('unit.code', facts.unitCode);
+  // R22 / OQ-369: the account label: the unit code, else the member number; neither → absent (refused, never blank).
+  put('account.label', facts.unitCode ?? facts.memberNumber ?? null);
   if (facts.invoice) {
     put('invoice.number', facts.invoice.number);
     put('invoice.total', facts.invoice.totalMinor);

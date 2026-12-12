@@ -35,6 +35,8 @@ export const Resources = [
   'booking.deposit_deduction',
   // I7 slice 1 fix (COM-05, OQ-351, owner ruling R9 2026-12-10): notification templates, no longer borrowing announcement. Appended.
   'notification_template',
+  // I7 slice 3 fix (COM-07, OQ-368, owner ruling R24 2026-12-12): the delivery log (messages and their events). Appended.
+  'notification_message',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
@@ -244,6 +246,15 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
   notification_template: {
     TENANT_ADMIN: 'RU',
     PROPERTY_MANAGER: 'RU',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  }, // I7 slice 3 fix (COM-07, OQ-368, owner ruling R24 2026-12-12): every staff role reads the delivery log; the consumer has
+  // none; nobody writes it (only the system records messages).
+  notification_message: {
+    TENANT_ADMIN: 'R',
+    PROPERTY_MANAGER: 'R',
     ACCOUNTANT: 'R',
     FRONT_DESK: 'R',
     AUDITOR: 'R',

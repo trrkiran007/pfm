@@ -27,6 +27,8 @@ export const MERGE_FIELDS: Readonly<Record<string, MergeFieldKind>> = {
   'term.maintenance': 'label',
   // Units, members and tenants.
   'unit.code': 'text',
+  // R22 / OQ-369: the billed account: its unit code, or the member number of a member account (no unit).
+  'account.label': 'text',
   'member.name': 'text',
   'payer.name': 'text',
   'tenant.name': 'text',
@@ -103,6 +105,7 @@ export const SAMPLE_MERGE_VALUES: Readonly<Record<string, MergeValue>> = {
   'term.amenity': 'Amenity',
   'term.maintenance': 'Maintenance',
   'unit.code': 'A-101',
+  'account.label': 'A-101',
   'member.name': 'Ravi Sample',
   'payer.name': 'Ravi Sample',
   'tenant.name': 'Sample Estates',

@@ -80,6 +80,14 @@ export const DISPATCH_LEASE_MS = PROVIDER_TIMEOUT_MS + LEASE_MARGIN_MS;
 export const leaseUntil = (now: Date, providerTimeoutMs = PROVIDER_TIMEOUT_MS, marginMs = LEASE_MARGIN_MS): Date =>
   new Date(now.getTime() + providerTimeoutMs + marginMs);
 
+/**
+ * R25 M2 (ADR-0018): the latest instant a send may still wait for the provider limiter: the lease minus the provider timeout, so
+ * a call started by then ends (or times out) before the lease expires and no second dispatcher can overlap it. Past it, the attempt
+ * answers `transient('limiter_timeout')` without calling the provider.
+ */
+export const sendDeadline = (now: Date, providerTimeoutMs = PROVIDER_TIMEOUT_MS, marginMs = LEASE_MARGIN_MS): Date =>
+  new Date(leaseUntil(now, providerTimeoutMs, marginMs).getTime() - providerTimeoutMs);
+
 /** ADR-0018: a queued message whose hold (`not_before`) has passed and whose lease (`claimed_until`) has expired. */
 export function isClaimable(
   row: { readonly status: MessageStatus; readonly notBefore: Date | null; readonly claimedUntil: Date | null },

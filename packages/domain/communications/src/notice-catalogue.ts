@@ -51,9 +51,10 @@ const notice = (
   secret: false,
 });
 
-const INVOICE = ['unit.code', 'invoice.number', 'invoice.total', 'invoice.dueDate', 'invoice.link'];
-const RECEIPT = ['unit.code', 'receipt.number', 'receipt.amount', 'receipt.date', 'receipt.link'];
-const PAYMENT = ['unit.code', 'payment.amount', 'payment.date', 'payment.link'];
+// R22 / OQ-369: the receivables notices name the account (unit code, or member number); {{unit.code}} stays allowed (m3: grows).
+const INVOICE = ['unit.code', 'account.label', 'invoice.number', 'invoice.total', 'invoice.dueDate', 'invoice.link'];
+const RECEIPT = ['unit.code', 'account.label', 'receipt.number', 'receipt.amount', 'receipt.date', 'receipt.link'];
+const PAYMENT = ['unit.code', 'account.label', 'payment.amount', 'payment.date', 'payment.link'];
 const BOOKING = ['unit.code', 'booking.amenity', 'booking.start', 'booking.end', 'booking.link'];
 const DEPOSIT = [...BOOKING, 'deposit.held', 'deposit.released', 'deposit.deducted'];
 const RUN = ['run.period', 'run.invoiceCount', 'run.link'];
@@ -84,6 +85,7 @@ export const NOTICE_CATALOGUE: readonly CatalogueEntry[] = [
   notice('receivables.payment.reversed', 'payment_failed', PAYMENT),
   notice('receivables.dues.reminder', 'dues_reminder', [
     'unit.code',
+    'account.label',
     'invoice.number',
     'invoice.balance',
     'invoice.dueDate',
