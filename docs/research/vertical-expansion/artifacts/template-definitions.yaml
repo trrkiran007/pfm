@@ -1,0 +1,1504 @@
+# Template definitions — vertical expansion (estate and money only)
+#
+# DRAFT, DESCRIPTIVE, NON-BINDING. Research artifact, 2026-12-13.
+# None of these templates is in BRD v0.0.2. They are inputs for the BRD revision the owner would approve at Go
+# (see brd-amendment-draft.md §3.2). Nothing here may be seeded, migrated or cited as a requirement before then
+# (CLAUDE.md non-negotiable 1).
+#
+# Shape: follows ORG-03 provisioning and the existing seed in infra/db/migrations/0006_tenancy_reference_data.sql
+# (modules, hasUnits, billingBasis, structureLevels, unitTypes, defaultChargeHeads, amenityCategories, terminology,
+# notificationTypes, defaultRoles), extended with the fields the expansion needs. Fields that do not exist in the
+# MVP settings shape carry a comment naming the story (epics-and-stories.md) and ADR draft (adr-drafts/VX-nn) that
+# introduces them. All values are DEFAULTS, editable after provisioning ("copied, not linked", ORG-03; VX-01).
+#
+# Money: integer basis points for rates (1800 = 18%); integer paise for amounts. No floating point.
+# Tax: every default charge head has `ca_confirmation_required: true`. Rates and treatments are placeholders until
+#   the CA opinion (LG-05 / OQC-11). Never hard-code them in code (BRD working rule 6; VX-11).
+#   tax_treatment values (VX-TAX-01): taxable | exempt | exempt_conditional | nil_rated | non_gst | outside_scope.
+#   `exempt_conditional` = exempt only while a rule holds (for example the entry-12A accommodation test, VX-TAX-04);
+#   `fallback_rate_bp` applies when the rule fails.
+# Data: synthetic only. No real names, numbers, GSTINs or PANs anywhere in this file.
+#
+# Field-to-wave map (where a field needs new capability):
+#   unitKinds[*].billable/container/exclusive_per_unit/draw_eligible ... W1, VX-TPL-03/04, ADR VX-02
+#   collectionRoutes ............................................... W1, VX-RCV-01/06, ADR VX-06
+#   billingSchedules (computed) .................................... W1, VX-RCV-04, ADR VX-07
+#   billingSchedules (stored terms, instalments) ................... W3b, VX-CAL-01/02, ADR VX-07/VX-08
+#   defaultChargeHeads[*].tax_treatment, documentKind .............. W1, VX-TAX-01/02, ADR VX-11
+#   defaultChargeHeads[*].kind = deposit ........................... W1, VX-DEP-01, ADR VX-10
+#   amenityDefaults[*].time_model = night, inventory_mode .......... W1, VX-BKG-02/03, ADR VX-14
+#   relationshipKinds, member attributes ........................... W2, VX-PPL-02/04, ADR VX-03
+#   consentPurposes, retentionClasses, guardrails.children ......... W2, VX-CNS-01..06, ADR VX-04
+#   payer settings (guardian payer, family payment) ................ W2, VX-PYR-01/03, ADR VX-05/VX-09
+#   ratingBases (revenue share, metered) ........................... W3a, VX-RAT-01/02, ADR VX-12
+#   leasing ........................................................ W3a, VX-LSE-01..04, ADR VX-12
+#   allocation ..................................................... W4, VX-ALC-01..06, ADR VX-13
+#   futureModules (compliance, maintenance, visitors, integrations)  W4-W5, ADR VX-15/VX-16
+#   roles.future_custom_roles ...................................... W1 gated on a signed wedge-3 design partner, VX-IAM-01, ADR VX-17
+#   planMeter ...................................................... W1 (beds, VX-TPL-03) / W6 (billableAccounts, VX-SCL-04); Q-02 open
+
+schema_version: 1
+status: DRAFT_NON_BINDING
+generated_on: '2026-12-13'
+source_documents:
+  - ../03-cross-functional-review.md
+  - ../01-consolidated-report.md
+  - ../tracks/B-hospitals-large.md
+  - ../tracks/C-clinics-small-hospitals.md
+  - ../tracks/D-schools-k12.md
+  - ../tracks/E-higher-education.md
+  - epics-and-stories.md
+  - brd-amendment-draft.md
+
+# ---------------------------------------------------------------------------------------------------------------
+# Shared vocabularies (platform-curated registry rows, VX-TPL-03/04/05, ADR VX-02). Tenants see labels through
+# terminology; code branches on flags, never on codes (VX-TPL-14).
+# ---------------------------------------------------------------------------------------------------------------
+registries:
+  unit_kinds:
+    # Existing MVP kinds keep their behaviour; flags reproduce today's semantics.
+    - {
+        code: flat,
+        billable: true,
+        container: false,
+        exclusive_per_unit: false,
+        draw_eligible: true,
+        is_parking: false,
+        existing: true,
+      }
+    - {
+        code: parking,
+        billable: false,
+        container: false,
+        exclusive_per_unit: false,
+        draw_eligible: false,
+        is_parking: true,
+        existing: true,
+      }
+    - {
+        code: other,
+        billable: true,
+        container: false,
+        exclusive_per_unit: false,
+        draw_eligible: false,
+        is_parking: false,
+        existing: true,
+      }
+    # New kinds (W1). exclusive_per_unit is enforced through the occupancy kind's flag and a second exclusion
+    # constraint in residency (VX-TPL-04); on the unit kind it declares that occupancies here must be exclusive.
+    - {
+        code: room,
+        billable: false,
+        container: true,
+        exclusive_per_unit: false,
+        draw_eligible: false,
+        is_parking: false,
+      }
+    - { code: bed, billable: true, container: false, exclusive_per_unit: true, draw_eligible: false, is_parking: false }
+    - {
+        code: quarter,
+        billable: true,
+        container: false,
+        exclusive_per_unit: true,
+        draw_eligible: false,
+        is_parking: false,
+      }
+    - {
+        code: guest_room,
+        billable: false,
+        container: false,
+        exclusive_per_unit: false,
+        draw_eligible: false,
+        is_parking: false,
+      } # bookable inventory, billed per booking
+    - {
+        code: outlet,
+        billable: true,
+        container: false,
+        exclusive_per_unit: true,
+        draw_eligible: false,
+        is_parking: false,
+      }
+    - {
+        code: chamber,
+        billable: true,
+        container: false,
+        exclusive_per_unit: true,
+        draw_eligible: false,
+        is_parking: false,
+      }
+    - {
+        code: patient_bed,
+        billable: false,
+        container: false,
+        exclusive_per_unit: false,
+        draw_eligible: false,
+        is_parking: false,
+      } # inventory only; no person ever attached (BR-SCP-01 proposed)
+    - {
+        code: teaching_room,
+        billable: false,
+        container: false,
+        exclusive_per_unit: false,
+        draw_eligible: false,
+        is_parking: false,
+      }
+  occupancy_kinds:
+    - { code: owner, can_be_primary: true, exclusive_per_unit: false, existing: true }
+    - { code: tenant_occupant, can_be_primary: true, exclusive_per_unit: false, existing: true }
+    - { code: family, can_be_primary: false, exclusive_per_unit: false, existing: true }
+    - { code: lessee, can_be_primary: true, exclusive_per_unit: false, existing: true }
+    - { code: resident, can_be_primary: true, exclusive_per_unit: true } # bed or quarter occupant (W1)
+    - { code: licensee, can_be_primary: true, exclusive_per_unit: true } # outlet or chamber licence (W1)
+  relationship_kinds: # W2, VX-PPL-02, ADR VX-03. Created only by the institution (proposed BR-CHD-02).
+    - {
+        code: guardian,
+        default_flags: { is_payer: true, views_financials: true, receives_notices: true, consent_giver: true },
+      }
+    - {
+        code: local_guardian,
+        default_flags: { is_payer: false, views_financials: false, receives_notices: true, consent_giver: false },
+      }
+    - {
+        code: emergency_contact,
+        default_flags: { is_payer: false, views_financials: false, receives_notices: false, consent_giver: false },
+      }
+    - {
+        code: sponsor,
+        default_flags: { is_payer: true, views_financials: true, receives_notices: false, consent_giver: false },
+      }
+    - {
+        code: employer,
+        default_flags: { is_payer: true, views_financials: true, receives_notices: false, consent_giver: false },
+      }
+    - {
+        code: authorised_person,
+        default_flags: { is_payer: true, views_financials: true, receives_notices: true, consent_giver: false },
+      }
+  tax_treatments: [taxable, exempt, exempt_conditional, nil_rated, non_gst, outside_scope]
+  document_kinds: [tax_invoice, bill_of_supply, invoice_cum_bill_of_supply, credit_note, refund, internal_charge]
+
+# Existing MVP notification types (0006 + 0120). Templates list these plus new types marked with the story that adds them.
+mvp_notification_types: &mvp_notification_types
+  - invitation
+  - invoice_posted
+  - payment_received
+  - payment_failed
+  - booking_confirmed
+  - booking_reminder
+  - booking_cancelled
+  - approval_needed
+  - dues_reminder
+  - announcement
+  - booking_money
+  - staff_operational
+
+# Existing seven roles (BRD §4). Wedges 1-2 relabel these through terminology (VX-TPL-06); no new roles.
+system_roles: [PLATFORM_ADMIN, TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER]
+
+# Guardrails every expansion template inherits (proposed BR-SCP-01, BR-CHD-*, R1-F14, R3-F08/F09/F13).
+common_guardrails: &common_guardrails
+  store_aadhaar_number: false # masked reference (last 4 digits) only; R1-F14
+  patient_or_clinical_fields: forbidden # boundary principle; contract allowlist VX-INT-04
+  academic_record_fields: forbidden # opaque external reference only
+  free_text_from_integrations: forbidden
+  eligibility_attributes: coded_flags_only # category, need, priority: no documents or reasons (R3-F09)
+  public_verification_payload: frozen # number, date, amount, property display name, validity (ADR-0008)
+  neutral_verification_display_name: allowed # per property, for sensitive property names (R3-F13)
+  third_party_funds_collection: forbidden # only collecting entities with their own gateway credential (NN 9)
+  payout_execution: never # PropSquare records refunds; never moves money (proposed BR-PAY-10)
+
+templates:
+  # =============================================================================================================
+  # Wedge 1a — adult housing: PG and co-living (18+), worker dormitories, working-women hostels
+  # =============================================================================================================
+  - code: ADULT_HOUSING_PG_COLIVING
+    name: Adult Housing / PG / Co-living
+    version: 1
+    proposed_release: R1
+    wave: W1 # template row; the full wedge also needs the W2 subset (VX-PPL-02/04, VX-CNS-01/06, VX-PYR-01)
+    wedge: '1a'
+    story: VX-TPL-07
+    adr: [VX-01, VX-02]
+    available: false # set true by data only after the BRD revision (VX-TPL-02)
+    commercial_floor_note: 'About 150 beds or a minimum monthly fee until self-serve exists (D15)'
+    minors_allowed: false # residents must be 18+; minors use STUDENT_HOSTEL_MINORS (wedge 1b)
+    settings:
+      modules: [structure, members, amenities, booking, billing, communications, reports]
+      optional_modules: [parking] # two-wheeler parking where offered
+      futureModules: [maintenance, visitors, compliance] # W5, ADR VX-15
+      hasUnits: true
+      billingBasis: per_unit # per bed
+      structureLevels: [Building, Floor] # room is a parent unit, not a level, so beds stay units
+      unitKinds: [room, bed] # W1, VX-TPL-03
+      unitTypes:
+        - { name: Room, kind: room, container: true }
+        - { name: Single bed, kind: bed, parent_kind: room, attributes: { sharing: 1 } }
+        - { name: Twin-sharing bed, kind: bed, parent_kind: room, attributes: { sharing: 2 } }
+        - { name: Triple-sharing bed, kind: bed, parent_kind: room, attributes: { sharing: 3 } }
+      occupancyKinds: [resident] # exclusive per bed (VX-TPL-04)
+      collectionRoutes: # W1, VX-RCV-01; one route is the default for small operators
+        - { code: default, label: Operator }
+      billingSchedules: # W1, VX-RCV-04
+        - { code: monthly, calendar_kind: computed, cycle: monthly, default: true }
+      defaultChargeHeads:
+        - name: Rent (accommodation)
+          route: default
+          tax_treatment: exempt_conditional # entry 12A test: per-person monthly value AND minimum stay (VX-TAX-04)
+          taxRateBp: 0
+          fallback_rate_bp: 500 # placeholder: rate when the test fails (GST 2.0 since 22 Sep 2025); CA to confirm
+          exemption_rule: student_accommodation_12a
+          documentKind: bill_of_supply # W1, VX-TAX-02
+          taxCode: null
+          ca_confirmation_required: true
+        - name: Food
+          route: default
+          tax_treatment: taxable # composite vs separate supply decided by the CA (R1-F12)
+          taxRateBp: 500
+          taxCode: null
+          ca_confirmation_required: true
+        - name: Electricity
+          route: default
+          tax_treatment: taxable # pass-through at actuals vs bundled: CA to rule; metered lines need W3a VX-RAT-02
+          taxRateBp: 1800
+          taxCode: null
+          ca_confirmation_required: true
+        - name: Laundry
+          route: default
+          tax_treatment: taxable
+          taxRateBp: 1800
+          taxCode: null
+          ca_confirmation_required: true
+        - name: Security deposit
+          route: default
+          kind: deposit # liability, never revenue, never auto-applied (W1, VX-DEP-01)
+          tax_treatment: outside_scope
+          taxRateBp: 0
+          taxCode: null
+          ca_confirmation_required: true
+        - name: Damage charge
+          route: default
+          tax_treatment: taxable
+          taxRateBp: 1800
+          taxCode: null
+          ca_confirmation_required: true
+      depositPolicy: # W1, VX-DEP-01..06, ADR VX-10
+        refund_channels: [gateway_refund_in_window, customer_bank_transfer_recorded]
+        notice_period_days: 30
+        payee_bank_detail_cooling_off_hours: 48
+        refund_sla_days: 15
+        deposit_cap_check: warn # W3a VX-LSE-05, counsel-gated
+      amenityCategories: [Study room, Laundry slot, Gym, Common room, Guest room]
+      amenityDefaults:
+        - { category: Laundry slot, booking_mode: shared, time_model: slot, slot_minutes: 60, pricing: free }
+        - {
+            category: Guest room,
+            booking_mode: exclusive,
+            time_model: night,
+            checkin: '12:00',
+            checkout: '11:00',
+            pricing: per_night,
+          } # W1, VX-BKG-02
+      terminology:
+        unit: Bed
+        units: Beds
+        member: Resident
+        members: Residents
+        resident: Resident
+        maintenance: Rent
+        amenity: Facility
+        amenities: Facilities
+        structure.floor: Floor
+        room: Room # new key, W1 VX-TPL-06
+        bed: Bed # new key
+        payer: Fee payer # new key
+        guardian: Guardian # new key (adult residents: optional payer or emergency contact)
+      relationshipKinds: [local_guardian, emergency_contact, employer, authorised_person] # W2, VX-PPL-02
+      payer:
+        guardian_as_optional_payer: true # W2, VX-PYR-01
+        family_payment: false
+      roles:
+        labels: # terminology labels on existing roles (VX-TPL-06); no new roles
+          TENANT_ADMIN: Operator HQ
+          PROPERTY_MANAGER: Residence manager
+          ACCOUNTANT: Accounts
+          FRONT_DESK: Warden / Caretaker
+          AUDITOR: Auditor
+          CONSUMER: Resident
+        defaultRoles: [TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER]
+        future_custom_roles: [] # not needed for wedge 1a (R1-F17)
+      notificationTypes:
+        mvp: *mvp_notification_types
+        new: [deposit_received, refund_status, checkout_inspection, privacy_notice] # W1-W2, VX-DEP-01/03, VX-DEP-02, VX-CNS-06
+      notificationRules:
+        - { type: invoice_posted, recipients: [payer] }
+        - { type: dues_reminder, offsets_days: [-3, 0, 3, 7], recipients: [payer, resident] }
+        - { type: refund_status, on: [approved, paid, failed], recipients: [payee] }
+        - { type: announcement, audience: structure_node, quiet_hours: '22:00-07:00' }
+      consentPurposes: [service_delivery, payment_processing, marketing] # marketing defaults to not consented (VX-CNS-06)
+      retentionClasses: # periods: owner and counsel fill in (NFR-27 proposed)
+        - { class: resident_profile, retention: 'exit + TBD' }
+        - { class: consent_record, retention: 'life of consent + TBD' }
+        - { class: inspection_photos, retention: 'exit + TBD' }
+      guardrails:
+        <<: *common_guardrails
+        police_verification: flag_and_reference_only # no document copies by default (R1-F14)
+      planMeter: { meter: beds, counts: billable_unit_kinds } # W1, VX-TPL-03; pricing Q-02 open
+
+  # =============================================================================================================
+  # Wedge 2 — institutional housing: staff quarters, medical-college and nursing hostels, guest houses
+  # =============================================================================================================
+  - code: INSTITUTIONAL_HOUSING
+    name: Institutional Housing (staff quarters, hostels, guest house)
+    version: 1
+    proposed_release: R1
+    wave: W1
+    wedge: '2'
+    story: VX-TPL-08
+    adr: [VX-01, VX-02, VX-06, VX-14]
+    available: false
+    minors_allowed: false # under-18 first-year nursing students need STUDENT_HOSTEL_MINORS controls (wedge 1b)
+    settings:
+      modules: [structure, parking, members, amenities, booking, billing, communications, reports]
+      futureModules: [maintenance, visitors, compliance, allocation, integrations] # W4-W5
+      hasUnits: true
+      billingBasis: per_unit
+      structureLevels: [Campus, Block, Floor]
+      unitKinds: [quarter, room, bed, guest_room, parking]
+      unitTypes:
+        - { name: Staff quarter Type I, kind: quarter }
+        - { name: Staff quarter Type II, kind: quarter }
+        - { name: Staff quarter Type III, kind: quarter }
+        - { name: Hostel room, kind: room, container: true }
+        - { name: Hostel bed, kind: bed, parent_kind: room }
+        - { name: Guest room, kind: guest_room, inventory_mode: bookable } # W1, VX-BKG-03
+        - { name: Parking, kind: parking }
+      occupancyKinds: [resident, licensee]
+      collectionRoutes: # W1, VX-RCV-01/06; entities set by the accountant, never by the template
+        - { code: hostel, label: Hostel }
+        - { code: quarters, label: Quarters }
+        - { code: guest_house, label: Guest house }
+      billingSchedules:
+        - { code: monthly, calendar_kind: computed, cycle: monthly, default: true }
+      defaultChargeHeads:
+        - {
+            name: Quarters licence fee,
+            route: quarters,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            documentKind: bill_of_supply,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Quarters utilities,
+            route: quarters,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Hostel fee,
+            route: hostel,
+            tax_treatment: exempt_conditional,
+            taxRateBp: 0,
+            fallback_rate_bp: 500,
+            exemption_rule: student_accommodation_12a,
+            taxCode: null,
+            documentKind: bill_of_supply,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Mess charges,
+            route: hostel,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          } # institution-run mess; a caterer differs
+        - {
+            name: Guest house tariff,
+            route: guest_house,
+            tax_treatment: taxable,
+            taxRateBp: 500,
+            taxCode: null,
+            ca_confirmation_required: true,
+          } # short stays fail the 90-day test
+        - {
+            name: Caution deposit,
+            route: hostel,
+            kind: deposit,
+            tax_treatment: outside_scope,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Parking permit,
+            route: quarters,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+      amenityCategories: [Guest room, Attendant room, Seminar hall, Common room, Gym]
+      amenityDefaults:
+        - {
+            category: Guest room,
+            booking_mode: exclusive,
+            time_model: night,
+            checkin: '12:00',
+            checkout: '11:00',
+            pricing: per_night,
+            rate_groups: [staff, external],
+          }
+        - {
+            category: Attendant room,
+            booking_mode: exclusive,
+            time_model: night,
+            checkin: '12:00',
+            checkout: '11:00',
+            pricing: per_night,
+            admission_reference: forbidden,
+          } # R1-F25
+      terminology:
+        unit: Quarter / Bed
+        units: Quarters and beds
+        member: Occupant
+        members: Occupants
+        resident: Occupant
+        maintenance: Licence fee
+        amenity: Facility
+        amenities: Facilities
+        structure.tower: Block
+        structure.floor: Floor
+        room: Room
+        bed: Bed
+      relationshipKinds: [employer, emergency_contact, local_guardian]
+      payer:
+        guardian_as_optional_payer: true
+        employer_payroll_recovery: true # W4 VX-INT-05; until then the RPT-07 CSV dues export
+      allocation: # W4, VX-ALC-06 (manual allotment works before then)
+        quarters_waitlist: { order_by: date_of_joining, eligibility: grade_code }
+      roles:
+        labels:
+          TENANT_ADMIN: Institution admin
+          PROPERTY_MANAGER: Estate officer
+          ACCOUNTANT: Accounts
+          FRONT_DESK: Warden / Guest-house desk
+          AUDITOR: Internal audit
+          CONSUMER: Occupant
+        defaultRoles: [TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER]
+        future_custom_roles: [] # labels suffice (R1-F17)
+      notificationTypes:
+        mvp: *mvp_notification_types
+        new: [deposit_received, refund_status, checkout_inspection, allotment_offer] # allotment_offer W4
+      notificationRules:
+        - { type: invoice_posted, recipients: [payer] }
+        - { type: dues_reminder, offsets_days: [0, 3, 10], recipients: [payer] }
+        - { type: booking_reminder, offsets_hours: [-24, -2] }
+      consentPurposes: [service_delivery, payment_processing]
+      retentionClasses:
+        - { class: occupant_profile, retention: 'exit + TBD' }
+        - { class: guest_booking, retention: 'TBD days' }
+      guardrails:
+        <<: *common_guardrails
+      planMeter: { meter: billable_units, counts: billable_unit_kinds }
+
+  # =============================================================================================================
+  # MOB pack — configuration pack applied on the R1 COMMERCIAL_BUILDING template (not a wedge; C1, R1-F07)
+  # =============================================================================================================
+  - code: MOB_CHAMBER_PACK
+    name: Medical Office Building / Chamber Rental (configuration pack)
+    kind: configuration_pack # VX-TPL-09; ORG-12 proposed
+    applies_to: COMMERCIAL_BUILDING # R1 template in BRD v0.0.2 §5
+    version: 1
+    proposed_release: R1
+    wave: W1
+    wedge: MOB
+    story: VX-TPL-09
+    adr: [VX-02, VX-14]
+    available: false
+    funding_gate: '3+ operators confirm willingness to pay'
+    settings: # only these keys change; every other Commercial Building value stays
+      unitKinds: [chamber, outlet]
+      unitTypes:
+        - { name: Consulting chamber, kind: chamber }
+        - { name: Clinic suite, kind: chamber }
+        - { name: Diagnostic lab, kind: outlet }
+        - { name: Pharmacy, kind: outlet }
+      occupancyKinds: [licensee]
+      defaultChargeHeads:
+        - {
+            name: Chamber licence fee,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Session usage,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Equipment usage,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Licence security deposit,
+            kind: deposit,
+            tax_treatment: outside_scope,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+      tds: # W1, VX-TAX-05
+        accept_payment_net_of_tds: true
+        certificate_tracking: true
+      amenityCategories: [Consulting chamber, Procedure room, Imaging room, Dental chair, Physio bay, Meeting room]
+      amenityDefaults:
+        - category: Consulting chamber
+          booking_mode: exclusive
+          time_model: slot
+          slot_minutes: 60
+          buffer_minutes: 15
+          windows: ['08:00-13:00', '16:00-22:00']
+          pricing: per_hour
+          peak: '17:00-21:00'
+          approval: staff_approval_first_booking
+          cancellation_tiers:
+            [
+              { hours_before: 24, refund_bp: 10000 },
+              { hours_before: 4, refund_bp: 5000 },
+              { hours_before: 0, refund_bp: 0 },
+            ]
+          block_defaulters_days: 7
+          recurring_series: true # W1, VX-BKG-01
+          bill_to_account: true # W1, VX-BKG-06 (credit terms per licensee)
+        - category: Imaging room
+          composite_with: [equipment] # W1, VX-BKG-04
+      terminology:
+        unit: Chamber
+        units: Chambers
+        member: Doctor / Licensee
+        members: Doctors and licensees
+        resident: Licensee
+        amenity: Bookable room
+        maintenance: Licence fee
+      roles:
+        labels: { FRONT_DESK: Chamber reception, CONSUMER: Licensee }
+        future_custom_roles: []
+      notificationTypes:
+        new: [booking_series_created, credential_expiring] # VX-BKG-01, VX-PPL-07 (W2)
+      todayBoard: { enabled: false, per_doctor_opt_in: true, show_speciality: opt_in } # VX-BKG-09
+      guardrails:
+        <<: *common_guardrails
+        patient_appointments: forbidden # D6
+        collect_patient_fees: forbidden # third-party funds (NN 9, Q-13)
+        revenue_share_to_doctors: forbidden # CLN-G19 rejected
+
+  # =============================================================================================================
+  # Wedge 3 — hospital campus estate (design partner only; never claim NABH compliance)
+  # =============================================================================================================
+  - code: HOSPITAL_CAMPUS_ESTATE
+    name: Hospital Campus Estate
+    version: 1
+    proposed_release: R2
+    wave: W3a # needs W1 (routes, tax, deposits, nightly stays) + W3a (revenue share, leasing)
+    wedge: '3'
+    story: VX-TPL-10
+    adr: [VX-02, VX-06, VX-11, VX-12, VX-15]
+    available: false
+    gate: 'Signed design partner (medical college or trust campus); D5 for estate-ops modules'
+    settings:
+      modules: [structure, parking, members, amenities, booking, billing, communications, reports]
+      futureModules: [leasing, compliance, maintenance, visitors, integrations] # W3a leasing; W4-W5 others
+      hasUnits: true
+      billingBasis: per_unit # plus area CAM lines and revenue share (W3a)
+      structureLevels: [Block, Floor, Wing, Department]
+      nodeKinds: [opd_floor, ward_floor, service_floor, residential_floor, basement, other] # W1 VX-TPL-05; labels only, no clinical data
+      functionalClasses: [clinical, support, commercial, residential] # W1 VX-TPL-05 (HOSL-G02)
+      unitKinds: [outlet, chamber, quarter, room, bed, guest_room, patient_bed, parking]
+      unitTypes:
+        - { name: Outlet, kind: outlet }
+        - { name: Kiosk, kind: outlet }
+        - { name: Consultant chamber, kind: chamber }
+        - { name: Office, kind: other }
+        - { name: Staff quarter, kind: quarter }
+        - { name: Hostel room, kind: room, container: true }
+        - { name: Hostel bed, kind: bed, parent_kind: room }
+        - { name: Guest room, kind: guest_room, inventory_mode: bookable }
+        - { name: Attendant room, kind: guest_room, inventory_mode: bookable }
+        - { name: Patient bed, kind: patient_bed } # non-billable inventory; excluded from plan limits and runs
+        - { name: Parking, kind: parking }
+      occupancyKinds: [licensee, lessee, resident]
+      collectionRoutes:
+        - { code: outlets, label: Outlets and commercial }
+        - { code: housing, label: Quarters and hostels }
+        - { code: facilities, label: Halls and guest house }
+      billingSchedules:
+        - { code: monthly, calendar_kind: computed, cycle: monthly, default: true }
+      defaultChargeHeads:
+        - {
+            name: Rent (commercial),
+            route: outlets,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: CAM,
+            route: outlets,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            rating_basis: per_area,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Revenue share,
+            route: outlets,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            rating_basis: revenue_share_min_guarantee,
+            taxCode: null,
+            ca_confirmation_required: true,
+          } # W3a VX-RAT-01
+        - {
+            name: Chamber licence fee,
+            route: outlets,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Electricity recovery,
+            route: outlets,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            rating_basis: metered,
+            taxCode: null,
+            ca_confirmation_required: true,
+          } # W3a VX-RAT-02
+        - {
+            name: Quarters licence fee,
+            route: housing,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            documentKind: bill_of_supply,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Hostel fee,
+            route: housing,
+            tax_treatment: exempt_conditional,
+            taxRateBp: 0,
+            fallback_rate_bp: 500,
+            exemption_rule: student_accommodation_12a,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Mess charges,
+            route: housing,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Guest house tariff,
+            route: facilities,
+            tax_treatment: taxable,
+            taxRateBp: 500,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Hall hire,
+            route: facilities,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Parking permit,
+            route: housing,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Security deposit,
+            route: outlets,
+            kind: deposit,
+            tax_treatment: outside_scope,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+      tds: { accept_payment_net_of_tds: true, certificate_tracking: true } # W1, VX-TAX-05
+      leasing: # W3a, VX-LSE-01..04 (leasing context never posts)
+        escalation_default_bp: 500
+        escalation_every_months: 12
+        expiry_alert_days: [90, 60, 30]
+      amenityCategories:
+        [
+          Auditorium,
+          Seminar hall,
+          Conference room,
+          Skills lab,
+          Guest room,
+          Attendant room,
+          Sports and gym,
+          Creche,
+          Prayer room,
+        ]
+      amenityDefaults:
+        - {
+            category: Auditorium,
+            booking_mode: exclusive,
+            time_model: slot,
+            slot_minutes: 60,
+            approval: staff_approval,
+            rate_groups: [staff, external],
+          }
+        - {
+            category: Attendant room,
+            booking_mode: exclusive,
+            time_model: night,
+            checkin: '12:00',
+            checkout: '11:00',
+            admission_reference: forbidden,
+          }
+      terminology:
+        unit: Space
+        units: Spaces
+        member: Occupant
+        members: Occupants
+        resident: Licensee
+        maintenance: Rent and charges
+        amenity: Facility
+        amenities: Facilities
+        structure.tower: Block
+        structure.floor: Floor
+        department: Department # new key
+      roles:
+        labels:
+          TENANT_ADMIN: Group admin
+          PROPERTY_MANAGER: Estate officer
+          ACCOUNTANT: Finance
+          FRONT_DESK: Estate desk / Warden
+          AUDITOR: Internal audit
+          CONSUMER: Licensee / Occupant
+        defaultRoles: [TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER]
+        future_custom_roles: # VX-IAM-01/02 (IAM-11), pulled forward only with this signed design partner
+          - { code: ESTATE_OFFICER, scope: property, based_on: PROPERTY_MANAGER }
+          - { code: FACILITY_MANAGER, scope: property, needs: [maintenance, compliance] } # W5
+          - { code: BIOMEDICAL_ENGINEER, scope: asset_class, needs: [maintenance] } # W5 (R3)
+          - { code: QUALITY_COORDINATOR, scope: property, read_only: true, needs: [compliance] }
+          - { code: HOSTEL_WARDEN, scope: structure_node_subtree, based_on: FRONT_DESK }
+          - {
+              code: VENDOR_TECHNICIAN,
+              scope: assigned_tickets,
+              grant_expiry_required: true,
+              mfa_required_if_multi_tenant: true,
+            } # VX-IAM-05
+          - { code: SECURITY_SUPERVISOR, scope: property, needs: [visitors] }
+      notificationTypes:
+        mvp: *mvp_notification_types
+        new:
+          [lease_expiry, escalation_due, turnover_declaration_due, tds_certificate_due, permit_expiring, ticket_update]
+      notificationRules:
+        - { type: invoice_posted, recipients: [payer] }
+        - { type: dues_reminder, offsets_days: [3, 10], recipients: [payer] }
+        - { type: lease_expiry, offsets_days: [-90, -60, -30], recipients: [estate_officer, lessee] } # W3a
+        - { type: turnover_declaration_due, offsets_days: [-3, 0], recipients: [lessee] } # W3a
+        - { type: permit_expiring, offsets_days: [-90, -30, -7], recipients: [facility_manager, quality_coordinator] } # W5
+        - { type: announcement, audience: structure_node, category: utility_shutdown }
+      guardrails:
+        <<: *common_guardrails
+        nabh_compliance_claims: forbidden # marketing and product copy (R1-F19)
+        attendant_pass_link_below_building: forbidden # R3-F08, proposed BR-SCP-01
+        his_events: coded_only
+      planMeter: { meter: campus_tier, counts: billable_unit_kinds, excludes: [patient_bed] }
+
+  # =============================================================================================================
+  # Wedge 4 — school fee office (day). Students are dependent members; never "student as unit" (R1 §5).
+  # =============================================================================================================
+  - code: SCHOOL_DAY
+    name: School (Day)
+    version: 1
+    proposed_release: R2
+    wave: W3b # needs W2 (people, consent, payer) + W3b (calendars, instalments); sale gated on W4 roster sync
+    wedge: '4'
+    story: VX-TPL-11
+    adr: [VX-03, VX-04, VX-05, VX-07, VX-08, VX-09, VX-16]
+    available: false
+    requires_capabilities: [children.enabled] # platform flag set only after counsel sign-off (VX-TPL-13 pattern)
+    settings:
+      modules: [members, amenities, booking, billing, communications, reports]
+      optional_modules: [structure] # physical rooms for facility booking; grades are cohorts, not levels
+      futureModules: [integrations, visitors, compliance] # W4 roster sync; W5 child pickup, safety register
+      hasUnits: false
+      billingBasis: per_member # beneficiary = student (dependent member); payer = guardian
+      structureLevels: [Campus, Block, Floor]
+      cohorts: # W3b, VX-CAL-04; synced from the SIS (W4 VX-INT-02)
+        dimensions: [academic_year, grade, section, transport_route, day_scholar_or_boarder]
+      member:
+        dependents_allowed: true # W2, VX-PPL-01
+        contact_mode_default: via_guardian
+        attributes: [birth_date_sealed, is_minor, gender_code, external_ref] # no admission data beyond an opaque reference
+      relationshipKinds: [guardian, local_guardian, sponsor]
+      collectionRoutes:
+        - { code: school, label: School fees }
+        - { code: transport, label: Transport } # often a separate company (CAP-10)
+      billingSchedules:
+        - code: academic_terms
+          calendar_kind: stored # W3b, VX-CAL-01
+          academic_year_start_month: 6
+          numbering_fy_start_month: 4 # numbering follows the posting day's FY (VX-RCV-05, CA to confirm)
+          default: true
+        - code: tuition_instalments
+          calendar_kind: stored
+          instalments_bp: [4000, 3000, 3000] # VX-CAL-02; shares sum to 10000
+        - code: transport_monthly
+          calendar_kind: computed
+          cycle: monthly
+      defaultChargeHeads:
+        - {
+            name: Tuition fee,
+            route: school,
+            schedule: tuition_instalments,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            tuition_component: true,
+            documentKind: bill_of_supply,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Admission fee,
+            route: school,
+            schedule: academic_terms,
+            one_time: true,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Annual charges,
+            route: school,
+            schedule: academic_terms,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Development fee,
+            route: school,
+            schedule: academic_terms,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Activity fee,
+            route: school,
+            schedule: academic_terms,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Examination fee,
+            route: school,
+            schedule: academic_terms,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Transport fee,
+            route: transport,
+            schedule: transport_monthly,
+            rating_basis: attribute_slab,
+            attribute: transport_route,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          } # W3a VX-RAT-03
+        - {
+            name: Caution deposit,
+            route: school,
+            kind: deposit,
+            tax_treatment: outside_scope,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Late fee,
+            route: school,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            follows_principal_supply: true,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Facility hire (external),
+            route: school,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+      lateFeePolicy: {
+          kind: per_day,
+          amount_minor: 5000,
+          grace_days: 5,
+          cap_minor: 50000,
+          waiver_requires_second_approver: true,
+        } # W1, VX-ADJ-02
+      concessions: # W1, VX-ADJ-03; coded flags only, approval required
+        kinds: [sibling, staff_ward, merit, need_based, rte]
+        evidence_documents: forbidden
+      payer:
+        guardian_payer: true # W2, VX-PYR-01
+        split_payers: true # W2, VX-PYR-02
+        family_payment: grouped_order # W2, VX-PYR-03 (N payments, N receipts; amends OQ-102)
+        sponsor_accounts: [rte_reimbursement, scholarship_trust] # VX-PYR-04
+      certificates: [annual_fee_certificate, no_dues_certificate] # W3b, VX-TAX-07
+      amenityCategories: [Auditorium, Sports ground, Court, Swimming pool, Lab, Music and art room, PTM slot]
+      amenityDefaults:
+        - {
+            category: PTM slot,
+            booking_mode: exclusive,
+            time_model: slot,
+            slot_minutes: 10,
+            eligibility: cohort,
+            bookers: [guardian],
+          } # VX-BKG-07/10
+        - {
+            category: Auditorium,
+            booking_mode: exclusive,
+            time_model: slot,
+            slot_minutes: 60,
+            approval: staff_approval,
+            rate_groups: [external],
+            deposit: true,
+          }
+      terminology:
+        member: Student
+        members: Students
+        resident: Student
+        maintenance: Fee
+        amenity: Facility
+        amenities: Facilities
+        guardian: Parent # new key
+        payer: Fee payer # new key
+        fee_demand: Fee demand # new key
+        instalment: Instalment # new key
+      roles:
+        labels:
+          TENANT_ADMIN: Trust admin
+          PROPERTY_MANAGER: Principal / Administrator
+          ACCOUNTANT: Accounts
+          FRONT_DESK: Fee clerk
+          AUDITOR: Auditor
+          CONSUMER: Parent
+        defaultRoles: [TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER]
+        future_custom_roles: [TRANSPORT_INCHARGE] # optional, needs IAM-11
+      notificationTypes:
+        mvp: *mvp_notification_types
+        new: [instalment_due, late_fee_applied, concession_approved, consent_request]
+      notificationRules:
+        - { type: invoice_posted, recipients: [payer_guardian] }
+        - { type: instalment_due, offsets_days: [-7, 0, 3, 10, 20], recipients: [payer_guardian] } # stops when paid (BR-COM-03)
+        - { type: concession_approved, recipients: [payer_guardian, accountant] }
+        - {
+            type: announcement,
+            audience: cohort,
+            recipients: [guardians_with_receives_notices],
+            quiet_hours: '20:00-07:00',
+          } # W6 VX-PRT-02
+      consentPurposes: [service_delivery, payment_processing, school_communications]
+      retentionClasses:
+        - { class: child_profile, retention: 'exit + TBD' }
+        - { class: consent_record, retention: 'life of consent + TBD' }
+        - { class: child_booking_history, retention: minimal }
+      guardrails:
+        <<: *common_guardrails
+        children: # proposed BR-CHD-01..05; W2 VX-CNS-02/03, VX-PPL-03/05
+          verifiable_guardian_consent: required
+          guardian_links_by: institution_only
+          dependents_as_message_recipients: false
+          open_click_tracking_for_minors: false # OQ-376
+          promotional_messages_to_minors: false
+          majority_transition: enabled
+          custody_restriction: enabled
+        student_as_unit_mapping: forbidden # R1 §5: no live-money pilot on that mapping
+        state_fee_regulation_profile: none # W6 VX-PRT-05; set per State
+      planMeter: { meter: billable_accounts, counts: active_students } # W6 VX-SCL-04; Q-02 open
+
+  # =============================================================================================================
+  # Wedge 4 — boarding school (SCHOOL_DAY plus hostel)
+  # =============================================================================================================
+  - code: BOARDING_SCHOOL
+    name: Boarding School
+    version: 1
+    proposed_release: R2
+    wave: W3b
+    wedge: '4'
+    story: VX-TPL-11
+    adr: [VX-02, VX-03, VX-04, VX-05, VX-07]
+    available: false
+    extends: SCHOOL_DAY # provisioning copies SCHOOL_DAY settings, then applies the keys below
+    requires_capabilities: [children.enabled]
+    settings:
+      modules: [structure, members, amenities, booking, billing, communications, reports]
+      futureModules: [integrations, visitors, compliance, maintenance]
+      hasUnits: true # hostel beds are units; day fees stay member-billed
+      structureLevels: [Campus, House, Floor]
+      unitKinds: [room, bed]
+      unitTypes:
+        - { name: Dorm room, kind: room, container: true }
+        - { name: Dorm bed, kind: bed, parent_kind: room }
+        - { name: Single room, kind: bed }
+      occupancyKinds: [resident]
+      collectionRoutes:
+        - { code: school, label: School fees }
+        - { code: hostel, label: Boarding }
+        - { code: transport, label: Transport }
+      additionalChargeHeads:
+        - {
+            name: Boarding fee,
+            route: hostel,
+            schedule: tuition_instalments,
+            rating_basis: attribute_slab,
+            attribute: room_type,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Mess,
+            route: hostel,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          } # own mess; a third-party caterer differs
+        - {
+            name: Laundry,
+            route: hostel,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Infirmary,
+            route: hostel,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+      notCharged: [pocket_money] # a wallet is out of scope
+      amenityCategories: [Visiting room slot, Guest room, Infirmary slot]
+      terminology:
+        house: House # new key
+        bed: Bed
+        room: Dormitory
+      roles:
+        labels: { FRONT_DESK: Warden / Fee clerk }
+        future_custom_roles:
+          - { code: HOUSE_WARDEN, scope: structure_node_subtree, based_on: FRONT_DESK } # needs IAM-11/IAM-12
+      notificationTypes:
+        new: [gate_pass, roll_call_absence] # W5 VX-VIS-04
+      emergencyBroadcast: true # COM-12 (R1)
+      guardrails:
+        <<: *common_guardrails
+        children:
+          verifiable_guardian_consent: required
+          guardian_links_by: institution_only
+          dependents_as_message_recipients: false
+          open_click_tracking_for_minors: false
+          promotional_messages_to_minors: false
+          majority_transition: enabled
+          custody_restriction: enabled
+          child_pickup_authorisation: required # W5 VX-VIS-03
+      planMeter: { meter: billable_accounts, counts: active_students }
+
+  # =============================================================================================================
+  # Wedge 5 — university campus estate and hostels (private and deemed universities; ERP partner only)
+  # =============================================================================================================
+  - code: UNIVERSITY_CAMPUS_ESTATE
+    name: University Campus Estate
+    version: 1
+    proposed_release: R2
+    wave: W4 # needs W3b (terms) + W4 (allocation, integration) + W6 (scale proof before large sales)
+    wedge: '5'
+    story: VX-TPL-12
+    adr: [VX-02, VX-06, VX-07, VX-13, VX-16, VX-18]
+    available: false
+    gate: 'Signed ERP partnership; 30k-person performance proof (VX-SCL-01) before any large-university sale'
+    portfolio_pattern: 'One tenant per university or trust; separate properties per campus, hostel hall, guest house and convention centre'
+    minors_allowed: false # under-18 first-years need the 1b controls enabled on that hall's property
+    settings:
+      modules: [structure, members, amenities, booking, billing, communications, reports]
+      optional_modules: [parking]
+      futureModules: [allocation, integrations, compliance, maintenance, visitors]
+      hasUnits: true
+      billingBasis: per_unit
+      structureLevels: [Campus, Zone, Building, Floor]
+      unitKinds: [quarter, room, bed, guest_room, outlet, teaching_room]
+      unitTypes:
+        - { name: Staff quarter, kind: quarter }
+        - { name: Hostel room, kind: room, container: true }
+        - { name: Hostel bed, kind: bed, parent_kind: room }
+        - { name: Guest-house room, kind: guest_room, inventory_mode: bookable }
+        - { name: Incubator suite, kind: outlet }
+        - { name: Kiosk, kind: outlet }
+        - { name: Seminar hall, kind: teaching_room }
+      occupancyKinds: [resident, licensee, lessee]
+      collectionRoutes:
+        - { code: hostels, label: Hostels }
+        - { code: estate, label: Estate and quarters }
+        - { code: facilities, label: Halls and guest house }
+      billingSchedules:
+        - {
+            code: semesters,
+            calendar_kind: stored,
+            academic_year_start_month: 7,
+            numbering_fy_start_month: 4,
+            default: true,
+          } # W3b
+        - { code: monthly, calendar_kind: computed, cycle: monthly }
+      defaultChargeHeads:
+        - {
+            name: Hostel fee,
+            route: hostels,
+            schedule: semesters,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            documentKind: bill_of_supply,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Mess,
+            route: hostels,
+            schedule: semesters,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Caution deposit,
+            route: hostels,
+            kind: deposit,
+            tax_treatment: outside_scope,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Quarters licence fee,
+            route: estate,
+            schedule: monthly,
+            tax_treatment: exempt,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          } # exempt or taxable: CA
+        - {
+            name: Electricity recovery,
+            route: estate,
+            schedule: monthly,
+            rating_basis: metered,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Incubator rent,
+            route: estate,
+            schedule: monthly,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Hall hire (internal),
+            route: facilities,
+            tax_treatment: outside_scope,
+            taxRateBp: 0,
+            documentKind: internal_charge,
+            taxCode: null,
+            ca_confirmation_required: true,
+          } # VX-PYR-06 charge-back
+        - {
+            name: Hall hire (external),
+            route: facilities,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Guest-house tariff,
+            route: facilities,
+            tax_treatment: taxable,
+            taxRateBp: 500,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+      tuition_fees: not_default # D7: tuition only through an ERP partner
+      refundPolicy: { variants: [ugc_2018, ugc_2024_25, institution_custom], configurable_per_property: true } # VX-DEP-06
+      allocation: # W4, VX-ALC-01..05
+        rounds: true
+        ordering: [merit, seeded_random]
+        pools_from_coded_flags: [gender_code, year_code, category_code]
+        roommate_groups: true
+        offer_deadline_hours: 72
+      amenityCategories:
+        [
+          Auditorium,
+          Seminar hall,
+          Conference room,
+          Lab,
+          Exam hall,
+          Sports court,
+          Swimming pool,
+          Gym,
+          Guest-house room,
+          Convention centre,
+        ]
+      amenityDefaults:
+        - {
+            category: Seminar hall,
+            booking_mode: exclusive,
+            time_model: slot,
+            slot_minutes: 60,
+            approval_chain: [hod, estate_officer],
+            bookers: [member, department, external],
+            rate_groups: [student, staff, external],
+          } # VX-BKG-05/08
+        - {
+            category: Guest-house room,
+            booking_mode: exclusive,
+            time_model: night,
+            checkin: '12:00',
+            checkout: '11:00',
+            pricing: per_night,
+          }
+        - { category: Auditorium, booking_mode: shared, capacity_max_setting: 2000 } # VX-BKG-07
+      terminology:
+        unit: Quarter / Room
+        units: Quarters and rooms
+        member: Staff / Student
+        members: Staff and students
+        resident: Resident
+        maintenance: Licence fee
+        booking: Reservation
+        amenity: Facility
+        amenities: Facilities
+        department: Department
+      roles:
+        labels:
+          TENANT_ADMIN: Registrar's office
+          PROPERTY_MANAGER: Estate officer / Chief warden
+          ACCOUNTANT: Finance officer
+          FRONT_DESK: Estate desk / Warden
+          AUDITOR: Internal audit / IQAC
+          CONSUMER: Staff / Student
+        defaultRoles: [TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER]
+        future_custom_roles:
+          - { code: HOD_BOOKING_APPROVER, scope: department }
+          - { code: HOSTEL_WARDEN, scope: structure_node_subtree, based_on: FRONT_DESK }
+          - { code: PROCTOR, scope: property, read_only: true }
+      integrations: # W4, VX-INT-01..03
+        roster_sync: { source: erp, key: external_ref, auto_delete: false }
+        outbound_events:
+          [integration.payment.succeeded.v1, integration.occupancy.started.v1, integration.occupancy.ended.v1]
+      notificationTypes:
+        mvp: *mvp_notification_types
+        new: [allotment_offer, allotment_lapsed, refund_status, consent_request]
+      notificationRules:
+        - { type: allotment_offer, recipients: [applicant], deadline_hours: 72 }
+        - { type: booking_reminder, offsets_hours: [-24, -2] }
+        - { type: dues_reminder, offsets_days: [0, 7], recipients: [payer] }
+      consentPurposes: [service_delivery, payment_processing]
+      retentionClasses:
+        - { class: resident_profile, retention: 'exit + TBD' }
+        - { class: allotment_application, retention: 'round + TBD' }
+      guardrails:
+        <<: *common_guardrails
+        academic_records: forbidden
+      planMeter: { meter: billable_units_and_beds, counts: billable_unit_kinds }
+
+  # =============================================================================================================
+  # Wedge 1b — minors' hostels (after CAP-03 and counsel sign-off only)
+  # =============================================================================================================
+  - code: STUDENT_HOSTEL_MINORS
+    name: Student Hostel (Minors)
+    version: 1
+    proposed_release: R1 # behind the platform capability gate; may slip to R2 with counsel
+    wave: W2
+    wedge: '1b'
+    story: VX-TPL-13
+    adr: [VX-02, VX-03, VX-04, VX-05]
+    available: false
+    requires_capabilities: [children.enabled] # provisioning answers 422 CAPABILITY_NOT_ENABLED until set (VX-TPL-13)
+    gate: 'VX-CNS-02, VX-PPL-03, VX-PPL-05 done; counsel sign-off on the consent flow (LG-04); R1 §6 1b criteria'
+    extends: ADULT_HOUSING_PG_COLIVING
+    minors_allowed: true
+    settings:
+      member:
+        dependents_allowed: true
+        contact_mode_default: via_guardian
+        attributes: [birth_date_sealed, is_minor, gender_code, external_ref]
+      relationshipKinds: [guardian, local_guardian]
+      payer:
+        guardian_payer: true
+        family_payment: grouped_order
+      consentPurposes: [service_delivery, payment_processing, hostel_communications]
+      terminology:
+        maintenance: Hostel fee
+        guardian: Parent / Guardian
+        payer: Fee payer
+      roles:
+        labels: { FRONT_DESK: Warden, CONSUMER: Parent / Resident }
+      notificationTypes:
+        new: [consent_request, gate_pass, roll_call_absence]
+      notificationRules:
+        - { type: dues_reminder, offsets_days: [-3, 0, 3, 7], recipients: [payer_guardian] } # never to the minor
+        - { type: roll_call_absence, recipients: [warden, guardians_with_receives_notices] } # W5 VX-VIS-04
+        - { type: announcement, recipients: [guardians_with_receives_notices], content: transactional_or_safety_only }
+      retentionClasses:
+        - { class: child_profile, retention: 'exit + TBD' }
+        - { class: consent_record, retention: 'life of consent + TBD' }
+        - { class: gate_pass, retention: 'TBD days' }
+      guardrails:
+        <<: *common_guardrails
+        children:
+          verifiable_guardian_consent: required
+          guardian_links_by: institution_only
+          dependents_as_message_recipients: false
+          open_click_tracking_for_minors: false
+          promotional_messages_to_minors: false
+          majority_transition: enabled
+          custody_restriction: enabled
+          support_session_purpose_required: true # proposed BR-CHD-05
+        anti_ragging_undertaking: per_session # W5 VX-CMP-06
+      planMeter: { meter: beds, counts: billable_unit_kinds }
+
+  # =============================================================================================================
+  # Coaching centre — estate and hostel side only (hostel runs as a separate ADULT_HOUSING or MINORS property)
+  # =============================================================================================================
+  - code: COACHING_CENTRE
+    name: Coaching Centre (estate and hostel side)
+    version: 1
+    proposed_release: R2
+    wave: W4
+    wedge: '5' # grouped with education; not a lead segment (Kota-type hostels dropped, R1-F05)
+    story: VX-TPL-12
+    adr: [VX-02, VX-07, VX-10]
+    available: false
+    minors_allowed: false # many students are minors: enable only with children.enabled and counsel sign-off
+    settings:
+      modules: [members, amenities, booking, billing, communications, reports]
+      optional_modules: [structure]
+      hasUnits: false
+      billingBasis: per_member
+      structureLevels: [Centre, Floor]
+      collectionRoutes:
+        - { code: centre, label: Centre }
+      billingSchedules:
+        - { code: monthly, calendar_kind: computed, cycle: monthly, default: true }
+        - { code: course_instalments, calendar_kind: stored } # W3b VX-CAL-02
+      defaultChargeHeads:
+        - {
+            name: Library and self-study seat,
+            route: centre,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Facility hire,
+            route: centre,
+            tax_treatment: taxable,
+            taxRateBp: 1800,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+        - {
+            name: Caution deposit,
+            route: centre,
+            kind: deposit,
+            tax_treatment: outside_scope,
+            taxRateBp: 0,
+            taxCode: null,
+            ca_confirmation_required: true,
+          }
+      course_fees: not_default # D7: tuition-scale fees only with an ERP partner; if enabled, taxable (CA)
+      refundPolicy: { variant: state_coaching_rules, binding_only_where_state_adopted: true, sla_days_setting: 10 } # R1-F13, VX-DEP-06
+      amenityCategories: [Classroom, Test hall, Library seat, Doubt-clearing room]
+      amenityDefaults:
+        - { category: Library seat, booking_mode: shared, time_model: slot, slot_minutes: 120 }
+        - { category: Test hall, booking_mode: exclusive, time_model: slot, slot_minutes: 180, bookers: [department] }
+      terminology:
+        member: Student
+        members: Students
+        maintenance: Facility fee
+        fee_demand: Fee demand
+        amenity: Facility
+        amenities: Facilities
+      roles:
+        labels:
+          TENANT_ADMIN: HQ
+          PROPERTY_MANAGER: Centre head
+          ACCOUNTANT: Fee desk
+          FRONT_DESK: Counsellor / Reception
+          AUDITOR: Auditor
+          CONSUMER: Student
+        defaultRoles: [TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER]
+        future_custom_roles: []
+      notificationTypes:
+        mvp: *mvp_notification_types
+        new: [refund_status]
+      notificationRules:
+        - { type: dues_reminder, offsets_days: [-3, 0, 3, 7], recipients: [payer] }
+        - { type: refund_status, on: [approved, paid], recipients: [payee] }
+        - { type: announcement, quiet_hours: '22:00-07:00' }
+      guardrails:
+        <<: *common_guardrails
+        academic_records: forbidden # attendance, test scores, ranks are never stored
+      planMeter: { meter: members, counts: active_members }
