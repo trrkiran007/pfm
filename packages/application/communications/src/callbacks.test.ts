@@ -4,7 +4,10 @@ import type { Uuid } from '@propsquare/shared-kernel';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   BACKFILL_WAIT_ALERT,
+  CallbackPurge,
   CommunicationsEvents,
+  MESSAGING_CALLBACK_UNREADABLE_METRIC,
+  MESSAGING_CALLBACK_UNTRACKED_METRIC,
   MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE,
   MESSAGING_WEBHOOKS_PER_MINUTE,
   MessagingWebhookService,
@@ -16,6 +19,8 @@ import {
   type CommunicationsDeliveryTx,
   type CommunicationsScope,
   type MessagingWebhookDeps,
+  type UnmatchedCallbackCheckDeps,
+  type RematchCandidate,
   type ProviderCallbackRow,
   type WebhookDelivery,
   type WebhookReading,
@@ -53,6 +58,12 @@ interface World {
   overdue: { provider: CallbackProvider; count: number }[];
   overdueCalls: { before: Date; at: Date }[];
   settings: { unmatchedGraceMinutes: number; backfillWaitAlertMinutes: number } | null;
+  lookups: number;
+  candidates: RematchCandidate[];
+  candidateLimits: number[];
+  matchCalls: { tenantId: string; provider: string; providerMessageId: string; messageId: string }[];
+  steps: string[];
+  purges: { unmatchedAlertedBefore: Date; matchedBefore: Date }[];
 }
 let w: World;
 
@@ -89,6 +100,13 @@ function deps(): MessagingWebhookDeps {
           w.stored.push({ ...row, tenantId });
           return true;
         },
+        matchUnmatched: async (provider: string, providerMessageId: string, messageId: string) => {
+          w.steps.push(`match:${tenantId}`);
+          w.matchCalls.push({ tenantId, provider, providerMessageId, messageId });
+          return w.candidates
+            .filter((c) => c.tenantId === tenantId && c.providerMessageId === providerMessageId)
+            .map((c) => c.callbackId);
+        },
       },
     }) as unknown as CommunicationsDeliveryTx;
   return {
@@ -107,25 +125,24 @@ function deps(): MessagingWebhookDeps {
         return w.readings.shift() ?? { valid: false, reason: 'missing_signature' };
       },
     },
+    // R28 M1: one call: the lookup and, when nothing matches, the unmatched record (one tenantless transaction under the lock).
     scopes: {
-      resolve: async (input) => {
-        w.resolves.push({ ...input });
-        return (
-          (input.clientReference ? w.scopes.get(`ref:${input.clientReference}`) : undefined) ??
-          (input.providerMessageId ? w.scopes.get(`${input.provider}:${input.providerMessageId}`) : undefined) ??
-          null
-        );
-      },
-    },
-    unmatched: {
-      record: async (row) => {
-        if (w.unmatched.some((u) => u.provider === row.provider && u.eventKey === row.eventKey)) return false;
+      resolveOrRecord: async (row) => {
+        w.lookups += 1;
+        w.resolves.push({
+          provider: row.provider,
+          clientReference: row.clientReference,
+          providerMessageId: row.providerMessageId,
+        });
+        const scope =
+          (row.clientReference ? w.scopes.get(`ref:${row.clientReference}`) : undefined) ??
+          (row.providerMessageId ? w.scopes.get(`${row.provider}:${row.providerMessageId}`) : undefined) ??
+          null;
+        if (scope) return { scope, recorded: false };
+        if (w.unmatched.some((u) => u.provider === row.provider && u.eventKey === row.eventKey))
+          return { scope: null, recorded: false };
         w.unmatched.push(row);
-        return true;
-      },
-      alertOverdue: async (before, at) => {
-        w.overdueCalls.push({ before, at });
-        return w.overdue;
+        return { scope: null, recorded: true };
       },
     },
     subscriptions: { confirm: async (url) => (w.confirms.push(url), true) },
@@ -135,12 +152,41 @@ function deps(): MessagingWebhookDeps {
         w.hits.set(key, n);
         return { allowed: n <= limit };
       },
+      // R28 M4: a look at the count without adding to it.
+      peek: async (key, limit) => ({ allowed: (w.hits.get(key) ?? 0) < limit }),
     },
     monitor: {
       count: (metric, attrs) => void w.metrics.push({ metric, attrs: { ...attrs } }),
       alert: (name, attrs) => void w.alerts.push({ name, attrs: { ...attrs } }),
     },
     settings: { get: async () => w.settings ?? { unmatchedGraceMinutes: 15, backfillWaitAlertMinutes: 30 } },
+  };
+}
+
+/** The platform check's ports: the definer-backed store (re-match candidates, alert, purge) and the tenant transactions. */
+function checkDeps(): UnmatchedCallbackCheckDeps {
+  const d = deps();
+  return {
+    uow: d.uow,
+    clock: d.clock,
+    monitor: d.monitor,
+    settings: d.settings,
+    unmatched: {
+      rematchCandidates: async (limit) => {
+        w.steps.push('candidates');
+        w.candidateLimits.push(limit);
+        return w.candidates;
+      },
+      alertOverdue: async (before, at) => {
+        w.steps.push('alert');
+        w.overdueCalls.push({ before, at });
+        return w.overdue;
+      },
+      purge: async (cutoffs) => {
+        w.purges.push(cutoffs);
+        return { unmatched: 2, matched: 3 };
+      },
+    },
   };
 }
 
@@ -164,6 +210,12 @@ beforeEach(() => {
     overdue: [],
     overdueCalls: [],
     settings: null,
+    lookups: 0,
+    candidates: [],
+    candidateLimits: [],
+    matchCalls: [],
+    steps: [],
+    purges: [],
   };
 });
 
@@ -185,7 +237,7 @@ describe('COM-07 / OQ-333 POST /webhooks/messaging/{provider}: provider and sign
     expect(w.readCalls).toEqual([]);
   });
 
-  it('NFR-13: a bad or missing signature is 401 MESSAGING_WEBHOOK_SIGNATURE_INVALID: no row, counted and alerted (ids only)', async () => {
+  it('NFR-13: a bad or missing signature is 401 MESSAGING_WEBHOOK_SIGNATURE_INVALID: no row, counted (ids only); R29 m3: no alert per request', async () => {
     const s = new MessagingWebhookService(deps());
     for (const reason of ['missing_signature', 'bad_signature', 'untrusted_certificate', 'stale_message'] as const) {
       w.readings.push({ valid: false, reason });
@@ -198,8 +250,13 @@ describe('COM-07 / OQ-333 POST /webhooks/messaging/{provider}: provider and sign
     expect(w.txScopes).toEqual([]);
     expect(w.resolves).toEqual([]);
     expect(w.metrics.filter((m) => m.metric === WEBHOOK_VERIFICATION_FAILED_METRIC)).toHaveLength(4);
-    expect(w.alerts.filter((a) => a.name === WEBHOOK_VERIFICATION_FAILED_ALERT)).toHaveLength(4);
-    expect(w.alerts[0]!.attrs).toEqual({ provider: 'touchbaze', reason: 'missing_signature' });
+    // A15 (R29 m3): the alert is a rate rule on this counter (WEBHOOK_VERIFICATION_FAILED_ALERT names it), never one per request.
+    expect(WEBHOOK_VERIFICATION_FAILED_ALERT).toBe('messaging_webhook_verification_failed');
+    expect(w.alerts).toEqual([]);
+    expect(w.metrics.find((m) => m.metric === WEBHOOK_VERIFICATION_FAILED_METRIC)!.attrs).toEqual({
+      provider: 'touchbaze',
+      reason: 'missing_signature',
+    });
   });
 
   it('NFR-07: failures are limited per source address: past the limit the answer is 429 RATE_LIMITED', async () => {
@@ -349,7 +406,7 @@ describe('ADR-0018 the unmatched-callback check (grace period on the simulated c
       { provider: 'touchbaze', count: 2 },
       { provider: 'ses', count: 1 },
     ];
-    const r = await new UnmatchedCallbackCheck(deps()).run();
+    const r = await new UnmatchedCallbackCheck(checkDeps()).run();
     expect(r).toEqual({ alerted: 3 });
     expect(w.overdueCalls).toEqual([{ before: new Date('2026-12-12T09:40:00.000Z'), at: T0 }]);
     expect(w.alerts).toEqual([
@@ -360,7 +417,7 @@ describe('ADR-0018 the unmatched-callback check (grace period on the simulated c
 
   it('ADR-0018: nothing overdue raises nothing; the default grace is 15 minutes when the stored value is unusable', async () => {
     w.settings = { unmatchedGraceMinutes: 0, backfillWaitAlertMinutes: 30 };
-    const r = await new UnmatchedCallbackCheck(deps()).run();
+    const r = await new UnmatchedCallbackCheck(checkDeps()).run();
     expect(r).toEqual({ alerted: 0 });
     expect(w.overdueCalls[0]!.before).toEqual(new Date('2026-12-12T09:45:00.000Z'));
     expect(w.alerts).toEqual([]);
@@ -421,5 +478,129 @@ describe('R27 / OQ-374 the consent check reads the members of all users in one b
 describe('R26 / OQ-371 the backfill-wait alert name', () => {
   it('OQ-371: the ops alert is notification_backfill_wait', () => {
     expect(BACKFILL_WAIT_ALERT).toBe('notification_backfill_wait');
+  });
+});
+
+describe('R28 M1 the lookup and the unmatched record are one step', () => {
+  it('ADR-0018: an unmatched callback is looked up and recorded in one call of the resolver (one transaction under the lock)', async () => {
+    w.readings.push(verified([callback({ clientReference: null, providerMessageId: 'tb-race' })]));
+    await new MessagingWebhookService(deps()).receive('touchbaze', delivery, meta);
+    expect(w.lookups).toBe(1);
+    expect(w.unmatched).toHaveLength(1);
+    expect(w.txScopes).toEqual([]);
+  });
+
+  it('ADR-0018: the platform check re-matches through the lookup before it alerts: matched callbacks get their event under their tenant', async () => {
+    const TENANT_B = ID(2);
+    w.candidates = [
+      {
+        callbackId: ID(71),
+        provider: 'ses',
+        providerMessageId: 'p-1',
+        tenantId: TENANT,
+        propertyId: PROPERTY,
+        messageId: ID(81),
+      },
+      {
+        callbackId: ID(72),
+        provider: 'ses',
+        providerMessageId: 'p-2',
+        tenantId: TENANT_B,
+        propertyId: null,
+        messageId: ID(82),
+      },
+      {
+        callbackId: ID(73),
+        provider: 'ses',
+        providerMessageId: 'p-1',
+        tenantId: TENANT,
+        propertyId: PROPERTY,
+        messageId: ID(81),
+      },
+    ];
+    const r = await new UnmatchedCallbackCheck(checkDeps()).run();
+    expect(r).toEqual({ alerted: 0 });
+    expect(w.candidateLimits).toEqual([500]);
+    // Every re-match is done before the alert, in a transaction of the candidate's tenant (one call per provider id).
+    expect(w.steps).toEqual(['candidates', `match:${TENANT}`, `match:${TENANT_B}`, 'alert']);
+    expect(w.txScopes).toEqual([
+      { tenantId: TENANT, propertyId: null, userId: null },
+      { tenantId: TENANT_B, propertyId: null, userId: null },
+    ]);
+    expect(w.matchCalls).toEqual([
+      { tenantId: TENANT, provider: 'ses', providerMessageId: 'p-1', messageId: ID(81) },
+      { tenantId: TENANT_B, provider: 'ses', providerMessageId: 'p-2', messageId: ID(82) },
+    ]);
+    expect(w.outbox.map((e) => [e.type, e.tenantId, e.propertyId, e.payload])).toEqual([
+      [CommunicationsEvents.ProviderCallbackReceived, TENANT, PROPERTY, { callbackId: ID(71), messageId: ID(81) }],
+      [CommunicationsEvents.ProviderCallbackReceived, TENANT, PROPERTY, { callbackId: ID(73), messageId: ID(81) }],
+      [CommunicationsEvents.ProviderCallbackReceived, TENANT_B, null, { callbackId: ID(72), messageId: ID(82) }],
+    ]);
+  });
+});
+
+describe('R28 M4 the source limit is looked at before the signature is checked', () => {
+  it('NFR-07: a source past its failure limit is 429 before the reader runs (no certificate fetch for a forged flood)', async () => {
+    w.hits.set(`messaging-webhook-source:${meta.ip}`, MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE);
+    w.readings.push(verified([callback()]));
+    const r = await new MessagingWebhookService(deps()).receive('ses', delivery, meta);
+    expect(r).toMatchObject({ ok: false, error: { code: 'RATE_LIMITED' } });
+    expect(w.readCalls).toEqual([]);
+    // Looking does not count: the source's count is unchanged.
+    expect(w.hits.get(`messaging-webhook-source:${meta.ip}`)).toBe(MESSAGING_WEBHOOK_SOURCE_FAILURES_PER_MINUTE);
+  });
+});
+
+describe('R28 M3 every item of a batch without ids is kept', () => {
+  it('BR-COM-02: two items without provider event ids are stored under two keys (body hash and index)', async () => {
+    w.scopes.set('touchbaze:tb-a', { tenantId: TENANT, propertyId: PROPERTY, messageId: MESSAGE });
+    w.readings.push(
+      verified([
+        callback({ providerEventId: null, clientReference: null, providerMessageId: 'tb-a', status: 'sent' }),
+        callback({ providerEventId: null, clientReference: null, providerMessageId: 'tb-a', status: 'delivered' }),
+      ]),
+    );
+    const r = await new MessagingWebhookService(deps()).receive('touchbaze', delivery, meta);
+    expect(r).toEqual({ ok: true, value: { received: 2 } });
+    expect(w.stored.map((x) => [x.eventKey, x.status])).toEqual([
+      [`sha256:${HASH}:0`, 'sent'],
+      [`sha256:${HASH}:1`, 'delivered'],
+    ]);
+  });
+});
+
+describe('R28 M5 callbacks of untracked sends', () => {
+  it('ADR-0018: the reader skips them; they are counted, never stored and never alerted as unmatched', async () => {
+    w.readings.push({ valid: true, kind: 'callbacks', bodyHash: HASH, callbacks: [], untracked: 2 });
+    const r = await new MessagingWebhookService(deps()).receive('touchbaze', delivery, meta);
+    expect(r).toEqual({ ok: true, value: { received: 0 } });
+    expect(w.metrics.filter((m) => m.metric === MESSAGING_CALLBACK_UNTRACKED_METRIC)).toEqual([
+      { metric: 'messaging_callback_untracked', attrs: { provider: 'touchbaze' } },
+      { metric: 'messaging_callback_untracked', attrs: { provider: 'touchbaze' } },
+    ]);
+    expect(w.unmatched).toEqual([]);
+    expect(w.lookups).toBe(0);
+  });
+});
+
+describe('R29 m2 a verified but unreadable delivery is counted', () => {
+  it('NFR-13: messaging_callback_unreadable per provider (the alert is a rate rule on it)', async () => {
+    w.readings.push({ valid: true, kind: 'unreadable', bodyHash: HASH });
+    await new MessagingWebhookService(deps()).receive('ses', delivery, meta);
+    expect(w.metrics).toContainEqual({ metric: MESSAGING_CALLBACK_UNREADABLE_METRIC, attrs: { provider: 'ses' } });
+    expect(MESSAGING_CALLBACK_UNREADABLE_METRIC).toBe('messaging_callback_unreadable');
+  });
+});
+
+describe('R30 / OQ-381 the callback purge', () => {
+  it('OQ-381: the purge job deletes through the store with the cutoffs of the injected clock (30 and 90 days)', async () => {
+    const r = await new CallbackPurge(checkDeps()).run();
+    expect(r).toEqual({ unmatched: 2, matched: 3 });
+    expect(w.purges).toEqual([
+      {
+        unmatchedAlertedBefore: new Date('2026-11-12T10:00:00.000Z'),
+        matchedBefore: new Date('2026-09-13T10:00:00.000Z'),
+      },
+    ]);
   });
 });

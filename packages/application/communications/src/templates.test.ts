@@ -630,6 +630,21 @@ describe('COM-05 POST notification-templates/{templateId}/preview', () => {
 describe('COM-05 POST notification-templates/{templateId}/test-send (ADR-0007, ADR-0018)', () => {
   const idem = (key = 'test-send-key-0001', requestHash = 'h1') => ({ key, requestHash });
 
+  it('R28 M5: a test send has no message: its reference is marked untracked (the webhook skips its callbacks, no unmatched alert)', async () => {
+    await svc.testSend(actor('PROPERTY_MANAGER'), PROPERTY, emailOf('booking.confirmed'), idem(), meta);
+    w.consent = true;
+    await svc.testSend(
+      actor('PROPERTY_MANAGER'),
+      PROPERTY,
+      waOf('booking.confirmed'),
+      idem('wa-untracked-key-01'),
+      meta,
+    );
+    const refs = w.sent.map((x) => (x.payload as { clientReference: string }).clientReference);
+    expect(refs).toHaveLength(2);
+    for (const ref of refs) expect(ref).toMatch(/^untracked-[0-9a-f-]{36}$/);
+  });
+
   it("COM-05: an email test goes to the caller's own verified email through the channel port, with no transaction open; the answer masks it", async () => {
     const r = await svc.testSend(actor('PROPERTY_MANAGER'), PROPERTY, emailOf('booking.confirmed'), idem(), meta);
     expect(r.ok && r.value).toMatchObject({

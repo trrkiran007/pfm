@@ -34,6 +34,9 @@ import {
   type StoredTemplate,
   type StoredWhatsAppMapping,
   CallbackProcessor,
+  applyCallback,
+  MESSAGE_FAILED_BUT_REPORTED_ALERT,
+  EMAIL_COMPLAINT_METRIC,
   type StoredProviderCallback,
 } from './index';
 
@@ -1763,5 +1766,191 @@ describe('R26 / OQ-371 notices that wait on the preference backfill raise an ops
     w.backfillDone.clear();
     await deferred(new Date(T0.getTime() - 6 * 60_000), 5);
     expect(w.alertsRaised.map((a) => a.name)).toEqual(['notification_backfill_wait']);
+  });
+});
+
+describe('COM-07 / ADR-0018 callback processing (contract-tester additions, slice 4)', () => {
+  it('BR-COM-04 / COM-07: a failure reported without a provider code fails the message with provider_failed (never reasonless)', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'failed', errorCode: null });
+    expect(await process(cb)).toEqual({ outcome: 'applied', status: 'failed' });
+    expect(w.messages.find((m) => m.id === id)).toMatchObject({ status: 'failed', failureCode: 'provider_failed' });
+    expect(w.events.at(-1)).toMatchObject({ fromStatus: 'sent', toStatus: 'failed', code: 'provider_failed' });
+  });
+
+  it('R25 m4 / ADR-0018: a move the guarded setStatus refuses writes no message_event and stops the chain', async () => {
+    const events: unknown[] = [];
+    const setCalls: string[] = [];
+    const tx = {
+      messages: {
+        setStatus: async (_id: string, move: { from: string; to: string }) => {
+          setCalls.push(`${move.from}->${move.to}`);
+          return false; // the row is no longer in `from` (moved by someone else)
+        },
+        appendEvent: async (e: unknown) => void events.push(e),
+      },
+      callbacks: { markProcessed: async () => undefined },
+    } as unknown as CommunicationsDeliveryTx;
+    const r = await applyCallback(
+      tx,
+      { ids: { next: () => ID(9990) as Uuid } },
+      { id: ID(9991), status: 'sent' },
+      {
+        id: ID(9992),
+        propertyId: PROPERTY,
+        provider: 'ses',
+        eventKey: 'id:evt-guard',
+        messageId: ID(9991),
+        clientReference: null,
+        providerMessageId: null,
+        status: 'read',
+        errorCode: null,
+        providerAt: null,
+        bodyHash: HASH64,
+        receivedAt: T0,
+        processedAt: null,
+        outcome: null,
+      },
+      T0,
+    );
+    expect(events).toEqual([]);
+    expect(setCalls).toEqual(['sent->delivered']);
+    expect(r.status).toBe('sent');
+  });
+
+  it('ADR-0018: a failure that waited is applied before a delivered that waited (failed right after sent): final failed', async () => {
+    const id = await queuedEmail();
+    // Stored first (lower id): the delivered. Rank order still applies the failure first.
+    storeCallback({ messageId: id, status: 'delivered' });
+    storeCallback({ messageId: id, status: 'failed', errorCode: 'ses_bounce_permanent' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    expect(w.messages.find((m) => m.id === id)).toMatchObject({
+      status: 'failed',
+      failureCode: 'ses_bounce_permanent',
+    });
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->failed']);
+  });
+
+  it('ADR-0006: a callback already processed is a duplicate for any later event id (processed mark, not only the inbox)', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'delivered' });
+    expect((await process(cb)).outcome).toBe('applied');
+    expect(await process(cb)).toEqual({ outcome: 'duplicate', status: null });
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered']);
+  });
+});
+
+describe('ADR-0006 / CLAUDE.md 9 the callback consumer inbox (contract-tester additions, slice 4)', () => {
+  it('ADR-0006: the consumer records (communications.provider-callback, event id) in its inbox; a redelivery stops at the inbox', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'delivered' });
+    const eventId = ID(9988);
+    expect((await process(cb, TENANT, eventId)).outcome).toBe('applied');
+    expect(w.inbox.has(`${TENANT}|communications.provider-callback|${eventId}`)).toBe(true);
+    // Even if the processed mark were lost, the same event id is a duplicate through the inbox alone.
+    Object.assign(
+      w.callbacks.find((c) => c.id === cb)!,
+      { processedAt: null, outcome: null },
+    );
+    expect(await process(cb, TENANT, eventId)).toEqual({ outcome: 'duplicate', status: null });
+  });
+});
+
+describe('R29 m8 a refused guarded move records the callback as unchanged', () => {
+  it('R25 m4 / ADR-0018: when the first move is refused nothing moved: the callback is processed as unchanged, never applied', async () => {
+    const marks: string[] = [];
+    const tx = {
+      messages: { setStatus: async () => false, appendEvent: async () => undefined },
+      callbacks: { markProcessed: async (_id: string, outcome: string) => void marks.push(outcome) },
+    } as unknown as CommunicationsDeliveryTx;
+    const r = await applyCallback(
+      tx,
+      { ids: { next: () => ID(9980) as Uuid } },
+      { id: ID(9981), status: 'sent' },
+      {
+        id: ID(9982),
+        propertyId: PROPERTY,
+        provider: 'ses',
+        eventKey: 'id:evt-m8',
+        messageId: ID(9981),
+        clientReference: null,
+        providerMessageId: null,
+        status: 'delivered',
+        errorCode: null,
+        providerAt: null,
+        bodyHash: HASH64,
+        receivedAt: T0,
+        processedAt: null,
+        outcome: null,
+      },
+      T0,
+    );
+    expect(r).toEqual({ outcome: 'unchanged', status: 'sent' });
+    expect(marks).toEqual(['unchanged']);
+  });
+});
+
+describe('R30 / OQ-375 an email complaint is counted per tenant', () => {
+  it('OQ-375: a complaint is recorded only (no move) and counts email_complaint with the tenant id (a rate rule alerts on it)', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'complaint' });
+    expect(await process(cb)).toEqual({ outcome: 'recorded', status: 'sent' });
+    expect(EMAIL_COMPLAINT_METRIC).toBe('email_complaint');
+    expect(w.monitor).toContainEqual({ metric: 'email_complaint', attrs: { tenantId: TENANT } });
+    expect(w.alertsRaised).toEqual([]);
+  });
+});
+
+describe('R30 / OQ-379 failed is terminal: callbacks that waited are closed when dispatch fails the message', () => {
+  it('OQ-379: queued -> failed marks the waiting callbacks unchanged in transaction 2 and alerts when one reported a delivery', async () => {
+    const id = await queuedEmail();
+    const a = storeCallback({ messageId: id, status: 'delivered' });
+    const b = storeCallback({ messageId: id, status: 'complaint' });
+    w.nextResult.push({ ok: false, failure: 'permanent', code: 'invalid_address' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    expect(w.messages.find((m) => m.id === id)?.status).toBe('failed');
+    expect(w.callbacks.filter((c) => [a, b].includes(c.id)).map((c) => [c.outcome, c.processedAt])).toEqual([
+      ['unchanged', w.now],
+      ['unchanged', w.now],
+    ]);
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->failed']);
+    expect(MESSAGE_FAILED_BUT_REPORTED_ALERT).toBe('message_failed_but_reported_delivered');
+    expect(w.alertsRaised.filter((x) => x.name === MESSAGE_FAILED_BUT_REPORTED_ALERT)).toEqual([
+      { name: 'message_failed_but_reported_delivered', attrs: { tenantId: TENANT, messageId: id, channel: 'email' } },
+    ]);
+  });
+
+  it('OQ-379: a failure with only a complaint (or nothing) waiting raises no alert', async () => {
+    const id = await queuedEmail();
+    storeCallback({ messageId: id, status: 'complaint' });
+    w.nextResult.push({ ok: false, failure: 'permanent', code: 'invalid_address' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    expect(w.alertsRaised.filter((x) => x.name === MESSAGE_FAILED_BUT_REPORTED_ALERT)).toEqual([]);
+  });
+
+  it('OQ-379: a delivered callback arriving after the message failed is unchanged and alerted (failed stays terminal)', async () => {
+    const id = await queuedEmail();
+    w.nextResult.push({ ok: false, failure: 'permanent', code: 'invalid_address' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    const cb = storeCallback({ messageId: id, status: 'read' });
+    expect(await process(cb)).toEqual({ outcome: 'unchanged', status: 'failed' });
+    expect(w.alertsRaised.filter((x) => x.name === MESSAGE_FAILED_BUT_REPORTED_ALERT)).toHaveLength(1);
+  });
+});
+
+describe('R29 m4 the backfill-wait alert is raised once per tenant per window', () => {
+  it('OQ-371: the same intake alerts a tenant once within the threshold window, again after it', async () => {
+    w.backfillDone.clear();
+    const intake = new IntakeService(deps());
+    const late = () =>
+      intake
+        .handle({ ...invoiceRequest(), occurredAt: new Date(w.now.getTime() - 31 * 60_000) })
+        .catch((e: unknown) => e);
+    await late();
+    await late();
+    expect(w.alertsRaised.filter((a) => a.name === 'notification_backfill_wait')).toHaveLength(1);
+    w.now = new Date(w.now.getTime() + 30 * 60_000 + 1);
+    await late();
+    expect(w.alertsRaised.filter((a) => a.name === 'notification_backfill_wait')).toHaveLength(2);
   });
 });
