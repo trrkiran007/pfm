@@ -108,15 +108,40 @@ const SAFE_EVENT_ID = /^[A-Za-z0-9:._-]{1,200}$/;
 
 /**
  * BR-COM-02 (ADR-0018): the idempotency key of a callback within its provider: the provider's event id when it names a usable
- * one, otherwise the SHA-256 of the exact body. A repeated delivery of one event is stored once.
+ * one, otherwise the SHA-256 of the exact body; R28 M3: an item of a batch is keyed by the body hash and its index, so every
+ * item of a batch without ids is kept (a repeated delivery of the same body is still stored once).
  */
 export function callbackEventKey(
   _provider: CallbackProvider,
   providerEventId: string | null,
   bodyHash: string,
+  index?: number,
 ): string {
-  return providerEventId && SAFE_EVENT_ID.test(providerEventId) ? `id:${providerEventId}` : `sha256:${bodyHash}`;
+  if (providerEventId && SAFE_EVENT_ID.test(providerEventId)) return `id:${providerEventId}`;
+  return index === undefined ? `sha256:${bodyHash}` : `sha256:${bodyHash}:${index}`;
 }
+
+/** R29 m7: the most events one Touchbaze delivery may carry (beyond it the delivery is refused with 400). */
+export const TOUCHBAZE_MAX_EVENTS = 100;
+
+const CODE_TOKEN = /^[A-Za-z0-9_.-]{1,40}$/;
+const DIGIT_RUN = /\d{4,}/;
+
+/**
+ * R28 M2 (CLAUDE.md 10, COM-15): the stored failure code of a Touchbaze callback. Only the provider's `errorCode` is read, and
+ * only when it is a short code token (letters, digits, `_`, `.`, `-`, at most 40) without a run of four or more digits (a phone
+ * number or a part of one); anything else is `touchbaze_failed`. The free-text `reason` is never read.
+ */
+export function touchbazeErrorCode(raw: unknown): string {
+  if (typeof raw !== 'string' || !CODE_TOKEN.test(raw) || DIGIT_RUN.test(raw)) return 'touchbaze_failed';
+  return `touchbaze_${raw.toLowerCase()}`;
+}
+
+/** R28 M5: the reference prefix of a send that has no message (a template test send; later the secret-message command). */
+export const UNTRACKED_REFERENCE_PREFIX = 'untracked-';
+export const untrackedReference = (id: string): string => `${UNTRACKED_REFERENCE_PREFIX}${id}`;
+export const isUntrackedReference = (ref: string | null | undefined): boolean =>
+  typeof ref === 'string' && ref.startsWith(UNTRACKED_REFERENCE_PREFIX);
 
 export interface CallbackMove {
   readonly from: MessageStatus;
@@ -198,3 +223,16 @@ export const unmatchedCutoff = (now: Date, graceMinutes: number): Date =>
 /** OQ-371 (R26): true when a notice requested at `occurredAt` has waited strictly longer than `minutes` at `now`. */
 export const backfillWaitExceeded = (occurredAt: Date, now: Date, minutes: number): boolean =>
   now.getTime() - occurredAt.getTime() > minutes * 60_000;
+
+/** R30 / OQ-381: unmatched callbacks are kept this many days after their alert; matched ones after processing (or matching). */
+export const UNMATCHED_RETENTION_DAYS = 30;
+export const MATCHED_RETENTION_DAYS = 90;
+const DAY_MS = 86_400_000;
+
+/** R30 / OQ-381: the instants before which stored callbacks are purged. */
+export const callbackPurgeCutoffs = (
+  now: Date,
+): { readonly unmatchedAlertedBefore: Date; readonly matchedBefore: Date } => ({
+  unmatchedAlertedBefore: new Date(now.getTime() - UNMATCHED_RETENTION_DAYS * DAY_MS),
+  matchedBefore: new Date(now.getTime() - MATCHED_RETENTION_DAYS * DAY_MS),
+});
