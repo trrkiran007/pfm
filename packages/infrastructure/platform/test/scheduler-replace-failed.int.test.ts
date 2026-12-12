@@ -67,7 +67,7 @@ describe('R26 / OQ-371 BullMqScheduleQueue.addReplacingFailed', () => {
     try {
       await q.add('x', { slot: 'one' }, 'same-id');
       await q.addReplacingFailed('x', { slot: 'two' }, 'same-id');
-      expect(await q.queue.getJobCounts('waiting')).toEqual({ waiting: 1 });
+      expect((await q.queue.getJobCounts('waiting')).waiting).toBe(1);
       expect((await q.queue.getJob('same-id'))?.data.slot).toBe('one');
     } finally {
       await q.close();

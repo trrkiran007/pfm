@@ -15,11 +15,13 @@ import {
 } from '@propsquare/application-residency';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
 import {
+  CallbackProcessor,
   DispatchService,
   IntakeService,
   PreferenceBackfill,
   PreferenceSeeder,
   RecordedWhatsAppConsent,
+  UnmatchedCallbackCheck,
   UsageAlertCheck,
   UsageService,
   type CommunicationsSettingsDeps,
@@ -31,7 +33,9 @@ import {
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
   PgCommunicationsDeliveryUnitOfWork,
+  PgCommunicationsOpsSettings,
   PgCommunicationsSettingsUnitOfWork,
+  PgUnmatchedCallbackStore,
 } from '@propsquare/infrastructure-communications';
 import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
@@ -410,6 +414,9 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   readonly intake: IntakeService;
   readonly dispatch: DispatchService;
   readonly usageCheck: UsageAlertCheck;
+  /** I7 slice 4 (COM-07, ADR-0018): the provider-callback consumer's processor and the unmatched-callback check. */
+  readonly callbacks: CallbackProcessor;
+  readonly unmatchedCheck: UnmatchedCallbackCheck;
 } {
   const tenancy = createTenancyQueries(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -435,7 +442,11 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       enabledChannels: (t) => tenancy.getEnabledChannels(t),
       monthlyNotificationLimit: async (t) => (await tenancy.getPlanLimits(t))?.monthlyNotifications ?? null,
     },
-    members: { memberIdForUser: (i) => residency.memberIdForUser(i) },
+    members: {
+      memberIdForUser: (i) => residency.memberIdForUser(i),
+      // R27 (OQ-374): the consent check reads the members of all users in one batched residency read.
+      memberIdsForUsers: (i) => residency.memberIdsForUsers(i),
+    },
     monitor: deps.sagaMonitor ?? { count: () => undefined, alert: () => undefined },
   };
   const consent = new RecordedWhatsAppConsent(settings);
@@ -443,7 +454,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
     uow: settings.uow,
     residency: { membersForPreferenceBackfill: (i) => residency.membersForPreferenceBackfill(i) },
   });
-  const delivery = deliveryDepsOf(deps, { tenancy, residency, settings, consent, backfill });
+  const opsSettings = new PgCommunicationsOpsSettings(deps.pool);
+  const delivery = deliveryDepsOf(deps, { tenancy, residency, settings, consent, backfill, opsSettings });
   return {
     consent,
     usage: new UsageService(settings),
@@ -452,6 +464,18 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
     intake: new IntakeService(delivery),
     dispatch: new DispatchService(delivery),
     usageCheck: new UsageAlertCheck(settings),
+    callbacks: new CallbackProcessor({
+      uow: delivery.uow,
+      ids: deps.ids,
+      clock: deps.clock,
+      monitor: settings.monitor,
+    }),
+    unmatchedCheck: new UnmatchedCallbackCheck({
+      unmatched: new PgUnmatchedCallbackStore(deps.pool),
+      settings: opsSettings,
+      clock: deps.clock,
+      monitor: settings.monitor,
+    }),
   };
 }
 
@@ -470,6 +494,7 @@ function deliveryDepsOf(
     readonly settings: CommunicationsSettingsDeps;
     readonly consent: RecordedWhatsAppConsent;
     readonly backfill: PreferenceBackfill;
+    readonly opsSettings: PgCommunicationsOpsSettings;
   },
 ): DeliveryDeps {
   const auditDeps = { pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock };
@@ -509,15 +534,17 @@ function deliveryDepsOf(
           await c.backfill.run(t);
           return;
         }
-        await deps.backfillQueue.add(
-          PREFERENCE_BACKFILL_JOB,
-          { slot: deps.clock.now().toISOString(), tenantId: t },
-          backfillJobIdOf(t),
-          { attempts: 5 },
-        );
+        // R26 (OQ-371): a failed backfill job keeps its id (dead letter); the queue replaces it so the backfill runs again.
+        const q = deps.backfillQueue;
+        const add = q.addReplacingFailed ? q.addReplacingFailed.bind(q) : q.add.bind(q);
+        await add(PREFERENCE_BACKFILL_JOB, { slot: deps.clock.now().toISOString(), tenantId: t }, backfillJobIdOf(t), {
+          attempts: 5,
+        });
       },
     },
     monitor: c.settings.monitor,
     webBaseUrl: deps.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
+    // R26 (OQ-371): the stored backfill-wait alert threshold.
+    opsSettings: c.opsSettings,
   };
 }

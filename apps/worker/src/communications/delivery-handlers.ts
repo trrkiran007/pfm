@@ -1,6 +1,8 @@
 import {
   COMMUNICATIONS_INTAKE_CONSUMER,
   PLAN_LIMIT_NOTICE_CONSUMER,
+  PROVIDER_CALLBACK_CONSUMER,
+  type CallbackProcessor,
   type DispatchService,
   type IntakeService,
 } from '@propsquare/application-communications';
@@ -12,6 +14,8 @@ import {
   parseNotificationRequestedLeniently,
   PLAN_LIMIT_REACHED_V1,
   PlanLimitReachedPayloadSchema,
+  PROVIDER_CALLBACK_RECEIVED_V1,
+  ProviderCallbackReceivedPayloadSchema,
   RECEIVABLES_NOTIFICATION_REQUESTED_V1,
   type EventEnvelope,
 } from '@propsquare/contracts';
@@ -22,6 +26,7 @@ export const COMMUNICATIONS_DISPATCH_CONSUMER = 'communications.dispatch';
 
 type Intake = Pick<IntakeService, 'handle' | 'planLimitReached'>;
 type Dispatch = Pick<DispatchService, 'dispatch'>;
+type Callbacks = Pick<CallbackProcessor, 'process'>;
 
 /**
  * I7 slice 3 (COM-01, OQ-128, OQ-341, OQ-342): one producing context's `notification.requested.v1`, parsed leniently (keys of a
@@ -46,6 +51,8 @@ export class NoticeRequestedHandler implements EventHandler {
       eventType: this.eventType,
       tenantId: event.tenantId,
       propertyId: event.propertyId,
+      // R26 (OQ-371): when the producer requested the notice, for the backfill-wait alert.
+      occurredAt: event.occurredAt,
       request: {
         templateKey: parsed.data.templateKey,
         idempotencyKey: parsed.data.idempotencyKey,
@@ -94,10 +101,39 @@ export class MessageQueuedHandler implements EventHandler {
   }
 }
 
-export const deliveryHandlers = (s: { readonly intake: Intake; readonly dispatch: Dispatch }): EventHandler[] => [
+/**
+ * I7 slice 4 (COM-07, ADR-0018 "Webhooks", NFR-08): a stored provider callback applied to its message under the tenant the event
+ * names (RLS: a callback of another tenant is simply not found). The processor dedupes on its inbox and the callback's processed
+ * mark. A malformed payload throws (ids only), so the queue retries and dead-letters it.
+ */
+export class ProviderCallbackHandler implements EventHandler {
+  readonly consumer = PROVIDER_CALLBACK_CONSUMER;
+  readonly eventType = PROVIDER_CALLBACK_RECEIVED_V1;
+
+  constructor(private readonly callbacks: Callbacks) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = ProviderCallbackReceivedPayloadSchema.safeParse(event.payload);
+    if (!parsed.success) throw new Error(`malformed ${PROVIDER_CALLBACK_RECEIVED_V1} payload for event ${event.id}`);
+    await this.callbacks.process({
+      eventId: event.id,
+      tenantId: event.tenantId,
+      propertyId: event.propertyId,
+      callbackId: parsed.data.callbackId,
+    });
+  }
+}
+
+export const deliveryHandlers = (s: {
+  readonly intake: Intake;
+  readonly dispatch: Dispatch;
+  /** I7 slice 4: the callback processor (appended after the slice 3 consumers when given). */
+  readonly callbacks?: Callbacks;
+}): EventHandler[] => [
   new NoticeRequestedHandler(BOOKINGS_NOTIFICATION_REQUESTED_V1, s.intake),
   new NoticeRequestedHandler(RECEIVABLES_NOTIFICATION_REQUESTED_V1, s.intake),
   new NoticeRequestedHandler(IDENTITY_NOTIFICATION_REQUESTED_V1, s.intake),
   new PlanLimitNoticeHandler(s.intake),
   new MessageQueuedHandler(s.dispatch),
+  ...(s.callbacks ? [new ProviderCallbackHandler(s.callbacks)] : []),
 ];

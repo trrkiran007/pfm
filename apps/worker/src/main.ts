@@ -320,6 +320,8 @@ async function main(): Promise<void> {
             sweep: ports.dispatch,
             usage: ports.usageCheck,
           },
+          // I7 slice 4 (ADR-0018): callbacks still unmatched after the stored grace period are alerted (webhook_unmatched).
+          callbacks: { unmatched: ports.unmatchedCheck },
         });
       })(),
     ],

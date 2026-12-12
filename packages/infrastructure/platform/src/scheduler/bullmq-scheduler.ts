@@ -38,6 +38,18 @@ export class BullMqScheduleQueue implements ScheduleQueue {
     await this.queue.add(name, payload, { jobId, ...(opts?.attempts ? { attempts: opts.attempts } : {}) });
   }
 
+  /** R26 (OQ-371): a failed job of the id is removed (a racing removal is tolerated), then the job is added as by add. */
+  async addReplacingFailed(
+    name: string,
+    payload: ScheduledJobPayload,
+    jobId: string,
+    opts?: { readonly attempts?: number },
+  ): Promise<void> {
+    const existing = await this.queue.getJob(jobId);
+    if (existing && (await existing.isFailed())) await existing.remove().catch(() => undefined);
+    await this.add(name, payload, jobId, opts);
+  }
+
   close(): Promise<void> {
     return this.queue.close();
   }

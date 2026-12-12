@@ -152,3 +152,14 @@ export const MessageQueuedPayloadSchema = z.object({
   notBefore: z.string().datetime().nullable(),
 });
 export type MessageQueuedPayload = z.infer<typeof MessageQueuedPayloadSchema>;
+
+/**
+ * I7 slice 4 (COM-07, ADR-0018 "Webhooks"): a verified provider callback was stored and matched to a message of this tenant; the
+ * worker's consumer applies it forward-only. Ids only (additive; a breaking change is a new v2).
+ */
+export const PROVIDER_CALLBACK_RECEIVED_V1 = 'communications.provider-callback.received.v1';
+export const ProviderCallbackReceivedPayloadSchema = z.object({
+  callbackId: UuidSchema,
+  messageId: UuidSchema,
+});
+export type ProviderCallbackReceivedPayload = z.infer<typeof ProviderCallbackReceivedPayloadSchema>;

@@ -1,5 +1,10 @@
-import type { DispatchService, PreferenceBackfill, UsageAlertCheck } from '@propsquare/application-communications';
-import type { ScheduledJobDefinition, TenantIdJobDefinition } from '@propsquare/platform';
+import type {
+  DispatchService,
+  PreferenceBackfill,
+  UnmatchedCallbackCheck,
+  UsageAlertCheck,
+} from '@propsquare/application-communications';
+import type { ScheduledJobDefinition, SystemJobDefinition, TenantIdJobDefinition } from '@propsquare/platform';
 
 /** R15 (OQ-360): the scheduled job name of the one-shot preference backfill. */
 export const PREFERENCE_BACKFILL_JOB = 'communications.preferences-backfill';
@@ -20,6 +25,9 @@ export const DELIVERY_SWEEP_JOB = 'communications.delivery-sweep';
 /** R20 (OQ-365): the daily, idempotent usage check of the current and the previous month. */
 export const USAGE_CHECK_JOB = 'communications.usage-check';
 const USAGE_CHECK_EVERY_MS = 24 * 3_600_000;
+/** I7 slice 4 (ADR-0018): the platform check of provider callbacks still unmatched after the stored grace period. */
+export const WEBHOOK_UNMATCHED_CHECK_JOB = 'communications.webhook-unmatched-check';
+const WEBHOOK_UNMATCHED_CHECK_EVERY_MS = 5 * 60_000;
 
 export interface CommunicationsJobsConfig {
   readonly backfill: Pick<PreferenceBackfill, 'run'>;
@@ -28,6 +36,10 @@ export interface CommunicationsJobsConfig {
     readonly sweepEveryMs: number;
     readonly sweep: Pick<DispatchService, 'sweep'>;
     readonly usage: Pick<UsageAlertCheck, 'run'>;
+  };
+  /** I7 slice 4: the unmatched-callback check (omitted by compositions without webhooks). */
+  readonly callbacks?: {
+    readonly unmatched: Pick<UnmatchedCallbackCheck, 'run'>;
   };
 }
 
@@ -49,7 +61,20 @@ export function communicationsScheduledJobs(cfg: CommunicationsJobsConfig): Sche
       await cfg.backfill.run(tenantId);
     },
   };
-  if (!cfg.delivery) return [backfill];
+  // I7 slice 4 (ADR-0018): a system job (no tenant): the unmatched callbacks have none, and it reads no message row (definer).
+  const callbackJobs: SystemJobDefinition[] = cfg.callbacks
+    ? [
+        {
+          kind: 'system',
+          name: WEBHOOK_UNMATCHED_CHECK_JOB,
+          everyMs: WEBHOOK_UNMATCHED_CHECK_EVERY_MS,
+          run: async () => {
+            await cfg.callbacks?.unmatched.run();
+          },
+        },
+      ]
+    : [];
+  if (!cfg.delivery) return [backfill, ...callbackJobs];
   const delivery = cfg.delivery;
   // Tenant jobs without a scheduler transaction: each send attempt opens its own transactions, and none is open at the provider.
   const sweep: TenantIdJobDefinition = {
@@ -70,5 +95,5 @@ export function communicationsScheduledJobs(cfg: CommunicationsJobsConfig): Sche
       await delivery.usage.run(tenantId);
     },
   };
-  return [backfill, sweep, usage];
+  return [backfill, sweep, usage, ...callbackJobs];
 }
