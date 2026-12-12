@@ -1,7 +1,13 @@
 import type { EventEnvelope } from '@propsquare/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { loadEnv } from '@propsquare/platform';
-import { assertOutboxCoverage, contextSchemaOf, EventDispatcher, type EventHandler } from './dispatcher';
+import {
+  assertOutboxCoverage,
+  contextSchemaOf,
+  DeliveryDeferred,
+  EventDispatcher,
+  type EventHandler,
+} from './dispatcher';
 
 const event = (type: string): EventEnvelope => ({
   id: '0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f',
@@ -89,5 +95,44 @@ describe('m6 / ADR-0006 outbox coverage at worker startup', () => {
       'receivables',
       'communications',
     ]);
+  });
+});
+
+/** R25 M4: an error that says the delivery is deferred (intake's NoticeDeferred carries `deferred: true`). */
+class Deferred extends Error {
+  readonly deferred = true;
+}
+
+describe('R25 M4 deferred deliveries (preference backfill pending)', () => {
+  it('R25 M4: a consumer that defers makes the attempt fail with DeliveryDeferred and never reaches onExhausted, even on its last attempt', async () => {
+    const intake = handler('communications.intake', 'x.y.z.v1', async () => {
+      throw new Deferred('preferences_backfill_pending');
+    });
+    const d = new EventDispatcher().register({ ...intake, attempts: 2 });
+    const exhausted: string[] = [];
+    for (const attempt of [1, 2]) {
+      const run = d.deliver(event('x.y.z.v1'), attempt, async (x) => void exhausted.push(x.consumer));
+      await expect(run).rejects.toBeInstanceOf(DeliveryDeferred);
+      await expect(run).rejects.toMatchObject({ deferred: true, consumers: ['communications.intake'] });
+    }
+    expect(exhausted).toEqual([]);
+  });
+
+  it('R25 M4: a real failure next to a deferral retries as a failure, and a real failure on its last attempt is still exhausted', async () => {
+    const deferring = handler('a.defers', 'x.y.z.v1', async () => {
+      throw new Deferred('pending');
+    });
+    const failing = handler('b.fails', 'x.y.z.v1', async () => {
+      throw new Error('boom');
+    });
+    const d = new EventDispatcher().register(deferring).register({ ...failing, attempts: 2 });
+    const exhausted: string[] = [];
+    const first = d.deliver(event('x.y.z.v1'), 1, async (x) => void exhausted.push(x.consumer));
+    await expect(first).rejects.toThrow(/retried for b\.fails/);
+    await expect(first).rejects.not.toBeInstanceOf(DeliveryDeferred);
+    await expect(d.deliver(event('x.y.z.v1'), 2, async (x) => void exhausted.push(x.consumer))).rejects.toBeInstanceOf(
+      DeliveryDeferred,
+    );
+    expect(exhausted).toEqual(['b.fails']);
   });
 });

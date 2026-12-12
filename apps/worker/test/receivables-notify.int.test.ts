@@ -3,6 +3,8 @@ import {
   InvoiceRunPoster,
   OpeningService,
   ReceivablesNotifier,
+  type ReceivablesTx,
+  type ReceivablesUnitOfWork,
 } from '@propsquare/application-receivables';
 import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { RECEIVABLES_EVENT_SCHEMAS, RUN_EVENT_SCHEMAS } from '@propsquare/contracts';
@@ -247,5 +249,55 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
     expect(sent).toHaveLength(1);
     expect(sent[0]!.recipient).toEqual({ memberId: member });
     expect(sent[0]!.data).toMatchObject({ invoiceId: (adHoc as { value: { body: { id: string } } }).value.body.id });
+  });
+});
+
+describe('OQ-342 receivables notice request writer on PostgreSQL (contract-tester additions)', () => {
+  it('OQ-342 / BIL-06: the request is written as receivables.notification.requested.v1 in the receivables outbox; when the transaction fails after the append, neither the request nor the inbox row survives', async () => {
+    const p = await postedProperty();
+    const events = await postedEvents(p.propertyId);
+    const requestsOf = async () =>
+      (
+        await db.superPool.query<{ type: string; key: string }>(
+          `SELECT type, payload->>'templateKey' AS key FROM receivables.outbox_event
+            WHERE tenant_id = $1 AND type LIKE '%.notification.requested.v1'`,
+          [p.tenantId],
+        )
+      ).rows;
+    // The writer appends, then the transaction fails (as any later statement of the notifier could).
+    const failAfterAppend = (uow: ReceivablesUnitOfWork): ReceivablesUnitOfWork =>
+      new Proxy(uow, {
+        get(target, prop, receiver) {
+          if (prop === 'run')
+            return <T>(scope: Parameters<ReceivablesUnitOfWork['run']>[0], fn: (tx: ReceivablesTx) => Promise<T>) =>
+              target.run(scope, (tx) =>
+                fn({
+                  ...tx,
+                  notifications: {
+                    request: async (r) => {
+                      await tx.notifications.request(r);
+                      throw new Error('failed after the request was appended');
+                    },
+                  },
+                }),
+              );
+          const v = Reflect.get(target, prop, receiver) as unknown;
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+    const input = (e: (typeof events)[number]) => ({
+      eventId: e.id,
+      tenantId: e.tenant_id,
+      propertyId: e.property_id,
+      payload: { invoiceId: e.payload.invoiceId },
+    });
+    const failing = new ReceivablesNotifier({ uow: failAfterAppend(p.deps.uow) });
+    for (const e of events) await failing.handleInvoicePosted(input(e)).catch(() => undefined);
+    expect(await requestsOf()).toEqual([]);
+    const ok = new ReceivablesNotifier({ uow: p.deps.uow });
+    for (const e of events) await ok.handleInvoicePosted(input(e));
+    expect(await requestsOf()).toEqual([
+      { type: 'receivables.notification.requested.v1', key: 'receivables.invoice.issued' },
+    ]);
   });
 });

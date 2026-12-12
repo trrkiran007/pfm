@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PREFERENCE_BACKFILL_JOB, communicationsScheduledJobs } from './jobs';
+import { backfillJobIdOf, PREFERENCE_BACKFILL_JOB, communicationsScheduledJobs } from './jobs';
 
 /**
  * R15 (OQ-360): the one-shot preference backfill is a tenant job without a scheduler transaction: the scheduler enumerates the
@@ -41,5 +41,14 @@ describe('R15 / OQ-360 communicationsScheduledJobs', () => {
     await expect(job.run({ tenantId: '0195f3a0-0000-7000-8000-000000000001', now, slot: now })).rejects.toThrow(
       /VERSION_CONFLICT/,
     );
+  });
+});
+
+describe('R25 M4 the backfill job a deferred intake asks for', () => {
+  it('R25 M4: one job id per tenant, so concurrent intakes enqueue one backfill (BullMQ refuses a single colon: `#` as jobIdOf)', () => {
+    const t = '0193a1c2-7b4e-7c1d-9f00-00000000000a';
+    expect(backfillJobIdOf(t)).toBe(`communications.preferences-backfill#${t}`);
+    expect(backfillJobIdOf(t)).toBe(backfillJobIdOf(t));
+    expect(backfillJobIdOf(t)).not.toContain(':');
   });
 });
