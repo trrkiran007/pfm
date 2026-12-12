@@ -134,6 +134,8 @@ export interface MemberRepository {
   /** Members of the tenant linked to a user (consumer own profile, BR-ACC-02). */
   /** The user's members in the tenant, oldest first by created_at, id (callers rely on this order, m12). */
   byUserInTenant(userId: string): Promise<Member[]>;
+  /** R27 (OQ-374): the members of these users in one property (any status), oldest first by created_at, id, in one read. */
+  byUsersInProperty(userIds: readonly string[], propertyId: string): Promise<Member[]>;
   /** The member created from a consumer invitation, if any. */
   byInvitation(invitationId: string): Promise<Member | null>;
   list(filter: MemberFilter, page: PageRequest): Promise<Page<Member>>;

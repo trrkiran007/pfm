@@ -109,6 +109,22 @@ export class DrizzleMemberRepository implements MemberRepository {
     return rows.map(toMember);
   }
 
+  async byUsersInProperty(userIds: readonly string[], propertyId: string): Promise<Member[]> {
+    if (userIds.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(s.member)
+      .where(
+        and(
+          inArray(s.member.userId, [...userIds]),
+          eq(s.member.propertyId, propertyId),
+          eq(s.member.tenantId, this.tenantId),
+        ),
+      )
+      .orderBy(asc(s.member.createdAt), asc(s.member.id));
+    return rows.map(toMember);
+  }
+
   async byInvitation(invitationId: string): Promise<Member | null> {
     const [r] = await this.db.select().from(s.member).where(eq(s.member.invitationId, invitationId));
     return r ? toMember(r) : null;

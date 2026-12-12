@@ -117,6 +117,15 @@ export interface ResidencyQueries {
    */
   memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
   /**
+   * I7 slice 4 (R27 / OQ-374, additive): the member of each user in this property, in one read, with the choice of
+   * memberIdForUser (not archived; an active member first, then the oldest). Users without one are absent. Read-only, may be stale.
+   */
+  memberIdsForUsers(input: {
+    tenantId: string;
+    propertyId: string;
+    userIds: readonly string[];
+  }): Promise<ReadonlyMap<string, string>>;
+  /**
    * I7 slice 2 fix (R15, OQ-360, additive): one page of the tenant's members that are not archived, ascending by id (keyset:
    * `after` is the last id of the previous page), with the property, the I2 notification flags and the member version, for the
    * Communications preference backfill. Ids and flags only. `limit` is clamped to 1..500. Read-only and may be stale.
