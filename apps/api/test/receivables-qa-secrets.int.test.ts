@@ -134,7 +134,13 @@ describe('CLAUDE.md section 11 key handling outside development and test', () =>
   );
 
   it('RWA-01: a valid 32 byte RECEIVABLES_KEK starts the service in production', async () => {
-    const built = await build({ NODE_ENV: 'production', RECEIVABLES_KEK: b64(33) });
+    // A15 (R29 m5): outside development and test the messaging providers are named explicitly (none is a valid choice).
+    const built = await build({
+      NODE_ENV: 'production',
+      RECEIVABLES_KEK: b64(33),
+      MESSAGING_EMAIL_PROVIDER: 'none',
+      MESSAGING_WHATSAPP_PROVIDER: 'none',
+    });
     expect(built.services.receivables).toBeDefined();
   });
 

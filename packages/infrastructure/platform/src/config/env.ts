@@ -151,6 +151,17 @@ export const EnvSchema = z.object({
   SES_SNS_TOPIC_ARN: z.string().optional(),
   SES_SNS_MAX_AGE_SECONDS: z.coerce.number().int().min(60).max(86_400).optional(),
   SES_SNS_TRUST_ANCHORS_PEM: z.string().optional(),
+  // I7 slice 4 fix (R29 m6, R30 / OQ-376, OQ-377, OQ-378): rotation, SNS signature version 1, open/click as read, the TLS switch.
+  TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS: z.string().optional(),
+  SES_SNS_ACCEPT_SIGNATURE_V1: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
+  SES_OPEN_CLICK_TRACKING: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
+  NODE_TLS_REJECT_UNAUTHORIZED: z.string().optional(),
   /** BR-COM-04 / ADR-0018: the delivery sweep (retries due, queued messages whose event was lost). */
   COMMUNICATIONS_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1000).default(60_000),
   /** I5 slice 4 fix (OQ-141): how often online orders past their window are asked of the gateway, per tenant. */

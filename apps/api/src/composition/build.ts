@@ -24,7 +24,6 @@ import {
   messagingWebhookConfig,
   PgCallbackScopeResolver,
   PgCommunicationsOpsSettings,
-  PgUnmatchedCallbackStore,
   PinnedSnsSubscriptionConfirmer,
   ProviderWebhookReader,
   type SnsCertificateSource,
@@ -71,7 +70,7 @@ import {
   type Env,
   type Logger,
   type Pool,
-  type RateLimiter,
+  type PeekableRateLimiter,
 } from '@propsquare/platform';
 import type { Clock, LocalDate } from '@propsquare/shared-kernel';
 import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
@@ -188,7 +187,7 @@ export interface BuildOptions {
   readonly receivablesObjects?: ReceivablesObjectStore;
   readonly pool?: Pool;
   /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
-  readonly rateLimiter?: RateLimiter;
+  readonly rateLimiter?: PeekableRateLimiter;
   /**
    * I5 slice 4 (OQ-101; fix m14): tests may inject the gateway; otherwise PAYMENT_GATEWAY chooses it (the fake by default in
    * development and test; razorpay elsewhere, fake refused there).
@@ -772,6 +771,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
     ),
   };
+  // R28 M4: one limiter that can also be looked at without counting (Redis in production, in memory otherwise).
+  const communicationsLimiter: PeekableRateLimiter = opts.rateLimiter ?? new InMemoryRateLimiter();
   const communicationsDeps = {
     uow: new PgCommunicationsUnitOfWork({ pool, ...auditDeps }),
     denials,
@@ -784,7 +785,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     email: messaging?.email ?? new NotConfiguredEmailChannel(),
     whatsapp: messaging?.whatsapp ?? new NotConfiguredWhatsAppChannel(),
     whatsappDirectory: messaging?.whatsappDirectory ?? new NotConfiguredWhatsAppTemplateDirectory(),
-    limiter: opts.rateLimiter ?? new InMemoryRateLimiter(),
+    limiter: communicationsLimiter,
   };
   // I7 slice 3 (COM-01 merge values): what a notice shows, read when it is rendered through each context's published query.
   const receivableNotices = createNoticeDisplayQueries(receivablesDeps.uow);
@@ -819,8 +820,10 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     nodeEnv: env.NODE_ENV,
     emailProvider: env.MESSAGING_EMAIL_PROVIDER,
     whatsappProvider: env.MESSAGING_WHATSAPP_PROVIDER,
+    tlsRejectUnauthorized: env.NODE_TLS_REJECT_UNAUTHORIZED,
     touchbaze: {
       secret: env.TOUCHBAZE_WEBHOOK_SECRET,
+      previousSecret: env.TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS,
       header: env.TOUCHBAZE_WEBHOOK_SIGNATURE_HEADER,
       algorithm: env.TOUCHBAZE_WEBHOOK_SIGNATURE_ALGORITHM,
     },
@@ -830,6 +833,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       topicArn: env.SES_SNS_TOPIC_ARN,
       maxAgeSeconds: env.SES_SNS_MAX_AGE_SECONDS,
       trustAnchorsPem: env.SES_SNS_TRUST_ANCHORS_PEM,
+      acceptSignatureV1: env.SES_SNS_ACCEPT_SIGNATURE_V1,
+      openClickTracking: env.SES_OPEN_CLICK_TRACKING,
     },
   });
   const snsRegion = webhookSettings.ses?.region ?? 'us-east-1';
@@ -844,9 +849,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       clock,
     }),
     scopes: new PgCallbackScopeResolver(pool),
-    unmatched: new PgUnmatchedCallbackStore(pool),
     subscriptions: opts.snsSubscriptions ?? new PinnedSnsSubscriptionConfirmer(snsRegion),
-    limiter: communicationsDeps.limiter,
+    limiter: communicationsLimiter,
     monitor: opts.communicationsMonitor ?? communicationsSettingsDeps.monitor,
     settings: new PgCommunicationsOpsSettings(pool),
   });
