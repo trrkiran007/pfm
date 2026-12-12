@@ -16,6 +16,13 @@ import {
   sesStatusOf,
   touchbazeStatusOf,
   unmatchedCutoff,
+  touchbazeErrorCode,
+  callbackPurgeCutoffs,
+  isUntrackedReference,
+  untrackedReference,
+  UNMATCHED_RETENTION_DAYS,
+  MATCHED_RETENTION_DAYS,
+  TOUCHBAZE_MAX_EVENTS,
   type CallbackStatus,
   type MessageStatus,
 } from './index';
@@ -227,5 +234,62 @@ describe('ADR-0018 / OQ-371 operational thresholds (stored settings with these d
   it('CLAUDE.md 1.12: a stored threshold is a whole number of minutes from 1 to 1440', () => {
     for (const ok of [1, 15, 30, 1440]) expect(isOpsMinutes(ok)).toBe(true);
     for (const bad of [0, -1, 1441, 1.5, Number.NaN, '15', null]) expect(isOpsMinutes(bad)).toBe(false);
+  });
+});
+
+describe('ADR-0018 waiting-callback order (contract-tester additions, slice 4)', () => {
+  it('ADR-0018: within one rank a callback without a provider instant is applied after those with one (unknown last)', () => {
+    const list = [
+      { id: 'a', status: 'delivered' as const, providerAt: null },
+      { id: 'b', status: 'delivered' as const, providerAt: new Date('2026-12-12T10:00:00Z') },
+    ];
+    expect(orderPendingCallbacks(list).map((c) => c.id)).toEqual(['b', 'a']);
+  });
+});
+
+describe('R28 M3 one event key per item of a batch without provider ids', () => {
+  it('BR-COM-02: an item of a batch without an id is keyed by the body hash and its index; a single item keeps the body hash', () => {
+    const h = 'a'.repeat(64);
+    expect(callbackEventKey('touchbaze', null, h, 0)).toBe(`sha256:${h}:0`);
+    expect(callbackEventKey('touchbaze', null, h, 1)).toBe(`sha256:${h}:1`);
+    expect(callbackEventKey('touchbaze', null, h)).toBe(`sha256:${h}`);
+    // A provider event id still wins (the provider's own dedupe key).
+    expect(callbackEventKey('touchbaze', 'evt-1', h, 3)).toBe('id:evt-1');
+    expect(TOUCHBAZE_MAX_EVENTS).toBe(100);
+  });
+});
+
+describe('R28 M2 / CLAUDE.md 10 a Touchbaze failure code never carries free text', () => {
+  it('COM-15: a short code token is kept (prefixed); anything else, or a run of 4 or more digits, is touchbaze_failed', () => {
+    expect(touchbazeErrorCode('INVALID_TEMPLATE')).toBe('touchbaze_invalid_template');
+    expect(touchbazeErrorCode('rate.limit-1')).toBe('touchbaze_rate.limit-1');
+    expect(touchbazeErrorCode('131026')).toBe('touchbaze_failed');
+    expect(touchbazeErrorCode('err_9800000001')).toBe('touchbaze_failed');
+    expect(touchbazeErrorCode('Recipient +919800000001 is not a WhatsApp user')).toBe('touchbaze_failed');
+    expect(touchbazeErrorCode('a'.repeat(41))).toBe('touchbaze_failed');
+    expect(touchbazeErrorCode('')).toBe('touchbaze_failed');
+    expect(touchbazeErrorCode(null)).toBe('touchbaze_failed');
+    expect(touchbazeErrorCode(42)).toBe('touchbaze_failed');
+  });
+});
+
+describe('R28 M5 untracked sends are marked', () => {
+  it('ADR-0018: an untracked reference carries the prefix and is recognised; our message ids are not untracked', () => {
+    const ref = untrackedReference('0193a1c2-7b4e-7c1d-9f00-000000000001');
+    expect(ref).toBe('untracked-0193a1c2-7b4e-7c1d-9f00-000000000001');
+    expect(isUntrackedReference(ref)).toBe(true);
+    expect(isUntrackedReference('0193a1c2-7b4e-7c1d-9f00-000000000001')).toBe(false);
+    expect(isUntrackedReference(null)).toBe(false);
+  });
+});
+
+describe('R30 / OQ-381 callback retention', () => {
+  it('OQ-381: unmatched callbacks are purged 30 days after their alert, matched ones 90 days after processing', () => {
+    const now = new Date('2026-12-13T00:00:00Z');
+    expect([UNMATCHED_RETENTION_DAYS, MATCHED_RETENTION_DAYS]).toEqual([30, 90]);
+    expect(callbackPurgeCutoffs(now)).toEqual({
+      unmatchedAlertedBefore: new Date('2026-11-13T00:00:00Z'),
+      matchedBefore: new Date('2026-09-14T00:00:00Z'),
+    });
   });
 });
