@@ -211,3 +211,29 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   above the limit. The 20-send concurrency tests (plain and after a downgrade) prove one marker, one event and one ops alert.
 - **Never blocks.** A transactional message is sent whatever the count; only announcements (slice 7) read the published
   `isAnnouncementQuotaExhausted` query and refuse at 100%.
+
+## Addendum B (2026-12-12, owner rulings R24 and R25): providers, deadlines and deferral
+
+- **Touchbaze in production (R24 / OQ-367).** The Touchbaze adapter is built and tested against a fake HTTP server only. It is
+  not enabled in production (`MESSAGING_WHATSAPP_PROVIDER=touchbaze`) until two conditions hold: a contract test passes against
+  the Touchbaze staging sandbox, and Touchbaze confirms that the `clientReference` we send is echoed on its delivery callbacks
+  (the callback matcher depends on it). Until then production runs WhatsApp as `none` (fail closed).
+- **Explicit providers (R25 m5).** Outside development and test the worker refuses to start unless `MESSAGING_EMAIL_PROVIDER`
+  and `MESSAGING_WHATSAPP_PROVIDER` are each set; `none` is a valid choice (every send fails `not_configured`). Nothing defaults.
+- **Limiter deadline (R25 M2).** Dispatch passes each provider call a deadline: the lease minus the provider timeout. A call still
+  waiting for the in-process concurrency limiter at that instant leaves the queue and answers `transient('limiter_timeout')`
+  without calling the provider, so a sweep that took the message over after the lease expired is the only one to send it.
+- **A 2xx without an id (R25 M3).** A provider that accepts a send (2xx) but returns no usable message id has still accepted it:
+  the message is recorded `sent` with a null provider id and the alert `provider_response_unparsed` is raised. It is never
+  retried, because a retry would send the message twice.
+- **Guarded status moves (R25 m4).** Every message status move is checked by the message state machine and written with
+  `AND status = <from>`; a move that matches no row is reported as superseded and changes nothing.
+- **Deferral on the backfill marker (R25 M4).** Intake reads only the tenant's preference-backfill marker (R15). When it is absent
+  and the notice has member recipients, intake enqueues the tenant's backfill job (job id
+  `communications.preferences-backfill#<tenantId>`: BullMQ refuses a custom id with a single colon) and throws a deferral. The
+  worker moves the job to the delayed set (1 s, doubled per deferral, at most 60 s) without counting a failed attempt; a deferral
+  never reaches a consumer's retry budget and is never dead-lettered. Staff-only notices need no marker.
+- **Tenant-wide notices (R25 m6).** A notice with no property (`propertyId` null) comes from internal producers only (today the
+  plan-limit notice to the tenant admins). Intake runs the property step against the platform default channel set (there is no
+  property whose notification types or channels apply) and expands a staff audience to the holders of tenant-wide grants only.
+  Its delivery-log rows carry a null property, so no property's log lists them; the in-app centre shows them to their recipients.

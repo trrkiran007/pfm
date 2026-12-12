@@ -4,12 +4,21 @@
 import { DOMAIN_EVENTS_QUEUE, EventEnvelopeSchema, type EventEnvelope } from '@propsquare/contracts';
 import { hasEndedFailed, recordDeadLetter, type AlertSink, type Pool } from '@propsquare/platform';
 import type { IdGenerator } from '@propsquare/shared-kernel';
-import type { EventDispatcher, ExhaustedDelivery } from './dispatcher';
+import { DeliveryDeferred, type EventDispatcher, type ExhaustedDelivery } from './dispatcher';
 
 /** The job as the processor reads it: its payload and the attempt the queue started (BullMQ attemptsStarted). */
 export interface EventJob {
   readonly data: unknown;
   readonly attemptsStarted: number;
+  /** R25 M4: how many of the starts were deferrals (they are not attempts of any consumer's budget). */
+  readonly deferrals?: number;
+  /** R25 M4: makes the job wait `delayMs` and come back without counting a failed attempt (BullMQ moveToDelayed). */
+  defer?(delayMs: number): Promise<void>;
+}
+
+/** R25 M4: the wait after the n-th deferral (from 0): 1 s doubled per deferral, at most a minute. */
+export function deferDelayMs(deferrals: number): number {
+  return Math.min(60_000, 1_000 * 2 ** Math.max(0, deferrals));
 }
 
 export interface EventProcessorDeps {
@@ -39,7 +48,14 @@ export function eventProcessor(deps: EventProcessorDeps): (job: EventJob) => Pro
         tenantId: event.tenantId,
         propertyId: event.propertyId,
       });
-    await deps.dispatcher.deliver(event, job.attemptsStarted, deps.onExhausted);
+    const deferrals = job.deferrals ?? 0;
+    try {
+      await deps.dispatcher.deliver(event, job.attemptsStarted - deferrals, deps.onExhausted);
+    } catch (error) {
+      // R25 M4: a deferral waits (and is not dead-lettered); every other failure is retried by the queue as before.
+      if (error instanceof DeliveryDeferred && job.defer) await job.defer(deferDelayMs(deferrals));
+      throw error;
+    }
   };
 }
 

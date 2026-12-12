@@ -3,6 +3,7 @@ import {
   DISPATCH_LEASE_MS,
   MAX_SEND_ATTEMPTS,
   MessageStatuses,
+  PROVIDER_TIMEOUT_MS,
   RETRY_BASE_DELAY_MS,
   afterFailedAttempt,
   candidateChannels,
@@ -12,6 +13,7 @@ import {
   messageMachine,
   messageStatusRank,
   retryDelayMs,
+  sendDeadline,
   type MessageStatus,
 } from './index';
 
@@ -169,8 +171,7 @@ describe('ADR-0018 intake candidate channels (a non-null channel restricts; null
 });
 
 describe('R25 M2 the provider wait deadline (ADR-0018 lease)', () => {
-  it('R25 M2 / BR-COM-02: a send may wait for the provider limiter only until the lease minus the provider timeout', async () => {
-    const { sendDeadline, PROVIDER_TIMEOUT_MS } = await import('./index');
+  it('R25 M2 / BR-COM-02: a send may wait for the provider limiter only until the lease minus the provider timeout', () => {
     const now = new Date('2026-12-12T05:00:00.000Z');
     expect(sendDeadline(now).getTime()).toBe(leaseUntil(now).getTime() - PROVIDER_TIMEOUT_MS);
     // A provider call started at the deadline still ends (timeout) before the lease expires, so no second dispatcher overlaps.

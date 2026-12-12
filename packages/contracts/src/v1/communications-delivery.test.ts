@@ -134,7 +134,7 @@ describe('R24 / OQ-368 and R25 m3 delivery documentation (I7 slice 3 fix pass)',
   });
 
   it('R25 m3: a copy’s deliveryOutcome `sent` is documented as handed to Communications, not as delivered', () => {
-    const doc = generateOpenApiDocument() as unknown as {
+    const doc = generateOpenApiDocument('0.0.0-test') as unknown as {
       components: { schemas: Record<string, { properties: Record<string, { description?: string }> }> };
     };
     expect(doc.components.schemas.ReceiptReprint!.properties.deliveryOutcome!.description).toMatch(

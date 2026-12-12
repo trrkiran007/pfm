@@ -57,7 +57,8 @@ import {
   type StatementPdfRenderer,
 } from '@propsquare/application-receivables';
 import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
-import type { Pool } from '@propsquare/platform';
+import { backfillJobIdOf, PREFERENCE_BACKFILL_JOB } from '../communications/jobs';
+import type { Pool, ScheduleQueue } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import {
   BookingNotifier,
@@ -114,6 +115,11 @@ export interface WorkerDeps {
    * longer take a notification port: they write a notice request into their own outbox (OQ-342).
    */
   readonly messaging?: { readonly email: EmailChannel; readonly whatsapp: WhatsAppChannel };
+  /**
+   * R25 M4: the schedule queue a deferred intake asks for its tenant's preference backfill on (main.ts binds the scheduler's
+   * BullMQ queue). Without it (tests that need no queue) the backfill runs in the asking intake before it defers.
+   */
+  readonly backfillQueue?: ScheduleQueue;
   /** Tests only: the published queries of other contexts that delivery reads, faked at their boundary. */
   readonly deliveryQueries?: Partial<
     Pick<
@@ -495,7 +501,22 @@ function deliveryDepsOf(
     },
     email: deps.messaging?.email ?? new NotConfiguredEmailChannel(),
     whatsapp: deps.messaging?.whatsapp ?? new NotConfiguredWhatsAppChannel(),
-    backfill: c.backfill,
+    // R25 M4: intake reads only the marker; a missing marker asks for the tenant's backfill job (one per tenant) and defers.
+    backfill: {
+      isDone: (t) => c.backfill.isDone(t),
+      schedule: async (t) => {
+        if (!deps.backfillQueue) {
+          await c.backfill.run(t);
+          return;
+        }
+        await deps.backfillQueue.add(
+          PREFERENCE_BACKFILL_JOB,
+          { slot: deps.clock.now().toISOString(), tenantId: t },
+          backfillJobIdOf(t),
+          { attempts: 5 },
+        );
+      },
+    },
     monitor: c.settings.monitor,
     webBaseUrl: deps.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
   };

@@ -4,6 +4,14 @@ import type { ScheduledJobDefinition, TenantIdJobDefinition } from '@propsquare/
 /** R15 (OQ-360): the scheduled job name of the one-shot preference backfill. */
 export const PREFERENCE_BACKFILL_JOB = 'communications.preferences-backfill';
 
+/**
+ * R25 M4: the job id of the backfill a deferred intake asks for: one per tenant, so concurrent intakes enqueue it once while it is
+ * retained. BullMQ refuses a custom id with a single colon, so `#` separates the tenant as in the scheduler's jobIdOf.
+ */
+export function backfillJobIdOf(tenantId: string): string {
+  return `${PREFERENCE_BACKFILL_JOB}#${tenantId}`;
+}
+
 /** Once a day: the first slot after a deploy runs it; once a tenant is marked done, a later slot reads nothing for it. */
 const BACKFILL_EVERY_MS = 24 * 3_600_000;
 

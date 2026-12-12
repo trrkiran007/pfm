@@ -2,6 +2,7 @@
 import { DOMAIN_EVENTS_QUEUE, RENDER_QUEUE, type EventEnvelope, type RenderRequest } from '@propsquare/contracts';
 import {
   BullMqEventPublisher,
+  BullMqScheduleQueue,
   createLogger,
   createPool,
   initTelemetry,
@@ -22,7 +23,7 @@ import {
   PgReceiptTokenRenderReader,
   ReceiptTokenVault,
 } from '@propsquare/infrastructure-receivables';
-import { Queue, Worker } from 'bullmq';
+import { DelayedError, Queue, Worker } from 'bullmq';
 import { communicationsScheduledJobs } from './communications/jobs';
 import { buildDispatcher, communicationsWorkerPorts, renderServicesOf, type WorkerDeps } from './composition/build';
 import { assertVerificationLinkFitsQr } from './render/qr';
@@ -165,8 +166,12 @@ async function main(): Promise<void> {
     receivablesKek,
   });
   const onlinePayments = onlinePaymentSystem(onlineDeps, receivablesKek, gatewayChoice, logger, alerts);
+  const connection = redisConnectionFromUrl(env.REDIS_URL);
+  // R25 M4: a deferred intake asks for its tenant's preference backfill on the scheduler's queue (one job id per tenant).
+  const backfillQueue = new BullMqScheduleQueue(connection);
   const composition: WorkerDeps = {
     pool: appPool,
+    backfillQueue,
     kek,
     ids: new UuidV7Generator(),
     clock: new SystemClock(),
@@ -188,7 +193,6 @@ async function main(): Promise<void> {
   };
   const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
-  const connection = redisConnectionFromUrl(env.REDIS_URL);
   // m4 / BR-COM-04 / slice 7 prep: the job of an event gets the largest retry budget of its consumers; each consumer keeps its own.
   const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, {
     attemptsFor: (type) => dispatcher.attemptsFor(type),
@@ -224,25 +228,44 @@ async function main(): Promise<void> {
   );
   renderWorker.on('failed', renderDeadLetterOnFailed({ systemPool, ids, alerts }));
   // Each consumer keeps its own retry budget; an exhausted consumer is dead-lettered alone (BR-COM-04, ADR-0006).
+  const processEvent = eventProcessor({
+    dispatcher,
+    onExhausted: async (exhausted) => {
+      logger.error(
+        {
+          eventId: exhausted.event.id,
+          type: exhausted.event.type,
+          consumer: exhausted.consumer,
+          attempts: exhausted.attempts,
+        },
+        'consumer exhausted its retries',
+      );
+      await recordExhausted(exhausted);
+    },
+    // I5 slice 9 fix (C9): an event no consumer here handles is logged (ids and type), never acknowledged without a trace.
+    onUnrouted: (e) => logger.info(e, 'event has no consumer in this worker'),
+  });
   const worker = new Worker<EventEnvelope>(
     DOMAIN_EVENTS_QUEUE,
-    eventProcessor({
-      dispatcher,
-      onExhausted: async (exhausted) => {
-        logger.error(
-          {
-            eventId: exhausted.event.id,
-            type: exhausted.event.type,
-            consumer: exhausted.consumer,
-            attempts: exhausted.attempts,
-          },
-          'consumer exhausted its retries',
-        );
-        await recordExhausted(exhausted);
-      },
-      // I5 slice 9 fix (C9): an event no consumer here handles is logged (ids and type), never acknowledged without a trace.
-      onUnrouted: (e) => logger.info(e, 'event has no consumer in this worker'),
-    }),
+    async (job, token) => {
+      // R25 M4: the deferrals already made ride in the job data (the envelope parse ignores the extra key).
+      const deferrals = Number((job.data as { deferrals?: unknown }).deferrals ?? 0) || 0;
+      let deferred = false;
+      await processEvent({
+        data: job.data,
+        attemptsStarted: job.attemptsStarted,
+        deferrals,
+        defer: async (delayMs) => {
+          await job.updateData({ ...job.data, deferrals: deferrals + 1 } as EventEnvelope);
+          await job.moveToDelayed(Date.now() + delayMs, token);
+          deferred = true;
+        },
+      }).catch((error: unknown) => {
+        // A deferred job waits in the delayed set: BullMQ counts no failed attempt and runs no 'failed' hook (no dead letter).
+        if (deferred) throw new DelayedError();
+        throw error;
+      });
+    },
     { connection, concurrency: 8 },
   );
   // ADR-0006 scheduled jobs: ticks on the system clock; the job ids make each slot run once across replicas.
@@ -332,6 +355,7 @@ async function main(): Promise<void> {
     clearInterval(partitionTimer);
     await stopRelay();
     await scheduler.stop();
+    await backfillQueue.close();
     // BIL-07: the headless browser is closed with the workers, so the process does not exit with Chromium running.
     await stopDocumentWorkers({ worker, renderWorker, renderQueue, publisher, documents });
     await systemPool.end();
