@@ -4630,7 +4630,7 @@ export interface paths {
     };
     /**
      * The property's delivery log, newest first (staff)
-     * @description COM-07 (I7 slice 3). One row per external message (email, WhatsApp): status, attempts, the masked destination of the accepted attempt, the provider's id and a failure or cancel code; never an address, number or message text. Filters: `status`, `channel`, `notificationType`, `memberId`, `unitId`, `from` (inclusive) and `to` (exclusive). Staff with the messaging read (tenant admin, property manager, accountant, front desk, auditor); a consumer is 403 FORBIDDEN; another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
+     * @description COM-07 (I7 slice 3). One row per external message (email, WhatsApp): status, attempts, the masked destination of the accepted attempt, the provider's id and a failure or cancel code; never an address, number or message text. Filters: `status`, `channel`, `notificationType`, `memberId`, `unitId`, `from` (inclusive) and `to` (exclusive). Staff with notification_message read (tenant admin, property manager, accountant, front desk, auditor; R24 / OQ-368); a consumer is 403 FORBIDDEN; the list holds this property's messages only (R25 m2); another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
      *
      *     Requirements: COM-07, COM-01, BR-ACC-01, API-08
      */
@@ -4652,7 +4652,7 @@ export interface paths {
     };
     /**
      * One message of the delivery log with its status history (staff)
-     * @description COM-07 (I7 slice 3). The message and its append-only status history (from, to, code, instant). A message of another property or tenant is 404 NOT_FOUND (logged). Same permissions as the list.
+     * @description COM-07 (I7 slice 3). The message and its append-only status history (from, to, code, instant). A message of another property or tenant is 404 NOT_FOUND (logged under notification_message:read). Same permissions as the list: notification_message read (R24 / OQ-368).
      *
      *     Requirements: COM-07, BR-ACC-01, API-08
      */
@@ -9429,7 +9429,10 @@ export interface components {
       kind: 'print' | 'resend';
       /** @enum {string} */
       state: 'requested' | 'rendered';
-      /** @enum {string|null} */
+      /**
+       * @description RCT-07 re-send: `sent` means the copy was handed to Communications (a notice request written in the same transaction), not that a provider delivered it; Communications decides the channels and its delivery log shows the outcome (R25 m3). `skipped_no_channel` and `no_recipient` mean no request was written; null until rendered or for a print.
+       * @enum {string|null}
+       */
       deliveryOutcome: 'sent' | 'skipped_no_channel' | 'no_recipient' | null;
       /** Format: date-time */
       requestedAt: string;

@@ -207,7 +207,7 @@ describe('E2E-02 amounts (BR-MNY-02): independent of the server', () => {
 
   it('E2E-02 notify: one invoice-issued notice per billed member (200), none duplicated by the re-runs', async () => {
     // R25 M1 (A15): through the real Communications intake and dispatch; per billed member one email sent and one titled in-app item.
-    const pipeline = communicationsPipeline(h);
+    const pipeline = sharedPipeline();
     await pipeline.run(seed.tenantId);
     const per = await pipeline.perMember(seed.tenantId, green, 'receivables.invoice.issued');
     expect(per).toHaveLength(200);
@@ -241,9 +241,14 @@ describe('E2E-02 membership run: Meadows Club', () => {
   });
 });
 
+/** R25 M1: one Communications pipeline for the journey (its fake email provider sees every send of the file). */
+let pipelineOfJourney: ReturnType<typeof communicationsPipeline> | undefined;
+const sharedPipeline = () => (pipelineOfJourney ??= communicationsPipeline(h));
+
 describe('E2E-02 notify through Communications (I7 slice 3, COM-01, BR-COM-01, BR-COM-02)', () => {
   it('E2E-02 / COM-01 / BR-COM-02: the 200 invoice-issued requests reach each billed member once: 200 emails sent and 200 in-app items, none duplicated by the re-runs', async () => {
-    const pipeline = communicationsPipeline(h);
+    // The pipeline the notify test above already ran (one fake provider per journey, so its sends are all counted here).
+    const pipeline = sharedPipeline();
     await pipeline.run(seed.tenantId);
     await pipeline.run(seed.tenantId); // a second relay pass (redelivery) adds nothing
     const msgs = await sql<{ id: string; recipient_id: string; channel: string; status: string }>(

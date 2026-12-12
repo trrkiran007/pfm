@@ -270,7 +270,10 @@ export const ReceiptReprintView = z
     receiptId: UuidV7Schema,
     kind: z.enum(['print', 'resend']),
     state: z.enum(['requested', 'rendered']),
-    deliveryOutcome: z.enum(['sent', 'skipped_no_channel', 'no_recipient']).nullable(),
+    deliveryOutcome: z.enum(['sent', 'skipped_no_channel', 'no_recipient']).nullable().openapi({
+      description:
+        'RCT-07 re-send: `sent` means the copy was handed to Communications (a notice request written in the same transaction), not that a provider delivered it; Communications decides the channels and its delivery log shows the outcome (R25 m3). `skipped_no_channel` and `no_recipient` mean no request was written; null until rendered or for a print.',
+    }),
     requestedAt: z.string().datetime(),
     renderedAt: z.string().datetime().nullable(),
     renderedReceiptVersion: z.number().int().min(1).nullable().openapi({

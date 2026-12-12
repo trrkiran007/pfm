@@ -8,7 +8,6 @@ import type {
   CatalogueService,
   SlotService,
 } from '@propsquare/application-bookings';
-import type { NotificationPort } from '@propsquare/application-kernel';
 import type {
   ChannelSettingsService,
   DeliveryLogService,
@@ -150,8 +149,6 @@ export interface AppServices {
     /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
     readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
   };
-  /** OQ-12 notification port; bound to the fake adapter until the I7 channels exist. */
-  readonly notifications: NotificationPort;
   /** I7 slice 1 (COM-05, COM-15): notification templates and the platform's WhatsApp template mappings. */
   readonly communications: {
     readonly templates: TemplateService;

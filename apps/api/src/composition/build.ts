@@ -50,7 +50,6 @@ import {
 import { PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
 import {
   createPool,
-  FakeNotificationPort,
   FakeUploadSigner,
   InMemoryRateLimiter,
   LoggingAlertSink,
@@ -62,7 +61,6 @@ import {
   type Pool,
   type RateLimiter,
 } from '@propsquare/platform';
-import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Clock, LocalDate } from '@propsquare/shared-kernel';
 import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
 import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
@@ -179,8 +177,6 @@ export interface BuildOptions {
   readonly pool?: Pool;
   /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
   readonly rateLimiter?: RateLimiter;
-  /** OQ-12: tests may inject a recording notification port; production binds the fake until I7. */
-  readonly notifications?: NotificationPort;
   /**
    * I5 slice 4 (OQ-101; fix m14): tests may inject the gateway; otherwise PAYMENT_GATEWAY chooses it (the fake by default in
    * development and test; razorpay elsewhere, fake refused there).
@@ -236,8 +232,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     });
   const ids = new UuidV7Generator();
   const clock = opts.clock ?? new SystemClock();
-  // OQ-12: the notification port is bound here; the fake records deliveries until the I7 channels exist.
-  const notifications = opts.notifications ?? new FakeNotificationPort(ids);
   const kek = parseKek(secret(env, 'AUDIT_KEK', env.AUDIT_KEK, DEV_KEK));
   const auditDeps = { kek, ids, clock };
 
@@ -836,7 +830,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       receivables,
       // I6 slice 1 (OQ-208): Receivables' published booking-charge query as Bookings sees it (integration tests read it).
       bookingCharges,
-      notifications,
       communications,
     },
     pool,
