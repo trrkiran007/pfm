@@ -33,6 +33,8 @@ import {
   type SendAttemptResult,
   type StoredTemplate,
   type StoredWhatsAppMapping,
+  CallbackProcessor,
+  type StoredProviderCallback,
 } from './index';
 
 /**
@@ -112,6 +114,9 @@ interface World {
   deadlines: (Date | undefined)[];
   /** R25 m4: the status moves the store refused because the row was no longer in the `from` state. */
   refusedMoves: string[];
+  /** I7 slice 4 (ADR-0018): the stored provider callbacks (matched or not) and the unmatched re-matches asked for. */
+  callbacks: (StoredProviderCallback & { tenantId: string | null })[];
+  rematches: string[];
 }
 
 let w: World;
@@ -281,6 +286,31 @@ function txOf(tenantId: string): CommunicationsDeliveryTx {
       },
       events: async (ids) => new Map(ids.map((id) => [id, mine(w.events).filter((e) => e.messageId === id)] as const)),
       appendEvent: async (e) => void w.events.push({ ...e, tenantId }),
+    },
+    // I7 slice 4 (ADR-0018): the callbacks of this tenant; an unmatched one (tenant null) is re-matched by provider message id.
+    callbacks: {
+      insert: async (row) => {
+        if (w.callbacks.some((c) => c.provider === row.provider && c.eventKey === row.eventKey)) return false;
+        w.callbacks.push({ ...row, tenantId, processedAt: null, outcome: null });
+        return true;
+      },
+      lock: async (id) => w.callbacks.find((c) => c.id === id && c.tenantId === tenantId) ?? null,
+      pendingOf: async (messageId) =>
+        w.callbacks.filter((c) => c.tenantId === tenantId && c.messageId === messageId && c.processedAt === null),
+      markProcessed: async (id, outcome, at) => {
+        const c = w.callbacks.find((x) => x.id === id && x.tenantId === tenantId);
+        if (c) Object.assign(c, { outcome, processedAt: at });
+      },
+      matchUnmatched: async (provider, providerMessageId, messageId) => {
+        w.rematches.push(`${provider}:${providerMessageId}:${messageId}`);
+        const m = msg(messageId);
+        if (!m || m.providerMessageId !== providerMessageId) return [];
+        const found = w.callbacks.filter(
+          (c) => c.tenantId === null && c.provider === provider && c.providerMessageId === providerMessageId,
+        );
+        for (const c of found) Object.assign(c, { tenantId, messageId, propertyId: m.propertyId });
+        return found.map((c) => c.id);
+      },
     },
     inApp: {
       insert: async (row) => {
@@ -512,6 +542,8 @@ beforeEach(() => {
     reads: [],
     deadlines: [],
     refusedMoves: [],
+    callbacks: [],
+    rematches: [],
   };
 });
 
@@ -1513,5 +1545,222 @@ describe('R22 / OQ-369 the account label facts', () => {
     expect(club?.facts).toMatchObject({ unitCode: null, memberNumber: 'MC-0007' });
     expect(noticeMergeValues({ invoiceId: CLUB_INVOICE }, club!.facts)['account.label']).toBe('MC-0007');
     expect(noticeMergeValues({ invoiceId: INVOICE }, flat!.facts)['account.label']).toBe('A-101');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 4 (COM-07, COM-15, ADR-0018 "Webhooks", OQ-371): provider callbacks applied to messages; the R26 backfill-wait alert.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+const HASH64 = 'c'.repeat(64);
+
+/** A queued email message of the invoice notice (intake), and its id. */
+async function queuedEmail(eventId = EVENT): Promise<string> {
+  await new IntakeService(deps()).handle(invoiceRequest({ idempotencyKey: eventId }, eventId));
+  return w.messages.find((m) => m.sourceEventId === eventId && m.channel === 'email')!.id;
+}
+
+async function sentEmail(eventId = EVENT): Promise<string> {
+  const id = await queuedEmail(eventId);
+  await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+  return id;
+}
+
+let cbSeq = 0;
+/** A callback stored as the webhook stores it: matched to `messageId` under TENANT, or unmatched (tenant null). */
+function storeCallback(
+  over: Partial<StoredProviderCallback> & { status: StoredProviderCallback['status'] },
+  tenantId: string | null = TENANT,
+): string {
+  const id = ID(9000 + ++cbSeq);
+  w.callbacks.push({
+    id,
+    tenantId,
+    propertyId: tenantId ? PROPERTY : null,
+    provider: 'ses',
+    eventKey: `id:evt-${cbSeq}`,
+    messageId: null,
+    clientReference: null,
+    providerMessageId: null,
+    errorCode: null,
+    providerAt: null,
+    bodyHash: HASH64,
+    receivedAt: w.now,
+    processedAt: null,
+    outcome: null,
+    ...over,
+  });
+  return id;
+}
+
+const process = (callbackId: string, tenantId = TENANT, eventId = ID(9500 + ++cbSeq)) =>
+  new CallbackProcessor(deps()).process({ eventId, tenantId, propertyId: PROPERTY, callbackId });
+
+const movesOf = (messageId: string) =>
+  w.events.filter((e) => e.messageId === messageId).map((e) => `${e.fromStatus}->${e.toStatus}`);
+
+describe('COM-07 / ADR-0018 a stored callback applied to its message (the worker consumer)', () => {
+  it('COM-07: delivered on a sent message moves it to delivered with one message_event; the callback is processed', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'delivered' });
+    expect(await process(cb)).toEqual({ outcome: 'applied', status: 'delivered' });
+    expect(w.messages.find((m) => m.id === id)?.status).toBe('delivered');
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered']);
+    expect(w.callbacks.find((c) => c.id === cb)).toMatchObject({ outcome: 'applied', processedAt: w.now });
+  });
+
+  it('ADR-0018: duplicate and out-of-order callbacks end at the highest rank with one message_event per transition', async () => {
+    const id = await sentEmail();
+    const list = (['read', 'delivered', 'sent', 'delivered', 'read', 'sent'] as const).map((status) =>
+      storeCallback({ messageId: id, status }),
+    );
+    const outcomes = [];
+    for (const cb of list) outcomes.push((await process(cb)).outcome);
+    expect(w.messages.find((m) => m.id === id)?.status).toBe('read');
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered', 'delivered->read']);
+    expect(outcomes).toEqual(['applied', 'unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']);
+  });
+
+  it('BR-COM-04 / COM-07: a permanent bounce fails a sent message with its code (counted for the failure-rate alert)', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'failed', errorCode: 'ses_bounce_permanent' });
+    expect(await process(cb)).toEqual({ outcome: 'applied', status: 'failed' });
+    expect(w.messages.find((m) => m.id === id)).toMatchObject({
+      status: 'failed',
+      failureCode: 'ses_bounce_permanent',
+    });
+    expect(w.events.at(-1)).toMatchObject({ fromStatus: 'sent', toStatus: 'failed', code: 'ses_bounce_permanent' });
+    expect(w.monitor).toContainEqual({
+      metric: 'notification_message',
+      attrs: { tenantId: TENANT, channel: 'email', status: 'failed' },
+    });
+  });
+
+  it('ADR-0018: a late callback (delivered, then sent) changes nothing and writes no event', async () => {
+    const id = await sentEmail();
+    await process(storeCallback({ messageId: id, status: 'delivered' }));
+    const before = w.events.length;
+    expect(await process(storeCallback({ messageId: id, status: 'sent' }))).toEqual({
+      outcome: 'unchanged',
+      status: 'delivered',
+    });
+    expect(w.events).toHaveLength(before);
+  });
+
+  it('COM-07: a complaint is recorded on the callback only; the message keeps its status', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'complaint', errorCode: 'ses_complaint' });
+    expect(await process(cb)).toEqual({ outcome: 'recorded', status: 'sent' });
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent']);
+  });
+
+  it('ADR-0018: a callback for a message still queued waits (unprocessed, no event)', async () => {
+    const id = await queuedEmail();
+    const cb = storeCallback({ messageId: id, status: 'delivered' });
+    expect(await process(cb)).toEqual({ outcome: 'waiting', status: 'queued' });
+    expect(w.callbacks.find((c) => c.id === cb)).toMatchObject({ processedAt: null, outcome: null });
+    expect(movesOf(id)).toEqual(['null->queued']);
+  });
+
+  it('NFR-08: a job naming another tenant finds no callback and touches nothing (tenant B never sees tenant A rows)', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'delivered' });
+    expect(await process(cb, OTHER_TENANT)).toEqual({ outcome: 'missing', status: null });
+    expect(w.messages.find((m) => m.id === id)?.status).toBe('sent');
+    expect(w.callbacks.find((c) => c.id === cb)?.processedAt).toBeNull();
+  });
+
+  it('ADR-0006: a redelivered job is a duplicate (inbox); the callback is applied once', async () => {
+    const id = await sentEmail();
+    const cb = storeCallback({ messageId: id, status: 'delivered' });
+    const eventId = ID(9999);
+    expect((await process(cb, TENANT, eventId)).outcome).toBe('applied');
+    expect(await process(cb, TENANT, eventId)).toEqual({ outcome: 'duplicate', status: null });
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered']);
+  });
+});
+
+describe('ADR-0018 dispatch transaction 2 applies the callbacks that waited and re-matches the unmatched ones', () => {
+  it('ADR-0018: a delivered that arrived while queued is applied right after sent, as sent -> delivered (never queued -> delivered)', async () => {
+    const id = await queuedEmail();
+    const cb = storeCallback({ messageId: id, status: 'delivered' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    expect(w.messages.find((m) => m.id === id)?.status).toBe('delivered');
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered']);
+    expect(w.callbacks.find((c) => c.id === cb)).toMatchObject({ outcome: 'applied' });
+    // BR-COM-06: the accepted send is still metered once by transaction 2.
+    expect([...w.usage.values()]).toEqual([1]);
+  });
+
+  it('ADR-0018: an unmatched callback of the provider id transaction 2 records is re-matched there and applied', async () => {
+    const id = await queuedEmail();
+    // The fake provider answers prov-1 for the first send; its delivered callback came before we knew the id.
+    const cb = storeCallback({ status: 'delivered', providerMessageId: 'prov-1' }, null);
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    expect(w.rematches).toEqual([`ses:prov-1:${id}`]);
+    expect(w.callbacks.find((c) => c.id === cb)).toMatchObject({ tenantId: TENANT, messageId: id, outcome: 'applied' });
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered']);
+  });
+
+  it('ADR-0018: waiting read and delivered are applied in rank order: one event per step, final read', async () => {
+    const id = await queuedEmail();
+    storeCallback({ messageId: id, status: 'read' });
+    storeCallback({ messageId: id, status: 'delivered' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->delivered', 'delivered->read']);
+  });
+
+  it('ADR-0018: a failure reported while queued is applied after sent as sent -> failed; the send was accepted and metered', async () => {
+    const id = await queuedEmail();
+    storeCallback({ messageId: id, status: 'failed', errorCode: 'ses_bounce_permanent' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    expect(w.messages.find((m) => m.id === id)).toMatchObject({
+      status: 'failed',
+      failureCode: 'ses_bounce_permanent',
+    });
+    expect(movesOf(id)).toEqual(['null->queued', 'queued->sent', 'sent->failed']);
+    expect([...w.usage.values()]).toEqual([1]);
+  });
+
+  it('ADR-0018: a failed send re-matches nothing and leaves waiting callbacks alone', async () => {
+    const id = await queuedEmail();
+    const cb = storeCallback({ messageId: id, status: 'delivered' });
+    w.nextResult.push({ ok: false, failure: 'permanent', code: 'invalid_address' });
+    await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: id });
+    expect(w.rematches).toEqual([]);
+    expect(w.callbacks.find((c) => c.id === cb)?.processedAt).toBeNull();
+    expect(w.messages.find((m) => m.id === id)?.status).toBe('failed');
+  });
+});
+
+describe('R26 / OQ-371 notices that wait on the preference backfill raise an ops alert past the stored threshold', () => {
+  const deferred = (occurredAt: Date | undefined, minutes?: number) =>
+    new IntakeService({
+      ...deps(),
+      ...(minutes !== undefined
+        ? { opsSettings: { get: async () => ({ unmatchedGraceMinutes: 15, backfillWaitAlertMinutes: minutes }) } }
+        : {}),
+    })
+      .handle({ ...invoiceRequest(), ...(occurredAt ? { occurredAt } : {}) })
+      .catch((e: unknown) => e);
+
+  it('OQ-371: a notice requested more than 30 minutes ago (the default) alerts notification_backfill_wait with the tenant id only', async () => {
+    w.backfillDone.clear();
+    const err = await deferred(new Date(T0.getTime() - 31 * 60_000));
+    expect(isDeferredDelivery(err)).toBe(true);
+    expect(w.alertsRaised).toEqual([{ name: 'notification_backfill_wait', attrs: { tenantId: TENANT } }]);
+  });
+
+  it('OQ-371: within the threshold, or with no request instant, no alert (still deferred, never dead-lettered)', async () => {
+    w.backfillDone.clear();
+    expect(isDeferredDelivery(await deferred(new Date(T0.getTime() - 30 * 60_000)))).toBe(true);
+    expect(isDeferredDelivery(await deferred(undefined))).toBe(true);
+    expect(w.alertsRaised).toEqual([]);
+  });
+
+  it('OQ-371: the threshold is the stored setting (5 minutes here)', async () => {
+    w.backfillDone.clear();
+    await deferred(new Date(T0.getTime() - 6 * 60_000), 5);
+    expect(w.alertsRaised.map((a) => a.name)).toEqual(['notification_backfill_wait']);
   });
 });
