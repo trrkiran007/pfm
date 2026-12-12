@@ -11,14 +11,18 @@ import {
   PgCallbackScopeResolver,
   PgCommunicationsDeliveryUnitOfWork,
   PgCommunicationsOpsSettings,
-  PgUnmatchedCallbackStore,
 } from '@propsquare/infrastructure-communications';
-import { UuidV7Generator, type ScheduledJobPayload, type ScheduleQueue } from '@propsquare/platform';
+import { UuidV7Generator, type ScheduleQueue } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 import { createHash, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildDispatcher, communicationsWorkerPorts, type WorkerDeps } from '../src/composition/build';
-import { backfillJobIdOf, communicationsScheduledJobs, WEBHOOK_UNMATCHED_CHECK_JOB } from '../src/communications/jobs';
+import {
+  backfillJobIdOf,
+  CALLBACK_PURGE_JOB,
+  communicationsScheduledJobs,
+  WEBHOOK_UNMATCHED_CHECK_JOB,
+} from '../src/communications/jobs';
 import { seedTenant } from './support/bookings';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import { workerDeps } from './support/deps';
@@ -88,6 +92,8 @@ const boundary = {
 function harness(backfillQueue?: ScheduleQueue) {
   const deps: WorkerDeps = {
     ...workerDeps(db, kek),
+    // R28 M1 / R29 nit: the platform jobs (re-match, alert, purge) call their definer functions as ps_system.
+    systemPool: db.systemPool,
     clock,
     messaging: { email: new FakeEmailChannel(), whatsapp: new FakeWhatsAppChannel() },
     deliveryQueries: boundary,
@@ -147,9 +153,8 @@ function webhook(reading: WebhookReading) {
     clock,
     reader: { enabled: () => true, read: async () => reading },
     scopes: new PgCallbackScopeResolver(db.appPool),
-    unmatched: new PgUnmatchedCallbackStore(db.appPool),
     subscriptions: { confirm: async () => true },
-    limiter: { hit: async () => ({ allowed: true }) },
+    limiter: { hit: async () => ({ allowed: true }), peek: async () => ({ allowed: true }) },
     monitor: { count: () => undefined, alert: (name, attrs) => void alerts.push({ name, attrs: { ...attrs } }) },
     settings: new PgCommunicationsOpsSettings(db.appPool),
   });
@@ -287,9 +292,7 @@ describe('ADR-0018 the unmatched-callback check runs as a platform job', () => {
 describe('R26 / OQ-371 the deferred intake and the backfill job', () => {
   it('R26: a deferred intake asks the queue to replace a failed backfill job of the tenant, and alerts past 30 minutes of waiting', async () => {
     const calls: string[] = [];
-    const queue: ScheduleQueue & {
-      addReplacingFailed(n: string, p: ScheduledJobPayload, id: string, o?: { attempts?: number }): Promise<void>;
-    } = {
+    const queue: ScheduleQueue = {
       add: async (_n, _p, jobId) => void calls.push(`add:${jobId}`),
       addReplacingFailed: async (_n, _p, jobId) => void calls.push(`replace:${jobId}`),
     };
@@ -306,7 +309,7 @@ describe('R26 / OQ-371 the deferred intake and the backfill job', () => {
   });
 
   it('R26: the event handler hands the envelope instant to intake (so the alert needs no clock of the producer)', async () => {
-    const h = harness({ add: async () => undefined });
+    const h = harness({ add: async () => undefined, addReplacingFailed: async () => undefined });
     const tenant = await seedTenant(db);
     alerts.length = 0;
     const r = request(tenant, ids.next());
@@ -322,5 +325,91 @@ describe('R26 / OQ-371 the deferred intake and the backfill job', () => {
     };
     await expect(h.dispatcher.deliver(event, 1, async () => undefined)).rejects.toBeDefined();
     expect(alerts.map((a) => a.name)).toContain('notification_backfill_wait');
+  });
+});
+
+describe('R28 M1 the platform job re-matches before it alerts (worker composition on ps_system)', () => {
+  it('ADR-0018: a callback left unmatched for a provider id a message now carries is re-matched, applied by the consumer, never alerted', async () => {
+    const h = harness();
+    await db.superPool.query(
+      `UPDATE communications.provider_callback SET alerted_at = now() WHERE tenant_id IS NULL AND alerted_at IS NULL`,
+    );
+    const tenant = await backfilledTenant();
+    const property = ids.next();
+    const id = await sentEmail(h, tenant, property);
+    const [m] = (
+      await db.superPool.query<{ provider_message_id: string }>(
+        `SELECT provider_message_id FROM communications.message WHERE id = $1`,
+        [id],
+      )
+    ).rows;
+    await webhook({
+      valid: true,
+      kind: 'callbacks',
+      bodyHash: 'b'.repeat(64),
+      callbacks: [
+        {
+          provider: 'ses',
+          providerEventId: ids.next(),
+          clientReference: null,
+          providerMessageId: m!.provider_message_id,
+          status: 'delivered',
+          errorCode: null,
+          providerAt: now,
+        },
+      ],
+    }).receive('ses', { rawBody: Buffer.from('y'), headers: {} }, { requestId: 'r', ip: null, userAgent: null });
+    // As if it slipped past the lock: back to unmatched (the owner may, in a test only).
+    await db.superPool.query(
+      `UPDATE communications.provider_callback SET tenant_id = NULL, property_id = NULL, message_id = NULL, matched_at = NULL
+        WHERE provider_message_id = $1`,
+      [m!.provider_message_id],
+    );
+    await db.superPool.query(`DELETE FROM communications.outbox_event WHERE tenant_id = $1 AND type = $2`, [
+      tenant,
+      'communications.provider-callback.received.v1',
+    ]);
+    const job = communicationsScheduledJobs({
+      backfill: h.ports.backfill,
+      callbacks: { unmatched: h.ports.unmatchedCheck, purge: h.ports.callbackPurge },
+    }).find((j) => j.name === WEBHOOK_UNMATCHED_CHECK_JOB);
+    if (!job || job.kind !== 'system') throw new Error('shape');
+    alerts.length = 0;
+    now = new Date(now.getTime() + 16 * 60_000);
+    await job.run({ now, slot: now });
+    expect(alerts).toEqual([]);
+    const events = await callbackEvents(tenant);
+    expect(events).toHaveLength(1);
+    for (const e of events) await h.dispatcher.deliver(e, 1, async () => undefined);
+    expect(await statusOf(id)).toBe('delivered');
+  });
+});
+
+describe('R30 / OQ-381 the callback purge job (worker composition on ps_system, injected clock)', () => {
+  it('OQ-381: the daily job deletes unmatched callbacks alerted more than 30 days ago and keeps younger ones', async () => {
+    const h = harness();
+    const at = (days: number) => new Date(now.getTime() - days * 86_400_000);
+    const unmatched = async (alertedDaysAgo: number) => {
+      const cid = ids.next();
+      await db.superPool.query(
+        `INSERT INTO communications.provider_callback (id, provider, event_key, provider_message_id, status, body_hash, received_at, alerted_at)
+         VALUES ($1, 'ses', $2, $3, 'delivered', repeat('a', 64), $4, $4)`,
+        [cid, `id:wpurge-${cid}`, `wpurge-${cid}`, at(alertedDaysAgo)],
+      );
+      return cid;
+    };
+    const old = await unmatched(31);
+    const young = await unmatched(29);
+    const job = communicationsScheduledJobs({
+      backfill: h.ports.backfill,
+      callbacks: { unmatched: h.ports.unmatchedCheck, purge: h.ports.callbackPurge },
+    }).find((j) => j.name === CALLBACK_PURGE_JOB);
+    if (!job || job.kind !== 'system') throw new Error('shape');
+    await job.run({ now, slot: now });
+    const left = await db.superPool.query<{ id: string }>(
+      `SELECT id FROM communications.provider_callback WHERE id = ANY($1::uuid[])`,
+      [[old, young]],
+    );
+    expect(left.rows.map((r) => r.id)).toEqual([young]);
   });
 });

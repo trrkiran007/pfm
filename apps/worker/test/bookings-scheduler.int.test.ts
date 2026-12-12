@@ -293,11 +293,10 @@ describe('@isolation NFR-08 worker scheduled jobs', () => {
     const active = await seedTenant(db);
     const suspended = await seedTenant(db, 'suspended');
     const added: string[] = [];
-    const queue: ScheduleQueue = {
-      add: async (_name, payload) => {
-        if (payload.tenantId !== undefined) added.push(payload.tenantId);
-      },
+    const add: ScheduleQueue['add'] = async (_name, payload) => {
+      if (payload.tenantId !== undefined) added.push(payload.tenantId);
     };
+    const queue: ScheduleQueue = { add, addReplacingFailed: add };
     await processScheduledJob(
       { name: 'bookings.reminder-dispatch', slot: start.toISOString() },
       {

@@ -588,12 +588,12 @@ describe('R25 M4 intake defers until the tenant preference backfill is done', ()
     const jobs = new Map<string, { name: string; payload: ScheduledJobPayload }>();
     let adds = 0;
     // The schedule queue as BullMQ keeps it: a job id already present adds nothing.
-    const queue: ScheduleQueue = {
-      add: async (name, payload, jobId) => {
-        adds += 1;
-        if (!jobs.has(jobId)) jobs.set(jobId, { name, payload });
-      },
+    const add: ScheduleQueue['add'] = async (name, payload, jobId) => {
+      adds += 1;
+      if (!jobs.has(jobId)) jobs.set(jobId, { name, payload });
     };
+    // R29 m4: replacing a failed job is required of every queue; this fake holds no failed job, so it adds.
+    const queue: ScheduleQueue = { add, addReplacingFailed: add };
     const { deps } = harness(undefined, { backfillQueue: queue });
     const dispatcher = buildDispatcher(deps);
     const tenant = await seedTenant(db);

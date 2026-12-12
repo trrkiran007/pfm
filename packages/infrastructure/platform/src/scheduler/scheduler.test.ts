@@ -19,13 +19,17 @@ const T0 = new Date('2026-11-22T10:00:00.000Z');
 /** Queue fake that keeps the first job per job id, like BullMQ does while a job is retained. */
 function memoryQueue() {
   const jobs = new Map<string, { name: string; payload: ScheduledJobPayload; attempts?: number }>();
-  const queue: ScheduleQueue = {
-    async add(name, payload, jobId, opts) {
-      if (!jobs.has(jobId)) jobs.set(jobId, { name, payload, ...(opts?.attempts ? { attempts: opts.attempts } : {}) });
-    },
+  const add: ScheduleQueue['add'] = async (name, payload, jobId, opts) => {
+    if (!jobs.has(jobId)) jobs.set(jobId, { name, payload, ...(opts?.attempts ? { attempts: opts.attempts } : {}) });
   };
+  // This fake holds no failed job, so replacing a failed one is adding.
+  const queue: ScheduleQueue = { add, addReplacingFailed: add };
   return { queue, jobs };
 }
+
+/** R29 m4: every schedule queue can replace a failed job of an id (no silent fallback to add). Checked by tsc. */
+// @ts-expect-error R29 m4: a queue without addReplacingFailed is not a ScheduleQueue.
+export const queueWithoutReplace: ScheduleQueue = { add: async () => undefined };
 
 const sweep: ScheduledJobDefinition = {
   kind: 'system',

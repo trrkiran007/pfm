@@ -1,7 +1,7 @@
 import type { EventEnvelope } from '@propsquare/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { ProviderCallbackHandler, deliveryHandlers } from './delivery-handlers';
-import { WEBHOOK_UNMATCHED_CHECK_JOB, communicationsScheduledJobs } from './jobs';
+import { CALLBACK_PURGE_JOB, WEBHOOK_UNMATCHED_CHECK_JOB, communicationsScheduledJobs } from './jobs';
 
 /**
  * I7 slice 4 (COM-07, ADR-0018 "Webhooks", NFR-08): the worker's consumer of `communications.provider-callback.received.v1`
@@ -89,5 +89,43 @@ describe('ADR-0018 the unmatched-callback check job', () => {
     if (last?.kind !== 'system') throw new Error('shape');
     const now = new Date('2026-12-12T05:00:00Z');
     await expect(last.run({ now, slot: now })).rejects.toThrow('unmatched check failed');
+  });
+});
+
+describe('R30 / OQ-381 the callback purge job', () => {
+  it('OQ-381: a platform (system) job once a day, before the unmatched check; it runs the purge', async () => {
+    const run = vi.fn(async () => ({ unmatched: 0, matched: 0 }));
+    const jobs = communicationsScheduledJobs({
+      backfill: { run: async () => ({ alreadyDone: true, seeded: 0, pages: 0 }) },
+      callbacks: { unmatched: { run: async () => ({ alerted: 0 }) }, purge: { run } },
+    });
+    expect(CALLBACK_PURGE_JOB).toBe('communications.callback-purge');
+    expect(jobs.map((j) => [j.name, j.kind, j.everyMs]).slice(-2)).toEqual([
+      [CALLBACK_PURGE_JOB, 'system', 24 * 3_600_000],
+      [WEBHOOK_UNMATCHED_CHECK_JOB, 'system', 300_000],
+    ]);
+    const purge = jobs.find((j) => j.name === CALLBACK_PURGE_JOB);
+    if (purge?.kind !== 'system') throw new Error('shape');
+    const now = new Date('2026-12-12T05:00:00Z');
+    await purge.run({ now, slot: now });
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('ADR-0006: a failed purge throws so the scheduler retries and dead-letters it', async () => {
+    const jobs = communicationsScheduledJobs({
+      backfill: { run: async () => ({ alreadyDone: true, seeded: 0, pages: 0 }) },
+      callbacks: {
+        unmatched: { run: async () => ({ alerted: 0 }) },
+        purge: {
+          run: async () => {
+            throw new Error('purge failed');
+          },
+        },
+      },
+    });
+    const purge = jobs.find((j) => j.name === CALLBACK_PURGE_JOB);
+    if (purge?.kind !== 'system') throw new Error('shape');
+    const now = new Date('2026-12-12T05:00:00Z');
+    await expect(purge.run({ now, slot: now })).rejects.toThrow('purge failed');
   });
 });
