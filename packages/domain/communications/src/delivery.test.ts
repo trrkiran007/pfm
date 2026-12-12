@@ -167,3 +167,14 @@ describe('ADR-0018 intake candidate channels (a non-null channel restricts; null
     });
   });
 });
+
+describe('R25 M2 the provider wait deadline (ADR-0018 lease)', () => {
+  it('R25 M2 / BR-COM-02: a send may wait for the provider limiter only until the lease minus the provider timeout', async () => {
+    const { sendDeadline, PROVIDER_TIMEOUT_MS } = await import('./index');
+    const now = new Date('2026-12-12T05:00:00.000Z');
+    expect(sendDeadline(now).getTime()).toBe(leaseUntil(now).getTime() - PROVIDER_TIMEOUT_MS);
+    // A provider call started at the deadline still ends (timeout) before the lease expires, so no second dispatcher overlaps.
+    expect(sendDeadline(now).getTime() + PROVIDER_TIMEOUT_MS).toBeLessThanOrEqual(leaseUntil(now).getTime());
+    expect(sendDeadline(now).getTime()).toBeGreaterThan(now.getTime());
+  });
+});

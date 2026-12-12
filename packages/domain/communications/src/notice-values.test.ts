@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { catalogueEntry, noticeLinks, noticeMergeValues, renderTemplate, type NoticeFacts } from './index';
+import {
+  MERGE_FIELDS,
+  SAMPLE_MERGE_VALUES,
+  catalogueEntry,
+  noticeLinks,
+  noticeMergeValues,
+  renderTemplate,
+  type NoticeFacts,
+} from './index';
 
 /**
  * I7 slice 3 (COM-05, ADR-0008, ADR-0018): the merge values of a notice at dispatch (and of an in-app item on read), built from
@@ -142,5 +150,57 @@ describe('COM-05 / ADR-0018 notice merge values', () => {
     expect(v['invoice.link']).toBeUndefined();
     expect(v['invoice.total']).toBeUndefined();
     expect(v['booking.start']).toBeUndefined();
+  });
+});
+
+describe('R22 / OQ-369 the account label (COM-05: never render blank)', () => {
+  const RECEIVABLES_KEYS = [
+    'receivables.invoice.issued',
+    'receivables.receipt.issued',
+    'receivables.receipt.provisional',
+    'receivables.receipt.cancelled',
+    'receivables.receipt.duplicate',
+    'receivables.payment.paid-meanwhile',
+    'receivables.payment.failed',
+    'receivables.cheque.bounced',
+    'receivables.payment.reversed',
+    'receivables.dues.reminder',
+  ];
+
+  it('R22 / OQ-369: {{account.label}} is a text merge field allowed on every invoice, receipt, payment and dues key', () => {
+    expect(MERGE_FIELDS['account.label']).toBe('text');
+    expect(SAMPLE_MERGE_VALUES['account.label']).toBe('A-101');
+    for (const key of RECEIVABLES_KEYS) expect(catalogueEntry(key)?.mergeFields, key).toContain('account.label');
+    // COM-05 m3: the allowlist only grows; {{unit.code}} stays allowed on a property's own override.
+    for (const key of RECEIVABLES_KEYS) expect(catalogueEntry(key)?.mergeFields, key).toContain('unit.code');
+  });
+
+  it('R22 / OQ-369: the account label is the unit code when the account has a unit', () => {
+    const v = noticeMergeValues({}, facts({ unitCode: 'A-101', memberNumber: 'MC-0007' }));
+    expect(v['account.label']).toBe('A-101');
+  });
+
+  it('R22 / OQ-369: a member account (no unit, Meadows Club) is labelled by its member number', () => {
+    const v = noticeMergeValues({}, facts({ unitCode: null, memberNumber: 'MC-0007' }));
+    expect(v['account.label']).toBe('MC-0007');
+    expect(v['unit.code']).toBeUndefined();
+    const entry = catalogueEntry('receivables.invoice.issued')!;
+    const r = renderTemplate(
+      entry,
+      {
+        templateKey: entry.templateKey,
+        channel: 'in_app',
+        subject: 'Invoice for {{account.label}}',
+        body: 'For {{account.label}}',
+      },
+      v,
+      { timeZone: 'Asia/Kolkata' },
+    );
+    expect(r.ok && r.value.channel === 'in_app' && r.value.title).toBe('Invoice for MC-0007');
+  });
+
+  it('R22 / OQ-369: with neither a unit nor a member number the label stays absent (refused, never blank)', () => {
+    const v = noticeMergeValues({}, facts({ unitCode: null, memberNumber: null }));
+    expect(v['account.label']).toBeUndefined();
   });
 });

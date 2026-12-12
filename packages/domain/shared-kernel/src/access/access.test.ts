@@ -82,6 +82,8 @@ const BRD_MATRIX: Record<string, [string, string, string, string, string, string
   'booking.deposit_deduction': ['U', 'U', '', '', '', ''],
   // I7 slice 1 fix (COM-05, OQ-351, owner ruling R9 2026-12-10): notification templates. Appended (additive).
   notification_template: ['RU', 'RU', 'R', 'R', 'R', ''],
+  // I7 slice 3 fix (COM-07, OQ-368, owner ruling R24 2026-12-12): the delivery log. Appended (additive).
+  notification_message: ['R', 'R', 'R', 'R', 'R', ''],
 };
 const COLUMNS: TenantRole[] = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'];
 const ACTIONS: Action[] = ['create', 'read', 'update', 'delete', 'approve', 'request'];
