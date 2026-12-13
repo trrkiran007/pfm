@@ -334,6 +334,19 @@ export interface NoticeDisplayQuery {
   tenantName(tenantId: string): Promise<string | null>;
 }
 
+/**
+ * I7 slice 5 (OQ-322): Receivables' published read of a receipt's rendered PDF (by the receipt's UUID, or a duplicate copy's),
+ * through its storage port by UUID key. Null when not rendered yet. Never a number in a key, a name or a link; the verification
+ * token stays the renderer's (ADR-0017 point 7).
+ */
+export interface ReceiptAttachmentQuery {
+  receiptPdf(
+    tenantId: string,
+    propertyId: string,
+    ref: { readonly receiptId: string; readonly reprintId: string | null },
+  ): Promise<{ readonly fileName: string; readonly content: Uint8Array } | null>;
+}
+
 /** The provider answer of one send attempt (`ChannelSendResult`), widened with the failure class names of the domain. */
 export type SendAttemptResult =
   | { readonly ok: true; readonly providerMessageId: string | null }
@@ -364,6 +377,11 @@ export interface DeliveryDeps {
   readonly monitor: CommunicationsMonitor;
   /** The web origin of deep links. */
   readonly webBaseUrl: string;
+  /**
+   * I7 slice 5 (OQ-322): the receipt PDF an email receipt notice attaches. Absent in compositions that bind none (the email then
+   * goes without the file; production binds it).
+   */
+  readonly receiptAttachments?: ReceiptAttachmentQuery;
   /**
    * I7 slice 4 (R26 / OQ-371): the stored operational thresholds (the backfill-wait alert). Absent in compositions that bind none:
    * the defaults apply.

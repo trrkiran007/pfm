@@ -66,7 +66,15 @@ import { changeChequeStatus, chequeBillingParty, type ChequeStatusInput } from '
 import type { ConsumerFactsPort } from './consumer-documents';
 import { canViewAccount } from './consumer-access';
 import { toMinor } from './dto';
-import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type ReceiptIssuedPayload } from './events';
+import {
+  PAYMENT_CONFIRMATION_REQUESTED,
+  PAYMENT_REVERSAL_REQUESTED,
+  PAYMENT_SUCCEEDED,
+  RECEIPT_ISSUED,
+  type PaymentConfirmationRequestedPayload,
+  type PaymentReversalRequestedPayload,
+  type ReceiptIssuedPayload,
+} from './events';
 import { allocationInvoiceOf, liveAllocationRows, succeededPayload, writeEffectiveMoney } from './payment-money';
 import { enterReversalGate, postReversal } from './payment-reversal';
 import type { RefundDebt } from './cheque-posting';
@@ -1199,6 +1207,21 @@ export class PaymentService {
                 if (row.manualAllocation)
                   await validatePendingAllocation(tx, account, row.amountMinor, row.manualAllocation);
                 // BR-PAY-07 / ADR-0011: no allocation, number, ledger row or receipt while it waits.
+                // I7 slice 5 (OQ-332, additive): the staff who may confirm it are told, from this transaction's outbox.
+                await tx.outbox.append({
+                  type: PAYMENT_CONFIRMATION_REQUESTED,
+                  tenantId: e.value.tenantId,
+                  propertyId,
+                  aggregateId: row.id,
+                  payload: {
+                    paymentId: row.id,
+                    accountId: account.id,
+                    mode: row.mode,
+                    amountMinor: row.amountMinor.toString(),
+                    paymentDate: row.paymentDate,
+                    approvals: plan.approvals.filter((k): k is 'cash_limit' | 'backdate' => k !== 'reversal'),
+                  } satisfies PaymentConfirmationRequestedPayload,
+                });
                 await tx.payments.insertApprovals(
                   plan.approvals.map((kind) => ({
                     id: this.d.ids.next(),
@@ -1566,6 +1589,19 @@ export class PaymentService {
               must(reversalRequestable({ payment, pendingRequest: requests.some((r) => r.decision === null) }));
               const id = this.d.ids.next();
               await tx.payments.insertReversalRequest({ id, paymentId, reason: reason.value });
+              // I7 slice 5 (OQ-332, PAY-07, additive): the staff who may decide it are told (never the reason).
+              await tx.outbox.append({
+                type: PAYMENT_REVERSAL_REQUESTED,
+                tenantId: e.value.tenantId,
+                propertyId,
+                aggregateId: paymentId,
+                payload: {
+                  paymentId,
+                  requestId: id,
+                  accountId: payment.accountId,
+                  amountMinor: payment.amountMinor.toString(),
+                } satisfies PaymentReversalRequestedPayload,
+              });
               await tx.audit.record({
                 action: 'receivables.payment.reversal.requested',
                 entityType: 'payment',

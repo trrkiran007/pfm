@@ -41,6 +41,8 @@ export interface SecretMessageRequest {
   readonly secret: string;
   /** ISO 8601 UTC; when the secret stops working (shown in the message). */
   readonly expiresAt: string;
+  /** I7 slice 5 (additive): the role code an invitation offers (lower-case, shown in the message); absent for an OTP. */
+  readonly role?: string | null;
 }
 
 /**

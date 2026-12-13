@@ -12,3 +12,4 @@ export * from './delivery-read';
 export * from './usage-check';
 export * from './callback-ports';
 export * from './callbacks';
+export * from './secret-messages';

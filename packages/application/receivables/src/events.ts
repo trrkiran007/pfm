@@ -316,3 +316,34 @@ export interface ReceiptReprintRenderedPayload extends Record<string, unknown> {
   readonly receiptId: string;
   readonly kind: 'print' | 'resend';
 }
+
+/**
+ * I7 slice 5 (OQ-332, BR-PAY-06, BR-PAY-07; additive): an offline payment was recorded `pending_confirmation` (front-desk cash
+ * above the limit, or back-dated beyond the configured days) and waits for staff to confirm it. Written in the transaction that
+ * records the payment; the receivables catalogue notifier tells the staff who may confirm it. Ids, the payment date, the
+ * approvals it needs and digit-string paise only; never a reference, a bank, a name or a number.
+ */
+export const PAYMENT_CONFIRMATION_REQUESTED = 'receivables.payment.confirmation-requested.v1';
+
+export interface PaymentConfirmationRequestedPayload extends Record<string, unknown> {
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly mode: PaymentRow['mode'];
+  readonly amountMinor: string;
+  readonly paymentDate: string;
+  readonly approvals: readonly ('cash_limit' | 'backdate')[];
+}
+
+/**
+ * I7 slice 5 (OQ-332, PAY-07; additive): a reversal of a payment was requested and waits for a decision. Written in the
+ * transaction that stores the request; the receivables catalogue notifier tells the staff who may decide it. Ids and paise only;
+ * never the reason (free text).
+ */
+export const PAYMENT_REVERSAL_REQUESTED = 'receivables.payment.reversal-requested.v1';
+
+export interface PaymentReversalRequestedPayload extends Record<string, unknown> {
+  readonly paymentId: string;
+  readonly requestId: string;
+  readonly accountId: string;
+  readonly amountMinor: string;
+}

@@ -137,6 +137,10 @@ export class MemberInvitationRequest {
       tenantName: (await this.d.tenancy.tenantName(tenantId)) ?? '',
       role: 'CONSUMER',
       expiresAt: prepared.invitation.expiresAt,
+      // I7 slice 5 (OQ-343): the invitation is the issuance (a retry of this event sends the same one: idempotent).
+      invitationId: prepared.invitation.id,
+      tenantId,
+      propertyId,
     });
     await this.d.uow.run(scope, async (tx) => {
       await tx.invitations.markSent(prepared.invitation.id, this.d.clock.now());

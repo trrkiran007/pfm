@@ -113,7 +113,12 @@ export class AuthService {
       }),
     );
     if (!issued.ok) return issued;
-    if (issued.value.send) await this.d.otpSender.send(identifier, issued.value.code, purpose);
+    // I7 slice 5 (OQ-343): after the commit; the challenge is the issuance (a new code is a new challenge).
+    if (issued.value.send)
+      await this.d.otpSender.send(identifier, issued.value.code, purpose, {
+        challengeId: issued.value.ch.id,
+        expiresAt: issued.value.ch.expiresAt,
+      });
     void meta;
     return ok({ challengeId: issued.value.ch.id, expiresAt: issued.value.ch.expiresAt.toISOString() });
   }

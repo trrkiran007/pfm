@@ -193,12 +193,53 @@ export interface TotpService {
   open(sealed: Uint8Array): string;
 }
 
+/**
+ * I7 slice 5 (OQ-331, OQ-343, additive): the issuance a secret belongs to. Its id is the source id of Communications'
+ * SecretMessageCommand (unique per issuance: a resend is a new issuance).
+ */
+export interface OtpIssuance {
+  readonly challengeId: string;
+  readonly expiresAt: Date;
+}
+
 export interface OtpSender {
-  send(to: Identifier, code: string, purpose: OtpPurpose): Promise<void>;
+  send(to: Identifier, code: string, purpose: OtpPurpose, issuance?: OtpIssuance): Promise<void>;
 }
 
 export interface InvitationSender {
-  send(input: { to: Identifier; token: string; tenantName: string; role: TenantRole; expiresAt: Date }): Promise<void>;
+  send(input: {
+    to: Identifier;
+    token: string;
+    tenantName: string;
+    role: TenantRole;
+    expiresAt: Date;
+    /** I7 slice 5 (OQ-343, additive): the invitation's id (the issuance), its tenant and its one property, if one. */
+    invitationId?: string;
+    tenantId?: string;
+    propertyId?: string | null;
+  }): Promise<void>;
+}
+
+/**
+ * I7 slice 5 (OQ-331, OQ-343, ADR-0005 addendum A, ADR-0018 m9): identity's structural port of Communications' published
+ * SecretMessageCommand, bound in the composition roots (no application imports another). Called after identity's commit, one hop.
+ */
+export interface SecretMessageSenderRequest {
+  readonly tenantId: string | null;
+  readonly propertyId: string | null;
+  readonly sourceId: string;
+  readonly purpose: 'otp' | 'invitation';
+  readonly channel: 'email';
+  readonly to: string;
+  readonly secret: string;
+  readonly expiresAt: string;
+  readonly role?: string | null;
+}
+
+export interface SecretMessageSender {
+  send(
+    request: SecretMessageSenderRequest,
+  ): Promise<{ readonly status: 'sent' | 'duplicate'; readonly messageId: string | null }>;
 }
 
 // ---- Port to the tenancy context (bound to its public.ts in the composition root) ----

@@ -9,3 +9,4 @@ export * from './public';
 export * from './staff-names';
 export * from './staff-recipients';
 export * from './user-contacts';
+export * from './secret-senders';

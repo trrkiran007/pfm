@@ -185,6 +185,17 @@ export interface EmailMessage {
    * timeout). Past it the limiter answers `transient('limiter_timeout')` without calling the provider.
    */
   readonly deadline?: Date | undefined;
+  /**
+   * I7 slice 5 (OQ-322, additive): files sent with the email (the receipt PDF). Named without any document number (ADR-0008);
+   * the bytes are read at send time and never stored by Communications.
+   */
+  readonly attachments?: readonly EmailAttachment[] | undefined;
+}
+
+export interface EmailAttachment {
+  readonly fileName: string;
+  readonly contentType: 'application/pdf';
+  readonly content: Uint8Array;
 }
 
 export interface WhatsAppMessage {

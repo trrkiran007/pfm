@@ -219,7 +219,7 @@ export class InAppCentreService {
         const r = renderTemplate(
           entry,
           { templateKey: item.templateKey, channel: 'in_app', subject: revision.subject, body: revision.body },
-          noticeMergeValues(item.data, facts.facts),
+          noticeMergeValues(item.data, facts.facts, item.templateKey),
           { timeZone: facts.timeZone },
         );
         if (r.ok && r.value.channel === 'in_app') {

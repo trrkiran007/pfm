@@ -238,6 +238,10 @@ export class AccessService {
       tenantName: (await this.d.tenancy.tenantName(tenantId)) ?? '',
       role,
       expiresAt: created.value.expiresAt,
+      // I7 slice 5 (OQ-343): the issuance, after the commit.
+      invitationId: created.value.id,
+      tenantId,
+      propertyId: propertyIds.length === 1 ? (propertyIds[0] ?? null) : null,
     });
     return ok(view(created.value, now));
   }

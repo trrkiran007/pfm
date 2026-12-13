@@ -38,6 +38,9 @@ const idsOf = (subjects: readonly NoticeSubject[], key: string): string[] => [
   ...new Set(subjects.map((s) => s.data[key]).filter((v): v is string => isUuid(v))),
 ];
 
+const pickName = (members: ReadonlyMap<string, { readonly name: string }> | undefined, id: unknown): string | null =>
+  members && typeof id === 'string' ? (members.get(id)?.name ?? null) : null;
+
 /** Resolves every subject (in order) with one read per query and property. */
 export async function resolveNotices(
   d: NoticeFactsDeps,
@@ -71,7 +74,14 @@ export async function resolveNotices(
   >();
   for (const propertyId of propertyIds) {
     const own = subjects.filter((s) => s.propertyId === propertyId);
-    const memberIds = [...new Set(own.filter((s) => s.recipient.kind === 'member').map((s) => s.recipient.id))];
+    // I7 slice 5 (OQ-332): the member a staff notice is about and the payer are read with the recipients (one read).
+    const memberIds = [
+      ...new Set([
+        ...own.filter((s) => s.recipient.kind === 'member').map((s) => s.recipient.id),
+        ...idsOf(own, 'memberId'),
+        ...idsOf(own, 'payerMemberId'),
+      ]),
+    ];
     const ask = async <T extends { id: string }>(
       ids: string[],
       q: (t: string, p: string, ids: readonly string[]) => Promise<readonly T[]>,
@@ -129,6 +139,8 @@ export async function resolveNotices(
         tenantName,
         unitCode: unitId ? (facts?.units.get(unitId) ?? null) : null,
         memberNumber,
+        memberName: pickName(facts?.members, s.data.memberId),
+        payerName: pickName(facts?.members, s.data.payerMemberId),
         invoice:
           invoice && invoice.number !== null
             ? {

@@ -17,10 +17,37 @@ import {
   type MessageStatus,
 } from '@propsquare/domain-communications';
 import { applyWaitingCallbacks, closeWaitingCallbacks, MESSAGE_FAILED_BUT_REPORTED_ALERT } from './callbacks';
+import { isUuid } from '@propsquare/shared-kernel';
 import type { CommunicationsDeliveryTx, DeliveryDeps, MessageRow, SendAttemptResult } from './delivery-ports';
+import type { EmailAttachment } from './ports';
 import { resolveNotices } from './notice-facts';
 import type { StoredWhatsAppMapping } from './ports';
 import { meterAcceptedSend, type MeteringOutcome } from './settings-services';
+
+/** I7 slice 5 (OQ-322): the receipt notices whose email attaches the receipt PDF (the copy's for a duplicate). */
+export const RECEIPT_ATTACHMENT_KEYS: ReadonlySet<string> = new Set([
+  'receivables.receipt.issued',
+  'receivables.receipt.provisional',
+  'receivables.receipt.cancelled',
+  'receivables.receipt.duplicate',
+]);
+
+/**
+ * OQ-322: the receipt (and duplicate copy) whose PDF an email of this notice attaches, by UUID only; null for any other notice or
+ * channel (WhatsApp sends the link only).
+ */
+export function receiptAttachmentOf(
+  templateKey: string,
+  channel: string,
+  data: Readonly<Record<string, unknown>>,
+): { readonly receiptId: string; readonly reprintId: string | null } | null {
+  if (channel !== 'email' || !RECEIPT_ATTACHMENT_KEYS.has(templateKey) || !isUuid(data.receiptId)) return null;
+  const reprintId = templateKey === 'receivables.receipt.duplicate' && isUuid(data.reprintId) ? data.reprintId : null;
+  return { receiptId: data.receiptId as string, reprintId: reprintId as string | null };
+}
+
+/** OQ-322: the attachment's file name: never a document number (ADR-0008). */
+export const RECEIPT_ATTACHMENT_FILE_NAME = 'receipt.pdf';
 
 /** ADR-0018 sweep: a queued message older than this that nobody claimed (the queued event was lost) is swept. */
 export const STRANDED_AFTER_MS = 2 * 60 * 1000;
@@ -35,6 +62,8 @@ export type DispatchOutcome =
   | { readonly status: 'skipped' }
   /** Our lease expired and another dispatcher took the message over; our answer was not recorded. */
   | { readonly status: 'superseded' };
+
+const attachmentUnavailable: SendAttemptResult = { ok: false, failure: 'transient', code: 'attachment_unavailable' };
 
 type Prepared =
   | {
@@ -265,7 +294,7 @@ export class DispatchService {
       },
     ]);
     if (!resolved) return { kind: 'fail', code: 'no_contact', masked: null };
-    const values = noticeMergeValues(row.data, resolved.facts);
+    const values = noticeMergeValues(row.data, resolved.facts, row.templateKey);
     const ctx = { timeZone: resolved.timeZone };
     if (row.channel === 'email') {
       const to = resolved.contact.email;
@@ -276,6 +305,17 @@ export class DispatchService {
       if (!r.ok) return { kind: 'fail', code: r.error.code.toLowerCase(), masked, alert: 'notification_render_failed' };
       if (r.value.channel !== 'email') return { kind: 'fail', code: 'template_missing', masked };
       const rendered = r.value;
+      // OQ-322: a receipt notice attaches the rendered PDF, read through Receivables' published query by UUID now (never
+      // stored here). Not rendered yet: a transient failure, retried under BR-COM-04.
+      const ref = row.propertyId ? receiptAttachmentOf(row.templateKey, row.channel, row.data) : null;
+      let attachments: EmailAttachment[] | undefined;
+      if (ref && row.propertyId && this.d.receiptAttachments) {
+        const pdf = await this.d.receiptAttachments.receiptPdf(tenantId, row.propertyId, ref).catch(() => null);
+        if (!pdf) return { kind: 'send', masked, send: async () => attachmentUnavailable };
+        attachments = [
+          { fileName: RECEIPT_ATTACHMENT_FILE_NAME, contentType: 'application/pdf', content: pdf.content },
+        ];
+      }
       return {
         kind: 'send',
         masked,
@@ -287,6 +327,7 @@ export class DispatchService {
             subject: rendered.subject,
             text: rendered.text,
             html: rendered.html,
+            ...(attachments ? { attachments } : {}),
           }),
       };
     }
