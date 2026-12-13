@@ -373,3 +373,27 @@ describe('OQ-332 staff notices by permission, property-scoped', () => {
     expect(pipeline.email.sent.length).toBe(from);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-332 the in-app staff notice links to the staff page (mutation review)', () => {
+  it('OQ-332 / COM-01: the in-app item of a payment awaiting confirmation links to /staff/payments/{id}, never /me (A07)', async () => {
+    const back = new Date(Date.parse(`${today()}T00:00:00Z`) - 45 * 86_400_000).toISOString().slice(0, 10);
+    const res = await offline(a.accountant.accessToken, {
+      accountId: await acct('K-3'),
+      mode: 'cash',
+      amountMinor: 21_000,
+      paymentDate: back,
+    });
+    expect(res.body.state).toBe('pending_confirmation');
+    expect(await notify(PAYMENT_CONFIRMATION_REQUESTED, res.body.id)).toEqual(['sent']);
+    await pipeline.run(a.tenantId);
+    const list = await h.req('get', '/me/notifications?limit=50', { token: a.pm.accessToken });
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    const mine = (list.body.items as { templateKey: string; body: string }[]).filter(
+      (i) => i.templateKey === 'staff.payment.confirmation_needed' && i.body.includes(res.body.id),
+    );
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.body).toContain(`/staff/payments/${res.body.id}`);
+    expect(mine[0]!.body).not.toContain(`/me/payments/${res.body.id}`);
+  });
+});

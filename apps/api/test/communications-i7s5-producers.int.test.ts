@@ -136,3 +136,18 @@ describe('OQ-332 receivables.payment.reversal-requested.v1', () => {
     expect(STAFF_PAYMENT_EVENT_SCHEMAS[PAYMENT_REVERSAL_REQUESTED_V1].safeParse(events[0]!.payload).success).toBe(true);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-07 / OQ-332 a payment needing both approvals (mutation review)', () => {
+  it('OQ-07 / OQ-332: front-desk cash above the limit and back-dated names both approvals in the event (P05)', async () => {
+    const back = new Date(Date.parse(`${todayIst(h)}T00:00:00Z`) - 40 * 86_400_000).toISOString().slice(0, 10);
+    const res = await offline(
+      a.frontDesk.accessToken,
+      cash(await acct('N-2'), { amountMinor: 2_000_002, paymentDate: back }),
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.state).toBe('pending_confirmation');
+    const [e] = await eventsOf(res.body.id, PAYMENT_CONFIRMATION_REQUESTED_V1);
+    expect([...(e?.payload.approvals as string[])].sort()).toEqual(['backdate', 'cash_limit']);
+  });
+});

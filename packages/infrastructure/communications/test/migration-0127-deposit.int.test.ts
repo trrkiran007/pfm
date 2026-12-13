@@ -58,3 +58,40 @@ describe('OQ-370 migration 0127: the deposit released wording', () => {
     expect(own.rows).toEqual([{ body: 'Our own wording {{booking.link}}', version: 1 }]);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-370 migration 0127 leaves a default that already names the field (mutation review)', () => {
+  it('OQ-370: a platform default already naming {{deposit.applied}} keeps its text and version; FORCE RLS is restored (N01, N04)', async () => {
+    const own = await startDbAt('0126');
+    try {
+      const body = 'Already applied {{deposit.applied}} {{booking.link}}';
+      await own.superPool.query(
+        `UPDATE communications.notification_template SET body = $1
+          WHERE tenant_id IS NULL AND template_key = 'booking.deposit_released' AND channel = 'email'`,
+        [body],
+      );
+      await own.migrate();
+      const rows = await own.superPool.query<{ channel: string; body: string; version: number }>(
+        `SELECT channel, body, version FROM communications.notification_template
+          WHERE tenant_id IS NULL AND template_key = 'booking.deposit_released' AND channel IN ('in_app', 'email')
+          ORDER BY channel`,
+      );
+      expect(rows.rows.map((r) => [r.channel, r.version])).toEqual([
+        ['email', 1],
+        ['in_app', 2],
+      ]);
+      expect(rows.rows[0]!.body).toBe(body);
+      const forced = await own.superPool.query<{ relname: string; forced: boolean }>(
+        `SELECT relname, relforcerowsecurity AS forced FROM pg_class
+          WHERE relnamespace = 'communications'::regnamespace
+            AND relname IN ('notification_template', 'notification_template_revision') ORDER BY relname`,
+      );
+      expect(forced.rows).toEqual([
+        { relname: 'notification_template', forced: true },
+        { relname: 'notification_template_revision', forced: true },
+      ]);
+    } finally {
+      await own.stop();
+    }
+  }, 240_000);
+});

@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { bookingStaffHandlers } from '../bookings/staff-notifier-handlers';
 import { buildDispatcher, type WorkerDeps } from '../composition/build';
 import { receivablesCatalogueHandlers } from './catalogue-notifier-handlers';
+import { createHmac } from 'node:crypto';
+import { destinationHmacKey } from '../composition/build';
 
 /**
  * I7 slice 5 (COM-02, OQ-91, OQ-261, OQ-321, OQ-332; ADR-0006, BR-COM-04): the worker routes the eight receivables events of the
@@ -214,5 +216,26 @@ describe('ADR-0006 registration of the catalogue notices', () => {
       expect(d.consumersOf(t)).not.toContain(RECEIVABLES_CATALOGUE_NOTIFIER_CONSUMER);
       expect(d.consumersOf(t)).not.toContain(BOOKING_STAFF_NOTIFIER_CONSUMER);
     }
+  });
+});
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('BR-COM-04 retry budget of the catalogue consumers (mutation review)', () => {
+  it('BR-COM-04: every catalogue and staff notifier handler runs on the notification budget (3 retries), not the default 5 (H03, H07)', () => {
+    const receivables = receivablesCatalogueHandlers({} as ReceivablesCatalogueNotifier);
+    const staff = bookingStaffHandlers({} as BookingStaffNotifier);
+    for (const h of [...receivables, ...staff]) expect(h.attempts, `${h.consumer} ${h.eventType}`).toBe(4);
+  });
+});
+
+// ---- contract-tester additions (I7 slice 5 mutation review); prepend: import { createHmac } from 'node:crypto'; import { destinationHmacKey } from '../composition/build';
+describe('OQ-343 / ADR-0018 addendum D the worker destination HMAC key (mutation review)', () => {
+  it('OQ-343: the key is HMAC-SHA-256(pepper, "propsquare/communications/secret-destination/v1"), the derivation the API uses (H11)', () => {
+    const pepper = 'synthetic-pepper-for-key-derivation';
+    expect(
+      destinationHmacKey(pepper).equals(
+        createHmac('sha256', pepper).update('propsquare/communications/secret-destination/v1').digest(),
+      ),
+    ).toBe(true);
   });
 });

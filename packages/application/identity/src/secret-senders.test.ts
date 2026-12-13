@@ -153,3 +153,21 @@ describe('OQ-331 identity invitations through SecretMessageCommand', () => {
     expect(w.calls).toEqual([]);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-331 secret send failure metrics (mutation review)', () => {
+  it('NFR-13 / OQ-331: a failure code that is not a short code is counted as send_failed (never an address or free text) (I06)', async () => {
+    const secrets: SecretMessageSender = {
+      send: async () => {
+        throw Object.assign(new Error('provider said no'), { code: 'Rejected <invitee@example.test>' });
+      },
+    };
+    const w = world();
+    const otpSender = new SecretMessageOtpSender({ secrets, sms: w.sms, monitor: w.monitor });
+    await otpSender.send({ kind: 'email', value: 'invitee@example.test' } as never, '481516', 'login' as never, {
+      challengeId: CHALLENGE,
+      expiresAt: EXPIRES,
+    });
+    expect(w.counts).toEqual([{ metric: SECRET_SEND_FAILED_METRIC, attrs: { purpose: 'otp', code: 'send_failed' } }]);
+  });
+});

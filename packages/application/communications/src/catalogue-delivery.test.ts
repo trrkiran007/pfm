@@ -105,3 +105,24 @@ describe('OQ-322 the receipt notice attaches the receipt PDF by email', () => {
     expect(receiptAttachmentOf('receivables.invoice.issued', 'email', { receiptId: ID(40) })).toBeNull();
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-322 the copy is asked for only by a duplicate notice (mutation review)', () => {
+  it('OQ-322: an issued, provisional or cancelled notice attaches the receipt itself even when its data names a reprint (A03)', () => {
+    for (const key of [
+      'receivables.receipt.issued',
+      'receivables.receipt.provisional',
+      'receivables.receipt.cancelled',
+    ])
+      expect(receiptAttachmentOf(key, 'email', { receiptId: ID(40), reprintId: ID(41) })).toEqual({
+        receiptId: ID(40),
+        reprintId: null,
+      });
+    expect(
+      receiptAttachmentOf('receivables.receipt.duplicate', 'email', { receiptId: ID(40), reprintId: 'copy-1' }),
+    ).toEqual({
+      receiptId: ID(40),
+      reprintId: null,
+    });
+  });
+});

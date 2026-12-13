@@ -57,3 +57,26 @@ describe('OQ-332 receivables.payment.reversal-requested.v1', () => {
     ]);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-332 confirmation-requested.v1 bounds (mutation review)', () => {
+  const ok = {
+    paymentId: '01936f00-0000-7000-8000-000000000001',
+    accountId: '01936f00-0000-7000-8000-000000000002',
+    mode: 'cash',
+    amountMinor: '250000',
+    paymentDate: '2026-11-01',
+    approvals: ['cash_limit'],
+  };
+  it('OQ-332: at most the two approvals, a YYYY-MM-DD payment date only (K04, K05)', () => {
+    expect(PaymentConfirmationRequestedPayloadSchema.safeParse(ok).success).toBe(true);
+    expect(
+      PaymentConfirmationRequestedPayloadSchema.safeParse({ ...ok, approvals: ['cash_limit', 'backdate', 'backdate'] })
+        .success,
+    ).toBe(false);
+    for (const paymentDate of ['01-11-2026', '2026-11-01T00:00:00Z', 'yesterday'])
+      expect(PaymentConfirmationRequestedPayloadSchema.safeParse({ ...ok, paymentDate }).success, paymentDate).toBe(
+        false,
+      );
+  });
+});

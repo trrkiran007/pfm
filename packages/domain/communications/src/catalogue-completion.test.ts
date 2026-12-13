@@ -189,3 +189,53 @@ describe('OQ-331 / OQ-343 secret messages', () => {
     expect(renderTemplate(catalogueEntry('identity.invitation')!, t, values, CTX).ok).toBe(false);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-91 run period and count (mutation review)', () => {
+  it('OQ-91: a run that ends on the last day but starts after the first is shown by its dates, never as the month (D02)', () => {
+    expect(runPeriodLabel('2026-12-02', '2026-12-31')).toBe('02-12-2026 to 31-12-2026');
+    expect(runPeriodLabel('2027-02-15', '2027-02-28')).toBe('15-02-2027 to 28-02-2027');
+  });
+
+  it('OQ-91: run.invoiceCount is a count only; anything else in the data is not merged (D08)', () => {
+    for (const bad of ['0120', -1, 1.5, 'many', true] as never[])
+      expect(
+        noticeMergeValues({ invoiceCount: bad }, facts(), 'staff.invoice_run.posted')['run.invoiceCount'],
+      ).toBeUndefined();
+    expect(noticeMergeValues({ invoiceCount: 0 }, facts(), 'staff.invoice_run.posted')['run.invoiceCount']).toBe(0);
+  });
+});
+
+describe('OQ-331 invitation values (mutation review)', () => {
+  it('OQ-331: an invitation with its tenant name but no role is refused (no default role is invented) (D16)', () => {
+    const t = secretTemplate('identity.invitation', 'email')!;
+    const values = secretMessageValues('invitation', {
+      secret: 'tok3n',
+      expiresAt: '2026-12-17T04:30:00.000Z',
+      webBaseUrl: BASE,
+      tenantName: 'Sample Estates',
+      role: null,
+    });
+    expect(values['invitation.role']).toBeUndefined();
+    expect(renderTemplate(catalogueEntry('identity.invitation')!, t, values, CTX).ok).toBe(false);
+  });
+
+  it('OQ-331: an invitation with its role but no tenant name is refused (never a blank tenant) (D15)', () => {
+    const t = secretTemplate('identity.invitation', 'email')!;
+    const values = secretMessageValues('invitation', {
+      secret: 'tok3n',
+      expiresAt: '2026-12-17T04:30:00.000Z',
+      webBaseUrl: BASE,
+      tenantName: null,
+      role: 'property_manager',
+    });
+    expect(values['tenant.name']).toBeUndefined();
+    expect(renderTemplate(catalogueEntry('identity.invitation')!, t, values, CTX).ok).toBe(false);
+  });
+
+  it('OQ-331: the invitation tells a recipient who did not expect it to ignore it (D21)', () => {
+    expect(secretTemplate('identity.invitation', 'email')!.body).toContain(
+      'If you did not expect this invitation, ignore this email.',
+    );
+  });
+});

@@ -211,3 +211,115 @@ describe('OQ-331 / OQ-343 SecretMessageCommand', () => {
     expect(w.sent).toEqual([]);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-331 / OQ-343 SecretMessageCommand (mutation review)', () => {
+  const depsOf = (w: ReturnType<typeof world>) =>
+    (w.service as unknown as { d: ConstructorParameters<typeof SecretMessageService>[0] }).d;
+
+  it('OQ-343: an expiry that is not an ISO UTC instant is refused before any row or send (S02)', async () => {
+    const w = world();
+    const error = await w.service.send(invitation({ expiresAt: '2026-12-20 10:00' })).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SecretMessageFailed);
+    expect((error as SecretMessageFailed).code).toBe('invalid_request');
+    expect(w.rows.size).toBe(0);
+    expect(w.sent).toEqual([]);
+  });
+
+  it('OQ-343: a blank destination is refused before any row or send (S03)', async () => {
+    const w = world();
+    const error = await w.service.send(invitation({ to: '   ' })).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SecretMessageFailed);
+    expect((error as SecretMessageFailed).code).toBe('invalid_request');
+    expect(w.rows.size).toBe(0);
+    expect(w.sent).toEqual([]);
+  });
+
+  it('OQ-331: a role that is not a role code never reaches the email (refused, nothing sent) (S06)', async () => {
+    const w = world();
+    const error = await w.service.send(invitation({ role: 'Owner <a href=x>click</a>' })).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SecretMessageFailed);
+    expect(w.sent).toEqual([]);
+  });
+
+  it('OQ-331: the expiry is shown in India time (Asia/Kolkata), not UTC (S08)', async () => {
+    const w = world();
+    await w.service.send(otp({ expiresAt: '2026-12-13T04:35:00.000Z' }));
+    expect(w.sent[0]?.text).toContain('10:05');
+    expect(w.sent[0]?.text).not.toContain('04:35');
+  });
+
+  it('ADR-0005 A1: an adapter that throws is a SecretMessageFailed (adapter_error) and the row is failed, never left leased (S10)', async () => {
+    const w = world();
+    const s = new SecretMessageService({
+      ...depsOf(w),
+      email: {
+        send: async () => {
+          throw new Error('synthetic adapter crash');
+        },
+      },
+    });
+    const error = await s.send(invitation()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SecretMessageFailed);
+    expect((error as SecretMessageFailed).code).toBe('adapter_error');
+    expect([...w.rows.values()][0]).toMatchObject({
+      status: 'failed',
+      failureCode: 'adapter_error',
+      claimedUntil: null,
+    });
+  });
+
+  it('BR-COM-04 / R28: the provider call carries the send deadline (the limiter never waits past the lease) (S15)', async () => {
+    const w = world();
+    await w.service.send(invitation());
+    const deadline = w.sent[0]?.deadline;
+    expect(deadline).toBeInstanceOf(Date);
+    expect(deadline!.getTime()).toBeGreaterThan(NOW.getTime());
+  });
+
+  it('OQ-343: the address is sent trimmed (the same form the HMAC and the mask were made from) (S20)', async () => {
+    const w = world();
+    await w.service.send(invitation({ to: '  invitee@example.test  ' }));
+    expect(w.sent[0]?.to).toBe('invitee@example.test');
+  });
+  it('OQ-343: an issuance another call holds (a live lease) is never sent a second time (deterministic, unlike the race test) (S05)', async () => {
+    const w = world();
+    const to = 'invitee@example.test';
+    w.rows.set('01950000-0000-7000-8000-00000000f002', {
+      id: '01950000-0000-7000-8000-00000000f002',
+      propertyId: PROPERTY,
+      sourceId: SOURCE,
+      purpose: 'invitation',
+      channel: 'email',
+      destinationHmac: `hmac(${`email:${to}`.length})`,
+      maskedDestination: 'i***@example.test',
+      templateKey: 'identity.invitation',
+      templateVersion: 2,
+      status: 'sending',
+      attempts: 1,
+      claimedUntil: new Date(NOW.getTime() + 60_000),
+      failureCode: null,
+    });
+    await w.service.send(invitation({ to })).catch(() => undefined);
+    expect(w.sent).toEqual([]);
+  });
+  it('NFR-13: a duplicate of a sent issuance is counted as duplicate (purpose, channel, status and scope only) (S13)', async () => {
+    const w = world();
+    await w.service.send(invitation());
+    await w.service.send(invitation());
+    expect(w.counts.filter((c) => c.attrs.status === 'duplicate')).toEqual([
+      {
+        metric: SECRET_MESSAGE_METRIC,
+        attrs: { purpose: 'invitation', channel: 'email', status: 'duplicate', scope: 'tenant' },
+      },
+    ]);
+  });
+  it('NFR-13: a failed send is counted as failed (purpose, channel, status and scope only) (S18)', async () => {
+    const w = world({ failNext: 'permanent' });
+    await w.service.send(invitation()).catch(() => undefined);
+    expect(w.counts).toContainEqual({
+      metric: SECRET_MESSAGE_METRIC,
+      attrs: { purpose: 'invitation', channel: 'email', status: 'failed', scope: 'tenant' },
+    });
+  });
+});

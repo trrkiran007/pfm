@@ -67,3 +67,24 @@ describe('OQ-332 staff audience (identity published query)', () => {
     expect(await q.withPermission(TENANT, P1, 'rocket:launch')).toEqual([]);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-332 a revoked grant reaches nobody (mutation review)', () => {
+  it('OQ-332 / BR-ACC-01: a user whose only grant in the property is revoked is not in the audience (I12)', async () => {
+    const REVOKED = '0195f3a0-0000-7000-8000-0000000000a6';
+    const tx = {
+      assignments: {
+        listUsersInTenant: async () => ({
+          items: [
+            { userId: PM1, assignments: [grant(PM1, 'PROPERTY_MANAGER', P1)] },
+            { userId: REVOKED, assignments: [{ ...grant(REVOKED, 'PROPERTY_MANAGER', P1), status: 'revoked' }] },
+          ],
+          nextCursor: null,
+        }),
+      },
+      users: { getMany: async (ids: readonly string[]) => ids.map((id) => ({ id, status: 'active' })) },
+    } as unknown as IdentityTx;
+    const q = createStaffRecipientQueries({ run: async (_s, fn) => fn(tx) } as IdentityUnitOfWork);
+    expect(await q.withPermission(TENANT, P1, 'booking:update')).toEqual([PM1]);
+  });
+});

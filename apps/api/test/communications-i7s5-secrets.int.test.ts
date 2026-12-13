@@ -154,3 +154,63 @@ describe('OQ-331 / OQ-343 identity secrets through SecretMessageCommand (default
     for (const n of needles) expect(logs.includes(n), 'a log line holds a secret or the address').toBe(false);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-343 / ADR-0018 addendum D the API destination HMAC key (mutation review)', () => {
+  it('OQ-343: the row keeps HMAC-SHA-256 of "email:<address lower-cased>" under the key derived from the OTP pepper with the v1 label (the worker derives the same) (X02)', async () => {
+    const { createHmac } = await import('node:crypto');
+    const to = uniqueEmail('i7s5.hmac');
+    const res = await send('post', '/tenant/invitations', a.admin.accessToken, {
+      email: to,
+      role: 'ACCOUNTANT',
+      propertyIds: [a.p1],
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    // The local default pepper of the test composition (no AUTH_OTP_PEPPER in its env); not a secret.
+    const key = createHmac('sha256', 'dev-only-pepper-not-a-secret')
+      .update('propsquare/communications/secret-destination/v1')
+      .digest();
+    const expected = createHmac('sha256', key).update(`email:${to.toLowerCase()}`).digest('hex');
+    expect((await secretRows('destination_hmac = $1', [expected])).rows).toHaveLength(1);
+  });
+});
+
+describe('ADR-0018 addendum D the lazy provider email of the API (mutation review)', () => {
+  it('OQ-389: a provider named without its sending settings fails closed per send (channel_not_configured, row failed), never through the local fake (X01)', async () => {
+    const b2 = await buildServices({
+      env: loadEnv({
+        NODE_ENV: 'test',
+        DATABASE_URL: h.db.url('ps_app'),
+        REDIS_URL: 'redis://127.0.0.1:6399',
+        AUTH_JWT_PRIVATE_KEY: PEM,
+        MESSAGING_EMAIL_PROVIDER: 'smtp',
+      }),
+      clock: h.clock,
+    });
+    const app2 = await createApp(
+      {
+        readiness: { database: async () => true, redis: async () => true },
+        info: { service: 'propsquare-api', version: '0.0.0-test', minClientVersion: '0.0.0' },
+        clock: h.clock,
+        services: b2.services,
+      },
+      {},
+    );
+    await app2.init();
+    try {
+      const to = uniqueEmail('i7s5.notconfigured');
+      const res = await request(app2.getHttpServer())
+        .post('/api/v1/tenant/invitations')
+        .set('authorization', `Bearer ${a.admin.accessToken}`)
+        .send({ email: to, role: 'ACCOUNTANT', propertyIds: [a.p1] });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(b2.messaging?.email.sent ?? []).toEqual([]);
+      const rows = (await secretRows(`purpose = 'invitation' AND tenant_id = $1 AND status = 'failed'`, [a.tenantId]))
+        .rows;
+      expect(rows.map((r) => r.failure_code)).toContain('channel_not_configured');
+    } finally {
+      await app2.close().catch(() => undefined);
+      await b2.pool.end().catch(() => undefined);
+    }
+  });
+});

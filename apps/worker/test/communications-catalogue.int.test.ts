@@ -374,3 +374,110 @@ describe('OQ-331 / OQ-343 the worker invitation sender over SecretMessageCommand
     expect(rows).toEqual([{ status: 'sent', attempts: 2 }]);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-322 a receipt store that cannot be read (mutation review)', () => {
+  it('OQ-322 / BR-COM-04: a read of the PDF that throws is the transient attachment_unavailable (retried), never a crash or a send without it (A05)', async () => {
+    const tenant = await backfilledTenant();
+    const hh = harness({ pdf: PDF });
+    (hh.deps.deliveryQueries!.receiptAttachments as { receiptPdf: unknown }).receiptPdf = async () => {
+      throw new Error('synthetic object store outage');
+    };
+    await writeRequest('receivables', tenant, ids.next(), 'receivables.receipt.issued', ids.next(), {
+      receiptId: ids.next(),
+      state: 'issued',
+      receiptVersion: 1,
+    });
+    await hh.pump(tenant);
+    expect(hh.email.sent).toEqual([]);
+    const [m] = (await messagesOf(tenant)).filter((x) => x.channel === 'email');
+    expect(m).toMatchObject({ status: 'queued', failure_code: 'attachment_unavailable' });
+  });
+});
+
+describe('OQ-331 the worker invitation names the tenant from tenancy (mutation review)', () => {
+  it('OQ-331: without an override the worker reads the tenant’s legal name through tenancy’s published query (H12)', async () => {
+    const tenant = await seedTenant(db);
+    const email = new FakeEmailChannel();
+    const deps: WorkerDeps = {
+      ...workerDeps(db, kek),
+      clock,
+      messaging: { email, whatsapp: new FakeWhatsAppChannel() },
+    };
+    await secretMessageInvitationSender(deps).send({
+      to: { kind: 'email', value: 'member.legalname@example.test' },
+      token: 'SynthWorkerInviteToken0002abcdefghijklmnop',
+      tenantName: 'ignored by the command',
+      role: 'CONSUMER',
+      expiresAt: new Date('2026-12-20T04:30:00.000Z'),
+      invitationId: ids.next(),
+      tenantId: tenant,
+      propertyId: ids.next(),
+    });
+    expect(email.sent).toHaveLength(1);
+    expect(email.sent[0]!.subject).toContain('Synthetic Tenant');
+  });
+});
+
+describe('OQ-322 the production binding of the receipt attachment read (mutation review)', () => {
+  it('OQ-322: with the document deps and no injected read, the worker binds Receivables’ ReceiptAttachmentQuery (an unknown receipt is attachment_unavailable, never an email without the PDF) (H09)', async () => {
+    const tenant = await backfilledTenant();
+    const base = harness({ pdf: PDF });
+    const { receiptAttachments: _injected, ...queries } = base.deps.deliveryQueries!;
+    const dispatcher = buildDispatcher({
+      ...base.deps,
+      deliveryQueries: queries,
+      invoicePdf: {
+        renderer: {} as never,
+        objects: { getObject: async () => PDF } as never,
+        log: () => undefined,
+      },
+    });
+    await writeRequest('receivables', tenant, ids.next(), 'receivables.receipt.issued', ids.next(), {
+      receiptId: ids.next(),
+      state: 'issued',
+      receiptVersion: 1,
+    });
+    const seenHere = new Set<string>();
+    for (let round = 0; round < 10; round += 1) {
+      let fresh = 0;
+      for (const schema of SCHEMAS) {
+        const { rows } = await db.superPool.query<{
+          id: string;
+          type: string;
+          occurred_at: Date;
+          property_id: string | null;
+          aggregate_id: string;
+          payload: Record<string, unknown>;
+        }>(
+          `SELECT id, type, occurred_at, property_id, aggregate_id, payload FROM ${schema}.outbox_event
+            WHERE tenant_id = $1 ORDER BY id`,
+          [tenant],
+        );
+        for (const r of rows) {
+          if (seenHere.has(r.id)) continue;
+          seenHere.add(r.id);
+          fresh += 1;
+          await dispatcher.deliver(
+            {
+              id: r.id,
+              type: r.type,
+              occurredAt: new Date(r.occurred_at).toISOString(),
+              tenantId: tenant,
+              propertyId: r.property_id,
+              aggregateId: r.aggregate_id,
+              payload: r.payload,
+              traceparent: null,
+            },
+            1,
+            async () => undefined,
+          );
+        }
+      }
+      if (fresh === 0) break;
+    }
+    expect(base.email.sent).toEqual([]);
+    const [m] = (await messagesOf(tenant)).filter((x) => x.channel === 'email');
+    expect(m).toMatchObject({ status: 'queued', failure_code: 'attachment_unavailable' });
+  });
+});

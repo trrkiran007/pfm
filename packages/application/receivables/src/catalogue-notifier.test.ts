@@ -227,3 +227,59 @@ describe('COM-02 receivables catalogue notices', () => {
     expect(w.sent).toHaveLength(1);
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-145 / OQ-321 bill-to resolution (mutation review)', () => {
+  function bare(account: Record<string, unknown> | null, occupants: { unitId: string; memberId: string }[]) {
+    const sent: NotificationRequest[] = [];
+    const inbox = new Set<string>();
+    const asked: string[][] = [];
+    const uow = {
+      run: async (_scope: unknown, fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          notifications: { request: async (r: NotificationRequest) => void sent.push(r) },
+          inbox: {
+            seen: async (c: string, id: string) => inbox.has(`${c}|${id}`),
+            record: async (c: string, id: string) => void inbox.add(`${c}|${id}`),
+          },
+          accounts: { get: async () => account },
+        }),
+    } as unknown as ReceivablesUnitOfWork;
+    const n = new ReceivablesCatalogueNotifier({
+      uow,
+      contacts: {
+        primaryOccupants: async (_t: string, _p: string, unitIds: readonly string[]) => {
+          asked.push([...unitIds]);
+          return occupants;
+        },
+      } as never,
+      clock: { now: () => new Date('2026-12-13T04:30:00.000Z') },
+    });
+    return { n, sent, inbox, asked };
+  }
+  const bounced = at(
+    { paymentId: PAYMENT, accountId: ACCOUNT, amountMinor: '250000', bouncedOn: '2026-12-12' },
+    'ev-b',
+  );
+
+  it('OQ-145: an account with neither a member nor a unit has no bill-to member: nobody is told, recorded once (C15)', async () => {
+    const w = bare({ id: ACCOUNT, unitId: null, memberId: null }, [{ unitId: UNIT, memberId: OCCUPANT }]);
+    expect(await w.n.handleChequeBounced(bounced)).toBe('no_recipient');
+    expect(w.sent).toEqual([]);
+    expect(w.asked).toEqual([]);
+    expect(w.inbox.size).toBe(1);
+  });
+
+  it('OQ-145: a unit account whose unit has no primary occupant now tells nobody (never a request without a member) (C17)', async () => {
+    const w = bare({ id: ACCOUNT, unitId: UNIT, memberId: null }, []);
+    expect(await w.n.handleChequeBounced(bounced)).toBe('no_recipient');
+    expect(w.sent).toEqual([]);
+  });
+
+  it('OQ-321: a member account on a unit keeps the unit on the notice (unit code shown) (C07)', async () => {
+    const w = bare({ id: ACCOUNT, unitId: UNIT, memberId: MEMBER }, []);
+    await w.n.handleChequeBounced(bounced);
+    expect(w.sent).toEqual([expect.objectContaining({ recipient: { memberId: MEMBER }, unitId: UNIT })]);
+    expect(w.asked).toEqual([]);
+  });
+});

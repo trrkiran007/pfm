@@ -232,3 +232,126 @@ describe('@isolation NFR-08 secret_message rows', () => {
     ).rejects.toMatchObject({ code: '42501' });
   });
 });
+
+// ---- contract-tester additions (I7 slice 5 mutation review) ----
+describe('OQ-343 secret_message claim and marks (mutation review)', () => {
+  const hasher = new HmacDestinationHasher(Buffer.alloc(32, 9));
+  const insertRow = async (over: Record<string, unknown>) => {
+    const row = {
+      id: ids.next(),
+      tenant_id: TENANT_A,
+      property_id: A_P1,
+      source_id: ids.next(),
+      purpose: 'invitation',
+      channel: 'email',
+      destination_hmac: hasher.hmac(`email:${TO.toLowerCase()}`),
+      masked_destination: 'i***@example.test',
+      template_key: 'identity.invitation',
+      template_version: 2,
+      status: 'sending',
+      claimed_until: null as Date | null,
+      ...over,
+    };
+    await db.superPool.query(
+      `INSERT INTO communications.secret_message (id, tenant_id, property_id, source_id, purpose, channel, destination_hmac,
+         masked_destination, template_key, template_version, status, claimed_until)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [
+        row.id,
+        row.tenant_id,
+        row.property_id,
+        row.source_id,
+        row.purpose,
+        row.channel,
+        row.destination_hmac,
+        row.masked_destination,
+        row.template_key,
+        row.template_version,
+        row.status,
+        row.claimed_until,
+      ],
+    );
+    return row;
+  };
+  const rowById = async (id: string) =>
+    (
+      await db.superPool.query<Record<string, unknown>>(`SELECT * FROM communications.secret_message WHERE id = $1`, [
+        id,
+      ])
+    ).rows[0]!;
+  const uow = () => new PgSecretMessageUnitOfWork(db.appPool);
+  const scopeA = { tenantId: TENANT_A, propertyId: A_P1, userId: null } as const;
+
+  it('OQ-343: a claim whose lease expired (its sender died) is claimed again and sent (R04)', async () => {
+    const stale = await insertRow({ claimed_until: new Date(clock.now().getTime() - 1_000) });
+    const { svc, email } = service();
+    await expect(svc.send(invitation(stale.source_id))).resolves.toMatchObject({ status: 'sent', messageId: stale.id });
+    expect(email.sent).toHaveLength(1);
+    expect(await rowById(stale.id)).toMatchObject({ status: 'sent', attempts: 2, claimed_until: null });
+  });
+
+  it('ADR-0005 A1: a retry that succeeds clears the failure code of the earlier attempt (R13)', async () => {
+    const { svc, email } = service();
+    const source = ids.next();
+    email.failNext('transient');
+    await expect(svc.send(invitation(source))).rejects.toBeInstanceOf(SecretMessageFailed);
+    await svc.send(invitation(source));
+    expect((await rowsOf(TENANT_A)).find((r) => r.source_id === source)).toMatchObject({
+      status: 'sent',
+      failure_code: null,
+    });
+  });
+
+  it('OQ-343: markSent and markFailed move only a sending row (a late answer never rewrites a final one) (R06, R07)', async () => {
+    const failed = await insertRow({ status: 'failed' });
+    const sent = await insertRow({ status: 'sent' });
+    await uow().run(scopeA, (tx) => tx.secretMessages.markSent(failed.id, 'late-provider-id', clock.now()));
+    await uow().run(scopeA, (tx) => tx.secretMessages.markFailed(sent.id, 'late_failure', clock.now()));
+    expect(await rowById(failed.id)).toMatchObject({ status: 'failed', provider_message_id: null });
+    expect(await rowById(sent.id)).toMatchObject({ status: 'sent', failure_code: null });
+  });
+
+  it('OQ-343: a failure code that is not a short code is stored as send_failed; an oversized provider id as null (R08, R09)', async () => {
+    const a = await insertRow({ claimed_until: new Date(clock.now().getTime() + 60_000) });
+    const b = await insertRow({ claimed_until: new Date(clock.now().getTime() + 60_000) });
+    await uow().run(scopeA, (tx) => tx.secretMessages.markFailed(a.id, 'Bad Code: <x@example.test>', clock.now()));
+    await uow().run(scopeA, (tx) => tx.secretMessages.markSent(b.id, 'x'.repeat(300), clock.now()));
+    expect(await rowById(a.id)).toMatchObject({ status: 'failed', failure_code: 'send_failed' });
+    expect(await rowById(b.id)).toMatchObject({ status: 'sent', provider_message_id: null });
+  });
+
+  it('OQ-343 migration 0126: the checks refuse a non-hex HMAC, a free-text failure code, a lease on a final row, a long mask, another channel and runaway attempts (M06, M07, M08, M10, M13, M14)', async () => {
+    const violation = { code: '23514' };
+    await expect(insertRow({ destination_hmac: 'Invitee.Synthetic@example.test' })).rejects.toMatchObject(violation);
+    await expect(insertRow({ status: 'sent', claimed_until: new Date() })).rejects.toMatchObject(violation);
+    await expect(insertRow({ masked_destination: 'm'.repeat(121) })).rejects.toMatchObject(violation);
+    await expect(insertRow({ channel: 'sms' })).rejects.toMatchObject(violation);
+    const ok = await insertRow({});
+    await expect(
+      db.superPool.query(`UPDATE communications.secret_message SET failure_code = 'Bad Code' WHERE id = $1`, [ok.id]),
+    ).rejects.toMatchObject(violation);
+    await expect(
+      db.superPool.query(`UPDATE communications.secret_message SET attempts = 51 WHERE id = $1`, [ok.id]),
+    ).rejects.toMatchObject(violation);
+  });
+
+  it('OQ-343: a retry claim waits on the row lock and re-reads it: a row that became sent meanwhile is a duplicate, never sent twice (R02)', async () => {
+    const failed = await insertRow({ status: 'failed' });
+    const holder = await db.superPool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT id FROM communications.secret_message WHERE id = $1 FOR UPDATE`, [failed.id]);
+      const { svc, email } = service();
+      const pending = svc.send(invitation(failed.source_id));
+      await new Promise((r) => setTimeout(r, 400));
+      await holder.query(`UPDATE communications.secret_message SET status = 'sent', sent_at = now() WHERE id = $1`, [
+        failed.id,
+      ]);
+      await holder.query('COMMIT');
+      await expect(pending).resolves.toMatchObject({ status: 'duplicate' });
+      expect(email.sent).toEqual([]);
+    } finally {
+      holder.release();
+    }
+  });
+});
