@@ -56,7 +56,19 @@ const recipientSchema = (strict: boolean) => {
   return z.discriminatedUnion('kind', [
     shape({ kind: z.literal('member'), memberId: UuidSchema }),
     shape({ kind: z.literal('user'), userId: UuidSchema }),
-    shape({ kind: z.literal('staff'), permission: PermissionSchema }),
+    // OQ-392 / OQ-393 (R32 m1, R35; additive): any of up to 4 further permissions (each person once), only grants of the named
+    // roles, and never the excluded users (the recorder of a payment awaiting confirmation).
+    shape({
+      kind: z.literal('staff'),
+      permission: PermissionSchema,
+      alsoPermissions: z.array(PermissionSchema).min(1).max(4).optional(),
+      roles: z
+        .array(z.string().regex(/^[A-Z][A-Z_]{1,31}$/, 'must be a role code'))
+        .min(1)
+        .max(6)
+        .optional(),
+      exceptUserIds: z.array(UuidSchema).min(1).max(5).optional(),
+    }),
   ]);
 };
 

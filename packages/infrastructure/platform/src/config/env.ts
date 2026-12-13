@@ -120,6 +120,20 @@ export const EnvSchema = z.object({
   MESSAGING_WHATSAPP_PROVIDER: z.enum(['fake', 'touchbaze', 'none']).optional(),
   /** ADR-0018: concurrent calls per provider per worker. */
   MESSAGING_PROVIDER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+  /**
+   * OQ-389 (R32): outside development and test the API refuses to start with MESSAGING_EMAIL_PROVIDER=none unless this says the
+   * email OTP is knowingly disabled (sign-in by email then fails closed).
+   */
+  MESSAGING_EMAIL_OTP_DISABLED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+  /**
+   * R32 m7: the dedicated key of the secret-message destination HMAC (base64, at least 32 bytes; from the vault). Required outside
+   * development and test; there the composition derives version 1 from the OTP pepper. The version is stored with each row.
+   */
+  COMMUNICATIONS_DESTINATION_HMAC_KEY: z.string().optional(),
+  COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION: z.coerce.number().int().min(1).max(1000).default(1),
   SES_REGION: z.string().optional(),
   SES_FROM_ADDRESS: z.string().optional(),
   SES_CONFIGURATION_SET: z.string().optional(),
