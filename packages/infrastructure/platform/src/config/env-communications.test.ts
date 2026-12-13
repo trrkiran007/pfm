@@ -63,3 +63,29 @@ describe('I7 slice 4 fix configuration of the messaging webhooks (R29 m6, R30 / 
       expect(example, name).toMatch(new RegExp(`^# ${name}=$`, 'm'));
   });
 });
+
+describe('I7 slice 5 fix configuration (R32 m7, OQ-389)', () => {
+  it('m7: COMMUNICATIONS_DESTINATION_HMAC_KEY is optional and its version defaults to 1', () => {
+    const env = loadEnv({ ...BASE });
+    expect(env.COMMUNICATIONS_DESTINATION_HMAC_KEY).toBeUndefined();
+    expect(env.COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION).toBe(1);
+    expect(
+      loadEnv({ ...BASE, COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION: '3' })
+        .COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION,
+    ).toBe(3);
+    expect(() => loadEnv({ ...BASE, COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION: '0' })).toThrow();
+  });
+
+  it('OQ-389: MESSAGING_EMAIL_OTP_DISABLED is false unless set to true', () => {
+    expect(loadEnv({ ...BASE }).MESSAGING_EMAIL_OTP_DISABLED).toBe(false);
+    expect(loadEnv({ ...BASE, MESSAGING_EMAIL_OTP_DISABLED: 'true' }).MESSAGING_EMAIL_OTP_DISABLED).toBe(true);
+    expect(() => loadEnv({ ...BASE, MESSAGING_EMAIL_OTP_DISABLED: 'yes' })).toThrow();
+  });
+
+  it('m7 / OQ-389: env.example names both settings (commented out; never a value)', () => {
+    const text = readFileSync(resolve(__dirname, '../../../../../env.example'), 'utf8');
+    expect(text).toMatch(/^# COMMUNICATIONS_DESTINATION_HMAC_KEY=$/m);
+    expect(text).toMatch(/^# COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION=$/m);
+    expect(text).toMatch(/^# MESSAGING_EMAIL_OTP_DISABLED=$/m);
+  });
+});
