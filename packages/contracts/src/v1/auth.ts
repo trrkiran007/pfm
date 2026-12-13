@@ -96,5 +96,25 @@ export const InvitationResponse = z
     propertyIds: z.array(UuidV7Schema),
     status: z.enum(['pending', 'accepted', 'revoked', 'expired']),
     expiresAt: z.string().datetime(),
+    /** R34 (additive): the version a share request sends (optimistic concurrency). */
+    version: z.number().int().min(1).optional(),
+    /** R34 (additive): `awaiting_in_person` when nothing could be sent (mobile only); staff share it in person. */
+    delivery: z.enum(['awaiting_in_person']).optional(),
   })
   .openapi('Invitation');
+
+/** R34 (M5): share a pending mobile invitation in person: the version the staff member saw. */
+export const ShareInvitationBody = z
+  .object({ version: z.number().int().min(1) })
+  .strict()
+  .openapi('ShareInvitation');
+
+/** R34: the fresh invitation token, returned once (never stored in clear, never logged); the previous token stops working. */
+export const SharedInvitationResponse = z
+  .object({
+    invitationId: UuidV7Schema,
+    token: z.string().min(20).max(200),
+    expiresAt: z.string().datetime(),
+    version: z.number().int().min(1),
+  })
+  .openapi('SharedInvitation');

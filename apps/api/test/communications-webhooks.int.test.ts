@@ -363,6 +363,9 @@ describe('OQ-333 fail closed: outside development and test a chosen provider nee
         S3_ACCESS_KEY_ID: 'synthetic',
         S3_SECRET_ACCESS_KEY: 'synthetic',
         NODE_ENV: 'production',
+        // A15 fixture (R32 m7, OQ-389): production also needs the destination HMAC key, and `none` the email-OTP override.
+        COMMUNICATIONS_DESTINATION_HMAC_KEY: b64(46),
+        MESSAGING_EMAIL_OTP_DISABLED: 'true',
         ...over,
       }),
       pool: h.db.appPool,
@@ -431,6 +434,10 @@ describe('OQ-333 fail closed: outside development and test a chosen provider nee
       MESSAGING_EMAIL_PROVIDER: 'ses',
       SES_REGION: REGION,
       SES_SNS_TOPIC_ARN: TOPIC,
+      // A15 fixture (OQ-389): the SES sender is built at start-up outside development and test, so its settings are present.
+      SES_FROM_ADDRESS: 'noreply@example.test',
+      SES_ACCESS_KEY_ID: 'SYNTHETICACCESSKEY',
+      SES_SECRET_ACCESS_KEY: 'synthetic-secret-access-key',
       MESSAGING_WHATSAPP_PROVIDER: 'touchbaze',
       TOUCHBAZE_WEBHOOK_SECRET: SECRET,
     });

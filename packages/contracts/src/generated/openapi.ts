@@ -4687,6 +4687,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/tenant/invitations/{invitationId}/share': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Share a pending mobile invitation in person (a fresh token, returned once)
+     * @description IAM-03 / IAM-04 / R34 (I7 slice 5 fix pass). A mobile-only invitation is not sent (no WhatsApp before Q-08): it answers `delivery: awaiting_in_person`. Staff holding staff:update in its scope issue a fresh token here, returned once in this response and never stored in clear; the previous token stops working. Audited as identity.invitation.shared (never the token). `version` is the invitation version the staff member saw: a repeated or stale request is 409 VERSION_CONFLICT and issues nothing. An email invitation, or one no longer pending, is 409 INVALID_STATE. Another tenant’s invitation is 404 NOT_FOUND (logged).
+     *
+     *     Requirements: IAM-03, IAM-04, BR-ACC-01
+     */
+    post: operations['shareInvitation'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5294,6 +5316,9 @@ export interface components {
       status: 'pending' | 'accepted' | 'revoked' | 'expired';
       /** Format: date-time */
       expiresAt: string;
+      version?: number;
+      /** @enum {string} */
+      delivery?: 'awaiting_in_person';
     };
     Invitations: {
       items: components['schemas']['Invitation'][];
@@ -9923,6 +9948,20 @@ export interface components {
     };
     /** @description The provider’s callback as sent (Touchbaze: a status event or { events: [...] }; SES: the SNS message, any content type). Verified against its signature before it is read. */
     MessagingWebhookBody: Record<string, never>;
+    SharedInvitation: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      invitationId: string;
+      token: string;
+      /** Format: date-time */
+      expiresAt: string;
+      version: number;
+    };
+    ShareInvitation: {
+      version: number;
+    };
   };
   responses: never;
   parameters: never;
@@ -41833,6 +41872,150 @@ export interface operations {
            *       }
            *     }
            */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  shareInvitation: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        invitationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1
+         *     }
+         */
+        'application/json': components['schemas']['ShareInvitation'];
+      };
+    };
+    responses: {
+      /** @description Share a pending mobile invitation in person (a fresh token, returned once) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "invitationId": "01936f00-0000-7000-8000-0000000000e1",
+           *       "token": "SyntheticInvitationTokenExample000000000000",
+           *       "expiresAt": "2026-12-20T04:30:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['SharedInvitation'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

@@ -99,6 +99,9 @@ describe('CLAUDE.md section 11 key handling outside development and test', () =>
     S3_ENDPOINT: 'http://127.0.0.1:9',
     S3_ACCESS_KEY_ID: 'test',
     S3_SECRET_ACCESS_KEY: 'test',
+    // A15 fixture (R32 m7, OQ-389): production also needs the destination HMAC key, and `none` the email-OTP override.
+    COMMUNICATIONS_DESTINATION_HMAC_KEY: b64(45),
+    MESSAGING_EMAIL_OTP_DISABLED: 'true',
   };
   const env = (over: Record<string, string>) =>
     loadEnv({ DATABASE_URL: h.db.url('ps_app'), REDIS_URL: 'redis://127.0.0.1:6399', ...secrets, ...over });

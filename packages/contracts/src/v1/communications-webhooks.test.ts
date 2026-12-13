@@ -11,10 +11,11 @@ import { V1_ROUTES } from './routes';
 describe('COM-07 / COM-15 POST /webhooks/messaging/{provider} contract', () => {
   const route = V1_ROUTES.find((r) => r.operationId === 'receiveMessagingWebhook');
 
-  it('R12: appended right after the slice 3 routes (getPropertyMessage), as the last route', () => {
+  // A15 (R34): the in-person share route of the slice 5 fix pass is appended after it (R12); it stays right after slice 3's.
+  it('R12: appended right after the slice 3 routes (getPropertyMessage); only later slices follow it', () => {
     const at = V1_ROUTES.findIndex((r) => r.operationId === 'getPropertyMessage');
     expect(V1_ROUTES[at + 1]?.operationId).toBe('receiveMessagingWebhook');
-    expect(V1_ROUTES.at(-1)?.operationId).toBe('receiveMessagingWebhook');
+    expect(V1_ROUTES.slice(at + 2).map((r) => r.operationId)).toEqual(['shareInvitation']);
   });
 
   it('ADR-0018: unauthenticated, client-version exempt, POST on /webhooks/messaging/{provider}', () => {
@@ -55,5 +56,16 @@ describe('COM-07 / COM-15 POST /webhooks/messaging/{provider} contract', () => {
   it('COM-07: the example is synthetic and carries no address or number', () => {
     const text = JSON.stringify(route?.examples);
     expect(text).not.toMatch(/@|\+91/);
+  });
+});
+
+describe('R34 (M5) POST /tenant/invitations/{invitationId}/share contract', () => {
+  it('R12 / R34: appended as the last route; authenticated; the version body; 400, 403, 404, 409 documented', () => {
+    const share = V1_ROUTES.at(-1)!;
+    expect(share).toMatchObject({ method: 'post', path: '/tenant/invitations/{invitationId}/share', auth: true });
+    expect(share.errors).toEqual([400, 403, 404, 409]);
+    expect(share.body?.safeParse({ version: 1 }).success).toBe(true);
+    expect(share.body?.safeParse({ version: 0 }).success).toBe(false);
+    expect(share.body?.safeParse({ version: 1, token: 'x' }).success).toBe(false);
   });
 });

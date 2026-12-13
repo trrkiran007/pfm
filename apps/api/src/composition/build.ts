@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 // Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
 import { AuditService } from '@propsquare/application-audit';
 import {
@@ -37,6 +37,7 @@ import {
   PgCommunicationsUnitOfWork,
   PLATFORM_WHATSAPP_MAPPINGS,
   HmacDestinationHasher,
+  resolveDestinationHmacKey,
   messagingChannels,
   PgSecretMessageUnitOfWork,
 } from '@propsquare/infrastructure-communications';
@@ -306,36 +307,48 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   // The provider adapter is built at the first send, so the API's start-up checks stay those of the webhook settings (R29 m5,
   // OQ-333); a provider named without its sending settings fails closed per send (not_configured, counted), never at random.
   let providerEmail: EmailChannel | null = null;
+  const buildProviderEmail = (): EmailChannel =>
+    messagingChannels({
+      nodeEnv: env.NODE_ENV,
+      emailProvider: env.MESSAGING_EMAIL_PROVIDER,
+      whatsappProvider: 'none',
+      concurrency: env.MESSAGING_PROVIDER_CONCURRENCY,
+      ses: {
+        region: env.SES_REGION,
+        from: env.SES_FROM_ADDRESS,
+        configurationSet: env.SES_CONFIGURATION_SET,
+        accessKeyId: env.SES_ACCESS_KEY_ID,
+        secretAccessKey: env.SES_SECRET_ACCESS_KEY,
+      },
+      smtp: {
+        host: env.SMTP_HOST,
+        port: env.SMTP_PORT,
+        secure: env.SMTP_SECURE,
+        username: env.SMTP_USERNAME,
+        credential: env.SMTP_CREDENTIAL,
+        from: env.SMTP_FROM_ADDRESS,
+        heloName: env.SMTP_HELO_NAME,
+      },
+    }).email;
+  // OQ-389 (R32): the lazy build (a provider without settings fails closed per send) is for development and test only; elsewhere
+  // the provider is built at start-up below (after the webhook checks) and a missing setting refuses to start.
   const configuredEmail = (): EmailChannel => {
     if (providerEmail) return providerEmail;
     try {
-      providerEmail = messagingChannels({
-        nodeEnv: env.NODE_ENV,
-        emailProvider: env.MESSAGING_EMAIL_PROVIDER,
-        whatsappProvider: 'none',
-        concurrency: env.MESSAGING_PROVIDER_CONCURRENCY,
-        ses: {
-          region: env.SES_REGION,
-          from: env.SES_FROM_ADDRESS,
-          configurationSet: env.SES_CONFIGURATION_SET,
-          accessKeyId: env.SES_ACCESS_KEY_ID,
-          secretAccessKey: env.SES_SECRET_ACCESS_KEY,
-        },
-        smtp: {
-          host: env.SMTP_HOST,
-          port: env.SMTP_PORT,
-          secure: env.SMTP_SECURE,
-          username: env.SMTP_USERNAME,
-          credential: env.SMTP_CREDENTIAL,
-          from: env.SMTP_FROM_ADDRESS,
-          heloName: env.SMTP_HELO_NAME,
-        },
-      }).email;
+      providerEmail = buildProviderEmail();
     } catch {
       providerEmail = new NotConfiguredEmailChannel();
     }
     return providerEmail;
   };
+  // R32 m7: the dedicated destination HMAC key outside development and test (its version stored with each row); development and
+  // test derive version 1 from the OTP pepper under the label infrastructure-communications defines.
+  const destinationKey = resolveDestinationHmacKey({
+    key: env.COMMUNICATIONS_DESTINATION_HMAC_KEY,
+    keyVersion: env.COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION,
+    pepper: otpPepper,
+    nodeEnv: env.NODE_ENV,
+  });
   const secretEmail: EmailChannel =
     env.MESSAGING_EMAIL_PROVIDER === 'ses' || env.MESSAGING_EMAIL_PROVIDER === 'smtp'
       ? { send: (m) => configuredEmail().send(m) }
@@ -347,13 +360,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
     );
   const secretMessages = new SecretMessageService({
-    uow: new PgSecretMessageUnitOfWork(pool),
+    uow: new PgSecretMessageUnitOfWork(pool, { hmacKeyVersion: destinationKey.version }),
     ids,
     clock,
     email: secretEmail,
-    hasher: new HmacDestinationHasher(
-      createHmac('sha256', otpPepper).update('propsquare/communications/secret-destination/v1').digest(),
-    ),
+    hasher: new HmacDestinationHasher(destinationKey.key),
     monitor: secretMonitor,
     webBaseUrl: env.WEB_BASE_URL,
     tenantNames: { tenantName: async (t) => (await tenancyQueries.getTenantBrief(t))?.legalName ?? null },
@@ -915,6 +926,17 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       openClickTracking: env.SES_OPEN_CLICK_TRACKING,
     },
   });
+  // OQ-389 (R32): outside development and test the email OTP channel is decided at start-up: `none` needs the explicit
+  // MESSAGING_EMAIL_OTP_DISABLED=true (sign-in by email then fails closed), and ses or smtp is built now (a missing setting refuses
+  // to start, naming the setting only).
+  if (!isLocal(env)) {
+    if (env.MESSAGING_EMAIL_PROVIDER === 'none' && !env.MESSAGING_EMAIL_OTP_DISABLED)
+      throw new Error(
+        'MESSAGING_EMAIL_PROVIDER=none disables the email OTP: set MESSAGING_EMAIL_OTP_DISABLED=true to start without it (OQ-389)',
+      );
+    if (env.MESSAGING_EMAIL_PROVIDER === 'ses' || env.MESSAGING_EMAIL_PROVIDER === 'smtp')
+      providerEmail = buildProviderEmail();
+  }
   const snsRegion = webhookSettings.ses?.region ?? 'us-east-1';
   const webhooks = new MessagingWebhookService({
     uow: new PgCommunicationsDeliveryUnitOfWork({ pool, ...auditDeps }),

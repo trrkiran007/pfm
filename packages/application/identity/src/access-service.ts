@@ -69,6 +69,8 @@ export interface InvitationView {
   readonly expiresAt: string;
   /** R34 (additive): `awaiting_in_person` when nothing could be sent; staff share it in person (absent: sent). */
   readonly delivery?: 'awaiting_in_person';
+  /** R34 (additive): the version a share request sends. */
+  readonly version?: number;
 }
 
 /** R34: the fresh token of an invitation shared in person, returned once (never stored in clear, never logged). */
@@ -258,7 +260,8 @@ export class AccessService {
       await this.d.uow.run({ tenantId, userId: invitedBy }, (tx) =>
         tx.invitations.markAwaitingInPerson(created.value.id, this.now()),
       );
-      return ok({ ...view(created.value, now), delivery: 'awaiting_in_person' });
+      // R34: only an invitation awaiting an in-person share carries its delivery and version (the share request sends it).
+      return ok({ ...view(created.value, now), delivery: 'awaiting_in_person', version: created.value.version });
     }
     return ok(view(created.value, now));
   }

@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } fr
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   InviteBody,
+  ShareInvitationBody,
   ListParamsSchema,
   LogoUploadBody,
   PatchTenantBody,
@@ -104,5 +105,17 @@ export class TenantController {
     @Meta() meta: RequestMeta,
   ) {
     return unwrap(await this.s.access.revoke(actor, id, meta));
+  }
+
+  /** R34 (M5): a fresh token for a pending mobile invitation, shared in person (returned once). */
+  @Post('invitations/:invitationId/share')
+  @HttpCode(200)
+  async share(
+    @CurrentActor() actor: Actor,
+    @Param('invitationId', ParseUuidV7Pipe) id: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    return unwrap(await this.s.access.shareInvitation(actor, id, parse(ShareInvitationBody, body), meta));
   }
 }

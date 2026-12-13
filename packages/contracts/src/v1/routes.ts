@@ -3909,6 +3909,37 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: CMD.examples.receiveMessagingWebhook,
     errors: [400, 401, 404, 429],
   },
+  // I7 slice 5 fix pass (owner ruling R34, M5): the in-person share of a mobile invitation, appended after the earlier routes (R12).
+  {
+    method: 'post',
+    path: '/tenant/invitations/{invitationId}/share',
+    operationId: 'shareInvitation',
+    tag: 'tenant',
+    summary: 'Share a pending mobile invitation in person (a fresh token, returned once)',
+    description:
+      'IAM-03 / IAM-04 / R34 (I7 slice 5 fix pass). A mobile-only invitation is not sent (no WhatsApp before Q-08): it answers `delivery: awaiting_in_person`. Staff holding staff:update in its scope issue a fresh token here, returned once in this response and never stored in clear; the previous token stops working. Audited as identity.invitation.shared (never the token). `version` is the invitation version the staff member saw: a repeated or stale request is 409 VERSION_CONFLICT and issues nothing. An email invitation, or one no longer pending, is 409 INVALID_STATE. Another tenant\u2019s invitation is 404 NOT_FOUND (logged).',
+    requirements: ['IAM-03', 'IAM-04', 'BR-ACC-01'],
+    auth: true,
+    params: z.object({ invitationId: UuidV7Schema }),
+    body: A.ShareInvitationBody,
+    response: A.SharedInvitationResponse,
+    codes: {
+      400: ['VALIDATION_FAILED'],
+      403: ['FORBIDDEN'],
+      404: ['NOT_FOUND'],
+      409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+    },
+    examples: {
+      request: { version: 1 },
+      response: {
+        invitationId: '01936f00-0000-7000-8000-0000000000e1',
+        token: 'SyntheticInvitationTokenExample000000000000',
+        expiresAt: '2026-12-20T04:30:00.000Z',
+        version: 2,
+      },
+    },
+    errors: [400, 403, 404, 409],
+  },
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */
