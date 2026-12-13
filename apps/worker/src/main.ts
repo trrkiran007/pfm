@@ -16,6 +16,7 @@ import {
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { messagingChannels } from '@propsquare/infrastructure-communications';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
+import type { InvitationSender } from '@propsquare/application-identity';
 import {
   LoggingGatewayMonitor,
   parseReceivablesKek,
@@ -25,7 +26,13 @@ import {
 } from '@propsquare/infrastructure-receivables';
 import { DelayedError, Queue, Worker } from 'bullmq';
 import { communicationsScheduledJobs } from './communications/jobs';
-import { buildDispatcher, communicationsWorkerPorts, renderServicesOf, type WorkerDeps } from './composition/build';
+import {
+  buildDispatcher,
+  communicationsWorkerPorts,
+  renderServicesOf,
+  secretMessageInvitationSender,
+  type WorkerDeps,
+} from './composition/build';
 import { assertVerificationLinkFitsQr } from './render/qr';
 import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
 import { renderDeadLetterOnFailed, renderProcessor } from './render/processor';
@@ -88,11 +95,19 @@ async function main(): Promise<void> {
     applicationName: 'propsquare-worker',
   });
   const dev = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
-  // The delivery adapter for invitations is not configured yet (LG-03, as in the API): the fake logs and drops.
-  const invitationSender = new FakeInvitationSender((m) => {
+  // I7 slice 5 (OQ-331, OQ-343): a member invitation by email goes through SecretMessageCommand (bound below, once the
+  // composition exists); a mobile one is shared in person (no WhatsApp before Q-08): the fake logs it and drops.
+  const inPersonInvitation = new FakeInvitationSender((m) => {
     if (dev) logger.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
-    else logger.warn({ role: m.role }, 'Invitation delivery adapter not configured');
+    else logger.warn({ role: m.role }, 'Invitation to be shared in person (no channel for a mobile number)');
   });
+  let boundInvitationSender: InvitationSender | null = null;
+  const invitationSender: InvitationSender = {
+    send: (input) => {
+      if (!boundInvitationSender) throw new Error('the invitation sender is not bound yet');
+      return boundInvitationSender.send(input);
+    },
+  };
   const kek = auditKek(env.AUDIT_KEK, env.NODE_ENV);
   // I5 slice 4 fix (OQ-141, OQ-143, m14): the receivables key (gateway secrets, receipt tokens) and the explicit gateway choice.
   const receivablesKek = parseReceivablesKek(
@@ -192,7 +207,10 @@ async function main(): Promise<void> {
     // I6 slice 4 (ADR-0006 steps 4 to 6): the paid booking saga's consumers, with their counters and alerts (ids only).
     paidBookingSaga: true,
     sagaMonitor: new LoggingGatewayMonitor(logger, alerts),
+    // I7 slice 5 (COM-02, OQ-91, OQ-261, OQ-321, OQ-332): the consumers of the completed catalogue.
+    catalogueNotices: true,
   };
+  boundInvitationSender = secretMessageInvitationSender(composition, { inPerson: inPersonInvitation });
   const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   // m4 / BR-COM-04 / slice 7 prep: the job of an event gets the largest retry budget of its consumers; each consumer keeps its own.

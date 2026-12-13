@@ -5,6 +5,7 @@ import {
   createUserContactQueries,
   MemberInvitationRequest,
   JoinApprovalGrant,
+  SecretMessageInvitationSender,
   type InvitationSender,
   type TenancyLookup,
 } from '@propsquare/application-identity';
@@ -17,6 +18,7 @@ import { createTenancyQueries } from '@propsquare/application-tenancy';
 import {
   CallbackProcessor,
   DispatchService,
+  SecretMessageService,
   IntakeService,
   PreferenceBackfill,
   PreferenceSeeder,
@@ -37,8 +39,10 @@ import {
   PgCommunicationsOpsSettings,
   PgCommunicationsSettingsUnitOfWork,
   PgUnmatchedCallbackStore,
+  HmacDestinationHasher,
+  PgSecretMessageUnitOfWork,
 } from '@propsquare/infrastructure-communications';
-import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
+import { FakeInvitationSender, HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
@@ -50,7 +54,9 @@ import {
   DEFAULT_SIGNED_LINK_SECONDS,
   InvoiceDocumentService,
   InvoiceRunPoster,
+  ReceiptAttachmentQuery,
   ReceiptDocumentService,
+  ReceivablesCatalogueNotifier,
   ReceivablesNotifier,
   SettlementUnmatchedAlerter,
   StatementExportService,
@@ -65,9 +71,11 @@ import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables'
 import { backfillJobIdOf, PREFERENCE_BACKFILL_JOB } from '../communications/jobs';
 import type { Pool, ScheduleQueue } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import { createHmac } from 'node:crypto';
 import {
   BookingNotifier,
   BookingPaymentDecider,
+  BookingStaffNotifier,
   createBookingNoticeDisplayQueries,
 } from '@propsquare/application-bookings';
 import {
@@ -80,6 +88,8 @@ import { bookingRefundHandlers } from '../receivables/booking-refund-handlers';
 import { depositReleaseHandlers } from '../receivables/deposit-release-handlers';
 import { bookingSettlementHandlers } from '../receivables/booking-settlement-handlers';
 import { bookingNotificationHandlers } from '../bookings/notification-handlers';
+import { bookingStaffHandlers } from '../bookings/staff-notifier-handlers';
+import { receivablesCatalogueHandlers } from '../receivables/catalogue-notifier-handlers';
 import { ReceiptReprintRenderedNotificationHandler } from '../receivables/receipt-copy-handlers';
 import { SettlementUnmatchedAlertHandler } from '../receivables/settlement-alert-handler';
 import { EventDispatcher } from '../dispatcher';
@@ -135,7 +145,15 @@ export interface WorkerDeps {
   readonly deliveryQueries?: Partial<
     Pick<
       DeliveryDeps,
-      'properties' | 'plans' | 'members' | 'userContacts' | 'staffNames' | 'staff' | 'consent' | 'display'
+      | 'properties'
+      | 'plans'
+      | 'members'
+      | 'userContacts'
+      | 'staffNames'
+      | 'staff'
+      | 'consent'
+      | 'display'
+      | 'receiptAttachments'
     >
   >;
   /** BR-COM-04: the retry jitter in [0, 1) (Math.random when omitted; fixed in tests). */
@@ -169,6 +187,12 @@ export interface WorkerDeps {
    * the Bookings decisions). Production always passes it (main.ts); the worker suites of earlier slices compose without it.
    */
   readonly paidBookingSaga?: boolean;
+  /**
+   * I7 slice 5 (COM-02, OQ-91, OQ-261, OQ-321, OQ-332): register the consumers of the completed catalogue (the receivables
+   * catalogue notifier and the bookings staff notifier). Production always passes it (main.ts); the worker suites of earlier
+   * slices compose without it.
+   */
+  readonly catalogueNotices?: boolean;
   /** I6 slice 4 (NFR-13): the counters and alerts of the saga consumers (ids and codes only); main passes the logging monitor. */
   readonly sagaMonitor?: {
     count(metric: string, attrs: Readonly<Record<string, string>>): void;
@@ -258,6 +282,18 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     clock: deps.clock,
   });
   dispatcher.register(new InvoicePostedNotificationHandler(receivablesNotifier));
+  // I7 slice 5 (COM-02, OQ-91, OQ-261, OQ-321, OQ-332): the rest of the catalogue. Payment failed, cheque bounced, payment
+  // reversed, the invoice run events and the two staff payment requests; the bookings staff notices on their own consumer.
+  if (deps.catalogueNotices) {
+    const catalogue = new ReceivablesCatalogueNotifier({
+      uow: receivablesUow,
+      contacts: receivablesParties,
+      clock: deps.clock,
+    });
+    for (const handler of receivablesCatalogueHandlers(catalogue)) dispatcher.register(handler);
+    for (const handler of bookingStaffHandlers(new BookingStaffNotifier({ uow: bookingsUow })))
+      dispatcher.register(handler);
+  }
   // I5 slice 4 (BR-PAY-03): the payer of an online payment that became advance is told (notification port fake until I7).
   dispatcher.register(new PaymentSucceededNotificationHandler(receivablesNotifier));
   // I5 slice 6 (RCT-05): a rendered receipt goes to its payer on the enabled channels (notification port fake until I7).
@@ -557,8 +593,61 @@ function deliveryDepsOf(
       },
     },
     monitor: c.settings.monitor,
+    // I7 slice 5 (OQ-322): the receipt PDF an email of a receipt notice attaches, read through Receivables by UUID key.
+    ...(q.receiptAttachments
+      ? { receiptAttachments: q.receiptAttachments }
+      : deps.invoicePdf
+        ? {
+            receiptAttachments: new ReceiptAttachmentQuery({
+              uow: new PgReceivablesUnitOfWork(auditDeps),
+              objects: deps.invoicePdf.objects,
+            }),
+          }
+        : {}),
     webBaseUrl: deps.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
     // R26 (OQ-371): the stored backfill-wait alert threshold.
     opsSettings: c.opsSettings,
   };
+}
+
+/**
+ * I7 slice 5 (OQ-331, OQ-343, ADR-0005 addendum A): the member invitation sender of the worker. An email invitation goes through
+ * Communications' SecretMessageCommand (the invitation is the issuance; untracked; the destination as a keyed HMAC derived from
+ * the pepper under the same label as the API's); a mobile invitation is never sent by WhatsApp (Q-08) and goes to `inPerson`. A
+ * failure throws, so the member-invitation job is retried with the same invitation (its token is derived from the event).
+ */
+export function secretMessageInvitationSender(
+  deps: WorkerDeps,
+  o: {
+    readonly tenantName?: (tenantId: string) => Promise<string | null>;
+    readonly inPerson?: InvitationSender;
+  } = {},
+): InvitationSender {
+  const tenancy = createTenancyQueries(
+    new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+  );
+  const monitor = deps.sagaMonitor ?? { count: () => undefined, alert: () => undefined };
+  const secrets = new SecretMessageService({
+    uow: new PgSecretMessageUnitOfWork(deps.pool),
+    ids: deps.ids,
+    clock: deps.clock,
+    email: deps.messaging?.email ?? new NotConfiguredEmailChannel(),
+    hasher: new HmacDestinationHasher(destinationHmacKey(deps.pepper)),
+    monitor,
+    webBaseUrl: deps.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
+    tenantNames: {
+      tenantName: o.tenantName ?? (async (t) => (await tenancy.getTenantBrief(t))?.legalName ?? null),
+    },
+  });
+  return new SecretMessageInvitationSender({
+    secrets,
+    inPerson: o.inPerson ?? new FakeInvitationSender(),
+    monitor,
+    onFailure: 'throw',
+  });
+}
+
+/** OQ-343: the destination HMAC key, derived from the OTP pepper under its own label (the API derives the same key). */
+export function destinationHmacKey(pepper: string): Buffer {
+  return createHmac('sha256', pepper).update('propsquare/communications/secret-destination/v1').digest();
 }
