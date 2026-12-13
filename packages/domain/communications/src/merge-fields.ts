@@ -55,6 +55,8 @@ export const MERGE_FIELDS: Readonly<Record<string, MergeFieldKind>> = {
   'deposit.held': 'money',
   'deposit.released': 'money',
   'deposit.deducted': 'money',
+  // I7 slice 5 (OQ-296): how much of the released deposit went against the booking invoice.
+  'deposit.applied': 'money',
   // Invoice runs (staff).
   'run.period': 'text',
   'run.invoiceCount': 'count',
@@ -129,6 +131,7 @@ export const SAMPLE_MERGE_VALUES: Readonly<Record<string, MergeValue>> = {
   'deposit.held': '500000',
   'deposit.released': '400000',
   'deposit.deducted': '100000',
+  'deposit.applied': '150000',
   'run.period': 'December 2026',
   'run.invoiceCount': 120,
   'run.link': `${SAMPLE_BASE}/staff/invoice-runs/${SAMPLE_ID(5)}`,

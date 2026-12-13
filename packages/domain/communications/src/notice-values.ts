@@ -1,5 +1,5 @@
 import { isUuid } from '@propsquare/shared-kernel';
-import { isCountValue, isDateValue, isInstantValue, isMoneyValue } from './formatting';
+import { formatLocalDateDmy, isCountValue, isDateValue, isInstantValue, isMoneyValue } from './formatting';
 import type { MergeValue } from './merge-fields';
 
 /**
@@ -31,7 +31,17 @@ export interface NoticeFacts {
   readonly receipt: { readonly number: string; readonly amountMinor: string; readonly date: string } | null;
   readonly payment: { readonly amountMinor: string; readonly date: string } | null;
   readonly booking: { readonly amenityName: string; readonly startsAt: string; readonly endsAt: string } | null;
+  /**
+   * I7 slice 5 (OQ-332): the name of the member a staff notice is about (`memberId` in the data) and of the payer
+   * (`payerMemberId`), read through residency's published query at send time; never stored. Optional: absent where none is named.
+   */
+  readonly memberName?: string | null;
+  readonly payerName?: string | null;
 }
+
+/** I7 slice 5 (OQ-332): a staff notice (`staff.*`) links to the staff pages; every other notice to the member's own (`/me`). */
+export const isStaffNoticeKey = (templateKey: string | null | undefined): boolean =>
+  typeof templateKey === 'string' && templateKey.startsWith('staff.');
 
 /** ORG-05: the platform words used when the property has no label of its own. */
 const TERM_DEFAULTS: Readonly<Record<string, string>> = {
@@ -48,12 +58,24 @@ const LINKS: ReadonlyArray<readonly [string, string, string]> = [
   ['paymentId', 'payment.link', 'me/payments'],
   ['bookingId', 'booking.link', 'me/bookings'],
 ];
+/** I7 slice 5 (OQ-91, OQ-332): the staff pages of the same records, and of an invoice run (staff only). */
+const STAFF_LINKS: ReadonlyArray<readonly [string, string, string]> = [
+  ['invoiceId', 'invoice.link', 'staff/invoices'],
+  ['receiptId', 'receipt.link', 'staff/receipts'],
+  ['paymentId', 'payment.link', 'staff/payments'],
+  ['bookingId', 'booking.link', 'staff/bookings'],
+  ['runId', 'run.link', 'staff/invoice-runs'],
+];
 
-/** ADR-0008: the links a notice's ids give, on the web origin. */
-export function noticeLinks(webBaseUrl: string, data: NoticeData): Record<string, string> {
+/** ADR-0008: the links a notice's ids give, on the web origin; a staff notice's to the staff pages (I7 slice 5). */
+export function noticeLinks(
+  webBaseUrl: string,
+  data: NoticeData,
+  audience: 'member' | 'staff' = 'member',
+): Record<string, string> {
   const base = webBaseUrl.replace(/\/+$/, '');
   const out: Record<string, string> = {};
-  for (const [key, field, path] of LINKS) {
+  for (const [key, field, path] of audience === 'staff' ? STAFF_LINKS : LINKS) {
     const id = data[key];
     if (isUuid(id)) out[field] = `${base}/${path}/${id as string}`;
   }
@@ -73,13 +95,52 @@ const FROM_DATA: ReadonlyArray<readonly [string, string, (v: unknown) => boolean
   ['heldMinor', 'deposit.held', isMoneyValue],
   ['creditedMinor', 'deposit.released', isMoneyValue],
   ['deductedMinor', 'deposit.deducted', isMoneyValue],
+  // I7 slice 5 (OQ-296): what of the released deposit went against the booking invoice.
+  ['appliedMinor', 'deposit.applied', isMoneyValue],
   ['limitCount', 'usage.limit', isCountValue],
   ['totalCount', 'usage.sent', isCountValue],
 ];
 
 const isUsageMonthText = (v: unknown): boolean => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 
-export function noticeMergeValues(data: NoticeData, facts: NoticeFacts): Record<string, MergeValue> {
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+/**
+ * I7 slice 5 (OQ-91): the period of an invoice run as staff read it: the month's name when the run covers exactly one calendar
+ * month, otherwise its dates (DD-MM-YYYY, NFR-15). Null without a valid start date.
+ */
+export function runPeriodLabel(start: string | null | undefined, end: string | null | undefined): string | null {
+  if (!isDateValue(start)) return null;
+  const s = start as string;
+  if (!isDateValue(end)) return formatLocalDateDmy(s);
+  const e = end as string;
+  const [y, m, d] = s.split('-').map(Number) as [number, number, number];
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d === 1 && e === `${s.slice(0, 8)}${String(lastDay).padStart(2, '0')}`) return `${MONTHS[m - 1]} ${y}`;
+  return `${formatLocalDateDmy(s)} to ${formatLocalDateDmy(e)}`;
+}
+
+/**
+ * The merge values of a notice. `templateKey` (I7 slice 5) chooses the link audience: a staff notice links to the staff pages.
+ */
+export function noticeMergeValues(
+  data: NoticeData,
+  facts: NoticeFacts,
+  templateKey?: string | null,
+): Record<string, MergeValue> {
   const out: Record<string, MergeValue> = {};
   const put = (field: string, value: MergeValue | null | undefined) => {
     if (value !== null && value !== undefined && out[field] === undefined) out[field] = value;
@@ -106,16 +167,25 @@ export function noticeMergeValues(data: NoticeData, facts: NoticeFacts): Record<
     put('receipt.amount', facts.receipt.amountMinor);
     put('receipt.date', facts.receipt.date);
   }
-  for (const [field, link] of Object.entries(noticeLinks(facts.webBaseUrl, data))) put(field, link);
+  // I7 slice 5 (OQ-332): the names a staff notice shows, read at send time.
+  put('member.name', facts.memberName ?? null);
+  put('payer.name', facts.payerName ?? null);
+  const audience = isStaffNoticeKey(templateKey) ? 'staff' : 'member';
+  for (const [field, link] of Object.entries(noticeLinks(facts.webBaseUrl, data, audience))) put(field, link);
   for (const [key, field, valid] of FROM_DATA) {
     const v = data[key];
     if (v !== null && v !== undefined && valid(v)) put(field, v);
   }
   if (isUsageMonthText(data.usageMonth)) put('usage.month', data.usageMonth as string);
+  // I7 slice 5 (OQ-91): an invoice run's period and invoice count.
+  put('run.period', runPeriodLabel(data.periodStartDate as string | null, data.periodEndDate as string | null));
+  if (isCountValue(data.invoiceCount)) put('run.invoiceCount', data.invoiceCount as number);
   if (facts.payment) {
     put('payment.amount', facts.payment.amountMinor);
     put('payment.date', facts.payment.date);
   }
+  // I7 slice 5: a payment's date from the data when its record was not read (facts first).
+  if (isDateValue(data.paymentDate)) put('payment.date', data.paymentDate as string);
   if (facts.booking) {
     put('booking.amenity', facts.booking.amenityName);
     put('booking.start', facts.booking.startsAt);

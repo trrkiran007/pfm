@@ -56,7 +56,8 @@ const INVOICE = ['unit.code', 'account.label', 'invoice.number', 'invoice.total'
 const RECEIPT = ['unit.code', 'account.label', 'receipt.number', 'receipt.amount', 'receipt.date', 'receipt.link'];
 const PAYMENT = ['unit.code', 'account.label', 'payment.amount', 'payment.date', 'payment.link'];
 const BOOKING = ['unit.code', 'booking.amenity', 'booking.start', 'booking.end', 'booking.link'];
-const DEPOSIT = [...BOOKING, 'deposit.held', 'deposit.released', 'deposit.deducted'];
+// I7 slice 5 (OQ-296): the released notice says how much went against the invoice (the allowlist only grows).
+const DEPOSIT = [...BOOKING, 'deposit.held', 'deposit.released', 'deposit.deducted', 'deposit.applied'];
 const RUN = ['run.period', 'run.invoiceCount', 'run.link'];
 
 export const NOTICE_CATALOGUE: readonly CatalogueEntry[] = [
