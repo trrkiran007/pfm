@@ -2049,3 +2049,160 @@ describe('OQ-384 (R35) the backfill-wait alert is shared across workers', () => 
     ]);
   });
 });
+
+/**
+ * I7 slice 6 (BR-COM-03, COM-03, ADR-0018 "Dispatch"): a dues reminder is re-checked at send time through Receivables' published
+ * `InvoiceReminderStatus.forInvoices`, read after the claim with no transaction open. Paid or cancelled → the message is
+ * `cancelled` (`invoice_settled`) and no provider is called; partially paid is still reminded; no answer is a transient failure
+ * (`invoice_unavailable`, retried under BR-COM-04), never a guess. No escalation (OQ-323).
+ */
+describe('BR-COM-03 the send-time re-check of a dues reminder', () => {
+  const REMINDER_KEY = `dues-reminder:${INVOICE}:3`;
+  const statusReads: { tenantId: string; propertyId: string; ids: readonly string[]; openTx: number }[] = [];
+  let state: string | null = 'posted';
+  // The reminder's own platform text (the fake store's other templates are the invoice notice's).
+  const duesTemplate = (channel: 'email' | 'in_app'): StoredTemplate => ({
+    ...template(channel),
+    id: channel === 'email' ? ID(42) : ID(43),
+    templateKey: 'receivables.dues.reminder',
+    subject: '{{term.maintenance}} due for {{account.label}}',
+    body: 'Dear {{recipient.name}}, a balance of {{invoice.balance}} on invoice {{invoice.number}} for {{account.label}} is due on {{invoice.dueDate}}: {{invoice.link}}',
+  });
+  const reminderUow = {
+    run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>): Promise<T> =>
+      uow.run(scope, (tx) =>
+        fn({
+          ...tx,
+          templates: {
+            ...tx.templates,
+            listVisible: async (f) =>
+              f?.templateKey === 'receivables.dues.reminder'
+                ? [duesTemplate('email'), duesTemplate('in_app')].filter((t) => !f.channel || t.channel === f.channel)
+                : tx.templates.listVisible(f),
+          },
+        }),
+      ),
+  };
+  const reminderDeps = (): DeliveryDeps => ({
+    ...deps(),
+    uow: reminderUow,
+    invoiceStatus: {
+      forInvoices: async (tenantId, propertyId, ids) => {
+        statusReads.push({ tenantId, propertyId, ids: [...ids], openTx: w.openTx });
+        return state === null ? [] : ids.map((invoiceId) => ({ invoiceId, state: state as string }));
+      },
+    },
+  });
+  const queuedReminder = async (): Promise<MessageRow> => {
+    await new IntakeService(reminderDeps()).handle({
+      eventId: ID(9800),
+      eventType: CommunicationsEvents.NoticeRequested,
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      request: {
+        templateKey: 'receivables.dues.reminder',
+        idempotencyKey: REMINDER_KEY,
+        recipient: { kind: 'member', memberId: MEMBER },
+        channel: 'email',
+        unitId: UNIT,
+        data: { invoiceId: INVOICE, dueDate: '2026-12-15' },
+      },
+    });
+    const m = w.messages.find((x) => x.sourceEventId === REMINDER_KEY);
+    if (!m) throw new Error('setup: no queued reminder');
+    return m;
+  };
+  const dispatch = (m: MessageRow, d: DeliveryDeps = reminderDeps()) =>
+    new DispatchService(d).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+
+  beforeEach(() => {
+    statusReads.length = 0;
+    state = 'posted';
+  });
+
+  it('BR-COM-03: an invoice paid since the reminder was queued cancels it (invoice_settled); no provider call; the move is in the log', async () => {
+    const m = await queuedReminder();
+    state = 'paid';
+    expect(await dispatch(m)).toEqual({ status: 'cancelled', reason: 'invoice_settled' });
+    expect(w.sendLog).toEqual([]);
+    expect(w.messages.find((x) => x.id === m.id)).toMatchObject({
+      status: 'cancelled',
+      failureCode: 'invoice_settled',
+      claimedUntil: null,
+    });
+    expect(w.events.filter((e) => e.messageId === m.id).map((e) => [e.fromStatus, e.toStatus, e.code])).toEqual([
+      [null, 'queued', null],
+      ['queued', 'cancelled', 'invoice_settled'],
+    ]);
+    expect(w.monitor).toContainEqual({
+      metric: 'notification_message',
+      attrs: { tenantId: TENANT, channel: 'email', status: 'cancelled' },
+    });
+  });
+
+  it('BR-COM-03: a cancelled invoice cancels the reminder the same way', async () => {
+    const m = await queuedReminder();
+    state = 'cancelled';
+    expect(await dispatch(m)).toEqual({ status: 'cancelled', reason: 'invoice_settled' });
+    expect(w.sendLog).toEqual([]);
+  });
+
+  it('BR-COM-03: a posted or partially paid invoice is still reminded (sent once)', async () => {
+    const m = await queuedReminder();
+    state = 'partially_paid';
+    expect(await dispatch(m)).toEqual({ status: 'sent', providerMessageId: 'prov-1' });
+    expect(w.sendLog).toEqual([{ channel: 'email', to: 'resident@example.test', ref: m.id, openTx: 0 }]);
+  });
+
+  it('ADR-0018 / CLAUDE.md section 5: the state is read through the published query with the message’s tenant, property and invoice, outside any transaction', async () => {
+    const m = await queuedReminder();
+    await dispatch(m);
+    expect(statusReads).toEqual([{ tenantId: TENANT, propertyId: PROPERTY, ids: [INVOICE], openTx: 0 }]);
+  });
+
+  it('BR-COM-03 / BR-COM-04: no answer (or no query bound) is a transient failure invoice_unavailable: retried, never sent or cancelled on a guess', async () => {
+    const m = await queuedReminder();
+    state = null;
+    const out = await dispatch(m);
+    expect(out).toMatchObject({ status: 'retry', code: 'invoice_unavailable' });
+    expect(w.sendLog).toEqual([]);
+    expect(w.messages.find((x) => x.id === m.id)).toMatchObject({
+      status: 'queued',
+      failureCode: 'invoice_unavailable',
+    });
+    const { invoiceStatus: _none, ...unbound } = reminderDeps();
+    w.now = new Date(T0.getTime() + 3_600_000);
+    expect(await dispatch(m, unbound)).toMatchObject({ status: 'retry', code: 'invoice_unavailable' });
+    expect(w.sendLog).toEqual([]);
+  });
+
+  it('BR-COM-03: a reminder whose retries are exhausted without an answer fails invoice_unavailable (never sent)', async () => {
+    const m = await queuedReminder();
+    state = null;
+    for (let i = 0; i < MAX_SEND_ATTEMPTS; i++) {
+      w.now = new Date(T0.getTime() + (i + 1) * 3_600_000);
+      await dispatch(m);
+    }
+    expect(w.messages.find((x) => x.id === m.id)).toMatchObject({
+      status: 'failed',
+      failureCode: 'invoice_unavailable',
+    });
+    expect(w.sendLog).toEqual([]);
+  });
+
+  it('BR-COM-03: any other notice is never re-checked against Receivables', async () => {
+    const m = await queued();
+    state = 'paid';
+    expect(await dispatch(m)).toMatchObject({ status: 'sent' });
+    expect(statusReads).toEqual([]);
+  });
+
+  it('OQ-323: a cancelled reminder raises no escalation (no further message, no alert)', async () => {
+    const m = await queuedReminder();
+    state = 'paid';
+    await dispatch(m);
+    expect(w.messages).toHaveLength(1);
+    expect(w.alertsRaised).toEqual([]);
+    expect(w.outbox.filter((e) => e.type !== CommunicationsEvents.MessageQueued)).toEqual([]);
+  });
+});
