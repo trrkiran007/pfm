@@ -212,3 +212,38 @@ describe('BR-COM-03 InvoiceReminderStatus.forInvoices against PostgreSQL', () =>
     expect(reads.some((q) => /FOR UPDATE/.test(q))).toBe(false);
   });
 });
+
+describe('COM-03 / BR-BKG-06 migration 0136 the due-date index narrowed to numbered open invoices', () => {
+  it('COM-03 / BR-BKG-06: migration 0136 re-creates invoice_open_by_due_date over (tenant, property, due date) for posted and partially paid rows that carry their number (0031 invoice_number_iff_posted), so the account standing read cannot take it from 0106', async () => {
+    const { rows } = await db.superPool.query<{ indexdef: string }>(
+      `SELECT indexdef FROM pg_indexes WHERE schemaname = 'receivables' AND indexname = 'invoice_open_by_due_date'`,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.indexdef).toMatch(/\(tenant_id, property_id, due_date\)/);
+    expect(rows[0]!.indexdef).toMatch(/number IS NOT NULL/);
+    expect(rows[0]!.indexdef).toMatch(/deleted_at IS NULL/);
+  });
+
+  it('COM-03: with sequential scans off the planner answers the reminder read, as the repository issues it, from invoice_open_by_due_date', async () => {
+    const w = world();
+    const { property } = await seed(w, ['2027-01-31']);
+    log.length = 0;
+    await createDuesReminderQueries(w.deps.uow).openInvoicesDueOn(w.tenant, property, ['2027-01-31']);
+    const read = log.find((q) => /FROM receivables\.invoice\b/.test(q));
+    expect(read).toBeDefined();
+    const client = await db.superPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL enable_seqscan = off');
+      const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${read!}`, [
+        w.tenant,
+        property,
+        ['2027-01-31', '2027-02-03'],
+      ]);
+      await client.query('ROLLBACK');
+      expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toContain('invoice_open_by_due_date');
+    } finally {
+      client.release();
+    }
+  });
+});
