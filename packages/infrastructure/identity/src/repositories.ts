@@ -23,7 +23,7 @@ import type {
   User,
 } from '@propsquare/domain-identity';
 import type { TenantRole } from '@propsquare/shared-kernel';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -422,6 +422,39 @@ export class DrizzleInvitationRepository implements InvitationRepository {
   }
   async markSent(id: string, at: Date) {
     await this.db.update(s.invitation).set({ sentAt: at }).where(eq(s.invitation.id, id));
+  }
+  /** R34: nothing was sent; it waits for an in-person share (never on a sent invitation). */
+  async markAwaitingInPerson(id: string, at: Date) {
+    await this.db
+      .update(s.invitation)
+      .set({ deliveryStatus: 'awaiting_in_person', updatedAt: at })
+      .where(and(eq(s.invitation.id, id), isNull(s.invitation.sentAt), isNull(s.invitation.deliveryStatus)));
+  }
+  async deliveryOf(id: string): Promise<'awaiting_in_person' | 'shared_in_person' | null> {
+    const [r] = await this.db
+      .select({ d: s.invitation.deliveryStatus })
+      .from(s.invitation)
+      .where(eq(s.invitation.id, id));
+    return r?.d === 'awaiting_in_person' || r?.d === 'shared_in_person' ? r.d : null;
+  }
+  /**
+   * R34: a fresh token hash replaces the invitation's (the old one stops resolving). The invitation must be visible under the
+   * caller's tenant RLS and awaiting or already shared in person; false otherwise (another tenant's id changes nothing).
+   */
+  async replaceToken(invitationId: string, tokenHash: string, at: Date) {
+    const marked = await this.db
+      .update(s.invitation)
+      .set({ deliveryStatus: 'shared_in_person', updatedAt: at })
+      .where(and(eq(s.invitation.id, invitationId), isNotNull(s.invitation.deliveryStatus)))
+      .returning({ tenantId: s.invitation.tenantId });
+    const tenantId = marked[0]?.tenantId;
+    if (!tenantId) return false;
+    const res = await this.db
+      .update(s.invitationToken)
+      .set({ tokenHash })
+      .where(and(eq(s.invitationToken.invitationId, invitationId), eq(s.invitationToken.tenantId, tenantId)))
+      .returning({ id: s.invitationToken.invitationId });
+    return res.length === 1;
   }
   async get(id: string) {
     const [r] = await this.db.select().from(s.invitation).where(eq(s.invitation.id, id));

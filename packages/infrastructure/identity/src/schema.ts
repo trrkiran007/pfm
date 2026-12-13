@@ -113,4 +113,6 @@ export const invitation = identity.table('invitation', {
   sourceEventId: uuid('source_event_id'),
   /** M6: set once the invitation has been delivered (migration 0021). */
   sentAt: ts('sent_at'),
+  /** R34: `awaiting_in_person` (nothing sent) or `shared_in_person` (a fresh token shared by staff); migration 0128. */
+  deliveryStatus: text('delivery_status'),
 });

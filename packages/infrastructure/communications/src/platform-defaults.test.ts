@@ -54,7 +54,14 @@ describe('COM-15 / OQ-334 platform WhatsApp mappings', () => {
     const want = NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp'))
       .map((e) => e.templateKey)
       .sort();
-    expect(PLATFORM_WHATSAPP_MAPPINGS.map((m) => m.templateKey).sort()).toEqual(want);
+    // A15 (R32 / OQ-388): each key has exactly one v1 mapping; the receipt keys add a pending v2 (the names stay unique).
+    const v1 = PLATFORM_WHATSAPP_MAPPINGS.filter((m) => m.providerTemplateName.endsWith('_v1'));
+    expect(v1.map((m) => m.templateKey).sort()).toEqual(want);
+    expect(
+      PLATFORM_WHATSAPP_MAPPINGS.filter((m) => !m.providerTemplateName.endsWith('_v1')).every(
+        (m) => m.approvalStatus === 'pending',
+      ),
+    ).toBe(true);
     for (const m of PLATFORM_WHATSAPP_MAPPINGS) {
       expect(m.providerTemplateName).toMatch(/^[a-z0-9_]{1,512}$/);
       expect(m.language).toBe('en');

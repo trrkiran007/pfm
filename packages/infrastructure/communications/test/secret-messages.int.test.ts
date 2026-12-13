@@ -116,7 +116,7 @@ describe('OQ-331 / OQ-343 SecretMessageCommand on PostgreSQL', () => {
     expect(out.status).toBe('sent');
     expect(email.sent).toHaveLength(1);
     expect(email.sent[0]!.clientReference).toBe(`untracked-${out.messageId}`);
-    expect(email.sent[0]!.text).toContain(`https://app.propsquare.test/invite?token=${SECRET}`);
+    expect(email.sent[0]!.text).toContain(`https://app.propsquare.test/invite#token=${SECRET}`);
     const [row] = (await rowsOf(TENANT_A)).filter((r) => r.source_id === source);
     expect(row).toMatchObject({
       id: out.messageId,

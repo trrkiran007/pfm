@@ -45,12 +45,22 @@ const ACCOUNT_LABEL_KEYS = [
 ];
 /** R23 / OQ-370 (I7 slice 5): the deposit released texts migration 0127 rewrote to name {{deposit.applied}} (version 2). */
 const DEPOSIT_APPLIED_KEYS = ['booking.deposit_released'];
+/** R32 / OQ-387, OQ-388 (I7 slice 5 fix pass): the texts migration 0131 rewrote (version 2); plan-limit: its email only. */
+const FIX_PASS_KEYS = ['staff.payment.confirmation_needed', 'staff.booking.approval_needed'];
+const fixPassRewrote = (key: string, channel: string) =>
+  (FIX_PASS_KEYS.includes(key) && channel !== 'whatsapp') ||
+  (key === 'communications.plan_limit_reached' && channel === 'email');
+/** R32 / OQ-388: the v1 WhatsApp mappings (one per key); the receipt keys add a pending v2 that no template row names yet. */
+const V1_MAPPINGS = PLATFORM_WHATSAPP_MAPPINGS.filter((m) => m.providerTemplateName.endsWith('_v1'));
 /**
  * The version each platform default holds after every migration: 2 for the R22 and R23 rewrites (text channels), 1 otherwise.
- * A15 (R23 / OQ-370): the deposit released key joins the rewritten keys.
+ * A15 (R23 / OQ-370): the deposit released key joins the rewritten keys. A15 (R32): so do the 0131 rewrites.
  */
 const versionOf = (key: string, channel: string) =>
-  (ACCOUNT_LABEL_KEYS.includes(key) || DEPOSIT_APPLIED_KEYS.includes(key)) && channel !== 'whatsapp' ? 2 : 1;
+  ((ACCOUNT_LABEL_KEYS.includes(key) || DEPOSIT_APPLIED_KEYS.includes(key)) && channel !== 'whatsapp') ||
+  fixPassRewrote(key, channel)
+    ? 2
+    : 1;
 let uow: PgCommunicationsUnitOfWork;
 
 const asApp = (ctx: RequestDbContext, sql: string, params: unknown[] = []) =>
@@ -119,7 +129,8 @@ describe('OQ-348 migration 0117: the platform defaults and mappings equal the Ty
       PLATFORM_DEFAULT_TEMPLATES.map((t) => [`${t.templateKey}|${t.channel}`, t.language, t.subject, t.body]).sort(),
     );
     const wa = rows.filter((r) => r.channel === 'whatsapp');
-    expect(wa.map((r) => r.template_key).sort()).toEqual(PLATFORM_WHATSAPP_MAPPINGS.map((m) => m.templateKey).sort());
+    // A15 (R32 / OQ-388): each WhatsApp default names its key's v1 mapping (the v2 mappings wait for approval).
+    expect(wa.map((r) => r.template_key).sort()).toEqual(V1_MAPPINGS.map((m) => m.templateKey).sort());
     for (const r of wa) expect([r.mapping_key, r.subject, r.body]).toEqual([r.template_key, null, null]);
     // A15 (R22 / OQ-369): migration 0123 rewrote the receivables texts, so those defaults are at version 2 (others stay 1).
     for (const r of rows)
@@ -156,10 +167,14 @@ describe('OQ-348 migration 0117: the platform defaults and mappings equal the Ty
                        AND r.whatsapp_template_id IS NOT DISTINCT FROM t.whatsapp_template_id)::int AS current
          FROM communications.notification_template t JOIN ${R} r ON r.template_id = t.id`,
     );
-    const defaults = PLATFORM_DEFAULT_TEMPLATES.length + PLATFORM_WHATSAPP_MAPPINGS.length;
-    // A15 (R23 / OQ-370): the 0127 rewrites of the deposit released texts add their version 2 revisions.
+    // A15 (R32 / OQ-388): one WhatsApp default per v1 mapping (a v2 mapping has no template row of its own).
+    const defaults = PLATFORM_DEFAULT_TEMPLATES.length + V1_MAPPINGS.length;
+    // A15 (R23 / OQ-370): the 0127 rewrites of the deposit released texts add their version 2 revisions. A15 (R32): so do 0131's.
     const rewritten = PLATFORM_DEFAULT_TEMPLATES.filter(
-      (t) => ACCOUNT_LABEL_KEYS.includes(t.templateKey) || DEPOSIT_APPLIED_KEYS.includes(t.templateKey),
+      (t) =>
+        ACCOUNT_LABEL_KEYS.includes(t.templateKey) ||
+        DEPOSIT_APPLIED_KEYS.includes(t.templateKey) ||
+        fixPassRewrote(t.templateKey, t.channel),
     ).length;
     expect(rows[0]).toEqual({ ok: true, n: defaults + rewritten, current: defaults });
   });
@@ -364,9 +379,11 @@ describe('R22 / OQ-369 migration 0123: the receivables notices name the account'
 
   it('R22 / OQ-369: the WhatsApp mappings of those keys name no unit (their variable lists are unchanged and need no account)', async () => {
     const { rows } = await db.superPool.query<{ template_key: string; variables: string[] }>(
-      `SELECT template_key, variables FROM communications.whatsapp_template WHERE template_key = ANY($1::text[])`,
+      `SELECT template_key, variables FROM communications.whatsapp_template
+        WHERE template_key = ANY($1::text[]) AND provider_template_name LIKE '%\\_v1'`,
       [ACCOUNT_LABEL_KEYS],
     );
+    // A15 (R32 / OQ-388): the v1 mappings (the receipt keys' pending v2 adds only the receipt link, checked in fix-pass).
     expect(rows).toHaveLength(ACCOUNT_LABEL_KEYS.length);
     for (const r of rows) expect(r.variables, r.template_key).not.toContain('unit.code');
   });

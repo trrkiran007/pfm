@@ -125,7 +125,7 @@ const TEXT: Readonly<Record<string, { readonly subject: string; readonly line: s
   },
   'staff.booking.approval_needed': {
     subject: 'Approval needed: {{booking.amenity}} for {{member.name}}',
-    line: '{{member.name}} ({{term.unit}} {{unit.code}}) asked to book {{booking.amenity}} from {{booking.start}} to {{booking.end}}. Review: {{booking.link}}',
+    line: '{{member.name}} ({{account.label}}) asked to book {{booking.amenity}} from {{booking.start}} to {{booking.end}}. Review: {{booking.link}}',
   },
   'staff.invoice_run.awaiting_approval': {
     subject: 'Invoice run {{run.period}} awaits approval',
@@ -141,7 +141,7 @@ const TEXT: Readonly<Record<string, { readonly subject: string; readonly line: s
   },
   'staff.payment.confirmation_needed': {
     subject: 'Payment confirmation needed: {{payment.amount}}',
-    line: 'A payment of {{payment.amount}} from {{payer.name}} on {{payment.date}} for {{term.unit}} {{unit.code}} needs confirmation. Review: {{payment.link}}',
+    line: 'A payment of {{payment.amount}} from {{payer.name}} on {{payment.date}} for {{account.label}} needs confirmation. Review: {{payment.link}}',
   },
   'staff.payment.reversal_requested': {
     subject: 'Payment reversal requested: {{payment.amount}}',
@@ -193,6 +193,10 @@ const NOT_APPROVED: Readonly<Record<string, WhatsAppApprovalStatus>> = {
   'staff.invoice_run.failed': 'rejected',
 };
 
+/** OQ-388 (R32): tenant-level notices have no property; their email signs off with the tenant's name. */
+const TENANT_LEVEL: ReadonlySet<string> = new Set(['communications.plan_limit_reached']);
+const signOff = (key: string) => (TENANT_LEVEL.has(key) ? '{{tenant.name}}' : '{{property.name}}');
+
 const textOf = (key: string) => {
   const t = TEXT[key];
   if (!t) throw new Error(`no default text for ${key}`);
@@ -220,12 +224,13 @@ export const PLATFORM_DEFAULT_TEMPLATES: readonly PlatformDefaultTemplate[] = NO
         channel,
         language: 'en' as const,
         subject: t.subject,
-        body: channel === 'email' ? `Dear {{recipient.name}},\n\n${t.line}\n\nRegards,\n{{property.name}}` : t.line,
+        body:
+          channel === 'email' ? `Dear {{recipient.name}},\n\n${t.line}\n\nRegards,\n${signOff(e.templateKey)}` : t.line,
       };
     }),
 );
 
-export const PLATFORM_WHATSAPP_MAPPINGS: readonly PlatformWhatsAppMapping[] = NOTICE_CATALOGUE.filter((e) =>
+const V1_MAPPINGS: readonly PlatformWhatsAppMapping[] = NOTICE_CATALOGUE.filter((e) =>
   e.channels.includes('whatsapp'),
 ).map((e) => {
   const variables = ['recipient.name', 'property.name', ...waFacts(e.templateKey, e.mergeFields)];
@@ -242,3 +247,31 @@ export const PLATFORM_WHATSAPP_MAPPINGS: readonly PlatformWhatsAppMapping[] = NO
     approvalStatus: NOT_APPROVED[e.templateKey] ?? 'approved',
   };
 });
+
+/**
+ * OQ-388 (R32): the receipt notices' `_v2` provider templates add the receipt link as a URL button (its variable is the receipt
+ * id, the last path segment; never a number, ADR-0008). Loaded `pending`: dispatch keeps sending v1 until the provider approves
+ * v2 (supersedingWhatsAppMapping). Appended after the v1 mappings (R1: pinned lists only grow at the end).
+ */
+const RECEIPT_V2_KEYS = [
+  'receivables.receipt.issued',
+  'receivables.receipt.provisional',
+  'receivables.receipt.cancelled',
+  'receivables.receipt.duplicate',
+] as const;
+
+export const PLATFORM_WHATSAPP_MAPPINGS: readonly PlatformWhatsAppMapping[] = [
+  ...V1_MAPPINGS,
+  ...RECEIPT_V2_KEYS.map((key): PlatformWhatsAppMapping => {
+    const v1 = V1_MAPPINGS.find((m) => m.templateKey === key);
+    if (!v1) throw new Error(`no v1 mapping for ${key}`);
+    return {
+      templateKey: key,
+      providerTemplateName: v1.providerTemplateName.replace(/_v1$/, '_v2'),
+      language: 'en',
+      variables: [...v1.variables, 'receipt.link'],
+      bodyPreview: `${v1.bodyPreview} [View receipt: button {{6}}]`,
+      approvalStatus: 'pending',
+    };
+  }),
+];

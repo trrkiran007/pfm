@@ -46,6 +46,8 @@ const TEXT_DEFAULTS = NOTICE_CATALOGUE.filter((e) => !e.secret).flatMap((e) =>
   e.channels.filter((c) => c !== 'whatsapp'),
 ).length;
 const WA_DEFAULTS = NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp')).length;
+/** A15 (R32 / OQ-388, migration 0132): the four receipt keys add a pending `_v2` mapping beside their v1. */
+const WA_MAPPINGS = WA_DEFAULTS + 4;
 
 async function override(tenantId: string, propertyId: string, key = 'booking.confirmed'): Promise<string> {
   const id = ids.next();
@@ -72,7 +74,7 @@ describe('COM-05 / COM-15 migration 0115 and the platform defaults', () => {
     const approved = PLATFORM_WHATSAPP_MAPPINGS.filter((m) => m.approvalStatus !== 'pending').length;
     expect(firstSeed).toEqual({ mappings: approved });
     expect(PLATFORM_DEFAULT_TEMPLATES).toHaveLength(TEXT_DEFAULTS);
-    expect(PLATFORM_WHATSAPP_MAPPINGS).toHaveLength(WA_DEFAULTS);
+    expect(PLATFORM_WHATSAPP_MAPPINGS).toHaveLength(WA_MAPPINGS);
     const again = await seedPlatformTemplates(db.appPool, { ids, clock });
     expect(again).toEqual({ mappings: 0 });
     const { rows } = await db.superPool.query<{ n: number }>(
@@ -107,7 +109,7 @@ describe('COM-05 / COM-15 migration 0115 and the platform defaults', () => {
     expect(await countAs({ tenantId: TENANT_B, propertyId: B_P1 }, 'notification_template', 'tenant_id IS NULL')).toBe(
       TEXT_DEFAULTS + WA_DEFAULTS,
     );
-    expect(await countAs({ tenantId: TENANT_A }, 'whatsapp_template')).toBe(WA_DEFAULTS);
+    expect(await countAs({ tenantId: TENANT_A }, 'whatsapp_template')).toBe(WA_MAPPINGS);
     const client = await db.appPool.connect();
     try {
       await client.query('BEGIN');
@@ -284,7 +286,7 @@ describe('COM-05 / COM-15 the communications unit of work', () => {
 
   it('COM-15: the mappings are listed in every scope; setStatus works only in platform scope, versioned', async () => {
     const list = await uow.run(scope, (tx) => tx.whatsapp.list());
-    expect(list).toHaveLength(WA_DEFAULTS);
+    expect(list).toHaveLength(WA_MAPPINGS);
     const m = list.find((x) => x.templateKey === 'booking.confirmed');
     if (!m) throw new Error('mapping');
     expect(m).toMatchObject({ provider: 'touchbaze', language: 'en', approvalStatus: 'approved', tenantId: null });
