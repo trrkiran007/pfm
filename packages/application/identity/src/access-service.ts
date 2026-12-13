@@ -569,7 +569,8 @@ export class AccessService {
    */
   private async attachMemberMobile(user: User, mobile: string, inv: Invitation, meta: RequestMeta): Promise<User> {
     try {
-      return await this.d.uow.run({ tenantId: null }, async (tx) => {
+      // Under the invitation's tenant: the audit row is the tenant's; identity.user is global (no RLS).
+      return await this.d.uow.run({ tenantId: inv.tenantId, userId: user.id }, async (tx) => {
         const current = await tx.users.get(user.id);
         if (!current) return user;
         const holder = await tx.users.findByIdentifier({ kind: 'mobile', value: mobile });
