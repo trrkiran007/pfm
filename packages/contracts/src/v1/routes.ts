@@ -3940,6 +3940,41 @@ export const V1_ROUTES: readonly RouteDef[] = [
     },
     errors: [400, 403, 404, 409],
   },
+  // I7 slice 6 (COM-03): the dues reminder schedule, appended after the earlier routes (R12).
+  {
+    method: 'get',
+    path: '/properties/{propertyId}/notification-rules/{ruleId}',
+    operationId: 'getNotificationRule',
+    tag: 'communications',
+    summary: "A property's dues reminder schedule (or the stored default)",
+    description:
+      "COM-03 (I7 slice 6). The schedule of dues reminders: days relative to the due date, the local send time in the property timezone and the channels. The platform default (`scope: platform`) is the stored BRD schedule (-3, 0, 3, 7 and 15 days at 10:00, every channel); a property's own rule (`scope: property`) overrides it. Tenant admin, property manager and accountant; others are 403 FORBIDDEN; another tenant's or property's rule is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.",
+    requirements: ['COM-03', 'BR-COM-03', 'BR-ACC-01', 'API-08'],
+    auth: true,
+    params: z.object({ propertyId: UuidV7Schema, ruleId: UuidV7Schema }),
+    query: ReadParamsSchema,
+    response: CM.NotificationRuleSchema,
+    codes: CMD.codes.getNotificationRule,
+    examples: CMD.examples.getNotificationRule,
+    errors: [400, 403, 404],
+  },
+  {
+    method: 'put',
+    path: '/properties/{propertyId}/notification-rules/{ruleId}',
+    operationId: 'updateNotificationRule',
+    tag: 'communications',
+    summary: "Change a property's dues reminder schedule",
+    description:
+      "COM-03 (I7 slice 6). Changing the platform default stores the property's own rule at version 1 (the default is untouched); changing the property's own rule updates it in place. `version` is the version read: a stale one, or the default once the property has its own, is 409 VERSION_CONFLICT. Offsets are unique, within -30..90, at most ten; the send time is HH:mm; channels are in_app, email and whatsapp (400 VALIDATION_FAILED). An archived property is 422 PROPERTY_ARCHIVED. Tenant admin, property manager and accountant. Audited.",
+    requirements: ['COM-03', 'BR-COM-03', 'BR-ACC-01'],
+    auth: true,
+    params: z.object({ propertyId: UuidV7Schema, ruleId: UuidV7Schema }),
+    body: CM.UpdateNotificationRuleBody,
+    response: CM.NotificationRuleSchema,
+    codes: CMD.codes.updateNotificationRule,
+    examples: CMD.examples.updateNotificationRule,
+    errors: [400, 403, 404, 409, 422],
+  },
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */

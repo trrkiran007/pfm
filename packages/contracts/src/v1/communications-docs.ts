@@ -175,6 +175,15 @@ export const codes = {
     404: ['NOT_FOUND'],
     429: ['RATE_LIMITED'],
   },
+  // I7 slice 6 (COM-03).
+  getNotificationRule: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  updateNotificationRule: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
 } as const;
 
 const PROPERTY = '0196f3e2-3333-7aaa-8bbb-000000000006';
@@ -196,6 +205,20 @@ const SETTINGS = {
   propertyId: PROPERTY,
   enabledChannels: ['in_app', 'email', 'whatsapp'],
   planChannels: ['in_app', 'email', 'whatsapp'],
+  version: 1,
+  updatedAt: AT,
+};
+
+/** COM-03: the stored BRD schedule (migration 0135). */
+const DEFAULT_RULE = {
+  id: '01936f00-0135-7000-8001-000000000001',
+  kind: 'dues_reminder',
+  scope: 'platform',
+  propertyId: null,
+  offsetsDays: [-3, 0, 3, 7, 15],
+  sendTime: '10:00',
+  channels: ['in_app', 'email', 'whatsapp'],
+  enabled: true,
   version: 1,
   updatedAt: AT,
 };
@@ -302,5 +325,18 @@ export const examples = {
   receiveMessagingWebhook: {
     request: { id: 'tb-evt-0001', messageId: 'tb-msg-0001', status: 'delivered', timestamp: AT },
     response: { received: 1 },
+  },
+  getNotificationRule: { response: DEFAULT_RULE },
+  updateNotificationRule: {
+    request: { version: 1, offsetsDays: [-5, 0, 10], sendTime: '09:30', channels: ['in_app', 'email'], enabled: true },
+    response: {
+      ...DEFAULT_RULE,
+      id: '0196f3e2-3333-7aaa-8bbb-000000000135',
+      scope: 'property',
+      propertyId: PROPERTY,
+      offsetsDays: [-5, 0, 10],
+      sendTime: '09:30',
+      channels: ['in_app', 'email'],
+    },
   },
 } as const;

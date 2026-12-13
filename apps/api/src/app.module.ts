@@ -59,6 +59,7 @@ import {
   MyNotificationPreferencesController,
   MyNotificationsController,
   NotificationTemplatesController,
+  NotificationRulesController,
   NotificationUsageController,
   PlatformMessagingController,
 } from './modules/communications.controller';
@@ -135,6 +136,8 @@ export class AppModule {
         DeliveryLogController,
         // I7 slice 4 (COM-07, COM-15): the provider status webhook (appended, R12).
         MessagingWebhookController,
+        // I7 slice 6 (COM-03): the dues reminder schedule (appended, R12).
+        NotificationRulesController,
       ],
       providers: [
         ...base,

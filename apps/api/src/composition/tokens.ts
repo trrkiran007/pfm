@@ -10,6 +10,7 @@ import type {
 } from '@propsquare/application-bookings';
 import type {
   ChannelSettingsService,
+  NotificationRuleService,
   DeliveryLogService,
   InAppCentreService,
   PreferenceService,
@@ -171,5 +172,7 @@ export interface AppServices {
     readonly deliveryLog: DeliveryLogService;
     /** I7 slice 4 (COM-07, COM-15, ADR-0018): the provider status webhooks (unauthenticated; signature only). */
     readonly webhooks: MessagingWebhookService;
+    /** I7 slice 6 (COM-03): the property's dues reminder schedule. */
+    readonly notificationRules: NotificationRuleService;
   };
 }

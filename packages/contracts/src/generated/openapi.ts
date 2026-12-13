@@ -4709,6 +4709,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/notification-rules/{ruleId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A property's dues reminder schedule (or the stored default)
+     * @description COM-03 (I7 slice 6). The schedule of dues reminders: days relative to the due date, the local send time in the property timezone and the channels. The platform default (`scope: platform`) is the stored BRD schedule (-3, 0, 3, 7 and 15 days at 10:00, every channel); a property's own rule (`scope: property`) overrides it. Tenant admin, property manager and accountant; others are 403 FORBIDDEN; another tenant's or property's rule is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
+     *
+     *     Requirements: COM-03, BR-COM-03, BR-ACC-01, API-08
+     */
+    get: operations['getNotificationRule'];
+    /**
+     * Change a property's dues reminder schedule
+     * @description COM-03 (I7 slice 6). Changing the platform default stores the property's own rule at version 1 (the default is untouched); changing the property's own rule updates it in place. `version` is the version read: a stale one, or the default once the property has its own, is 409 VERSION_CONFLICT. Offsets are unique, within -30..90, at most ten; the send time is HH:mm; channels are in_app, email and whatsapp (400 VALIDATION_FAILED). An archived property is 422 PROPERTY_ARCHIVED. Tenant admin, property manager and accountant. Audited.
+     *
+     *     Requirements: COM-03, BR-COM-03, BR-ACC-01
+     */
+    put: operations['updateNotificationRule'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9961,6 +9989,44 @@ export interface components {
     };
     ShareInvitation: {
       version: number;
+    };
+    NotificationRule: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /** @enum {string} */
+      kind: 'dues_reminder';
+      /**
+       * @description `platform`: the stored BRD default (changing it stores the property’s own rule); `property`: the property’s own.
+       * @enum {string}
+       */
+      scope: 'platform' | 'property';
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string | null;
+      /** @description Days relative to the due date (negative: before), e.g. -3, 0, 3, 7, 15. */
+      offsetsDays: number[];
+      /**
+       * @description Local time in the property timezone, HH:mm.
+       * @example 10:00
+       */
+      sendTime: string;
+      channels: components['schemas']['TemplateChannel'][];
+      enabled: boolean;
+      version: number;
+      /** Format: date-time */
+      updatedAt: string;
+    };
+    UpdateNotificationRule: {
+      version: number;
+      offsetsDays: number[];
+      sendTime: string;
+      channels: components['schemas']['TemplateChannel'][];
+      enabled: boolean;
     };
   };
   responses: never;
@@ -42007,6 +42073,321 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getNotificationRule: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A property's dues reminder schedule (or the stored default) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "01936f00-0135-7000-8001-000000000001",
+           *       "kind": "dues_reminder",
+           *       "scope": "platform",
+           *       "propertyId": null,
+           *       "offsetsDays": [
+           *         -3,
+           *         0,
+           *         3,
+           *         7,
+           *         15
+           *       ],
+           *       "sendTime": "10:00",
+           *       "channels": [
+           *         "in_app",
+           *         "email",
+           *         "whatsapp"
+           *       ],
+           *       "enabled": true,
+           *       "version": 1,
+           *       "updatedAt": "2026-12-10T04:30:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['NotificationRule'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateNotificationRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1,
+         *       "offsetsDays": [
+         *         -5,
+         *         0,
+         *         10
+         *       ],
+         *       "sendTime": "09:30",
+         *       "channels": [
+         *         "in_app",
+         *         "email"
+         *       ],
+         *       "enabled": true
+         *     }
+         */
+        'application/json': components['schemas']['UpdateNotificationRule'];
+      };
+    };
+    responses: {
+      /** @description Change a property's dues reminder schedule */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e2-3333-7aaa-8bbb-000000000135",
+           *       "kind": "dues_reminder",
+           *       "scope": "property",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *       "offsetsDays": [
+           *         -5,
+           *         0,
+           *         10
+           *       ],
+           *       "sendTime": "09:30",
+           *       "channels": [
+           *         "in_app",
+           *         "email"
+           *       ],
+           *       "enabled": true,
+           *       "version": 1,
+           *       "updatedAt": "2026-12-10T04:30:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['NotificationRule'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

@@ -65,9 +65,9 @@ describe('COM-03 GET /properties/{propertyId}/notification-rules/{ruleId}', () =
     }
   });
 
-  it('COM-03: a malformed rule id is 400 VALIDATION_FAILED; an unknown one is 404', async () => {
+  it('H-2 / BR-ACC-01: a malformed rule id, or an unknown one, is 404 NOT_FOUND (a malformed id reveals nothing)', async () => {
     const bad = await h.get(url(w.alpha.p1, 'GM-1'), w.alpha.admin.accessToken);
-    expect([bad.status, bad.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+    expect([bad.status, bad.body.error?.code]).toEqual([404, 'NOT_FOUND']);
     const unknown = await h.get(url(w.alpha.p1, '01936f00-0135-7000-8001-0000000000ff'), w.alpha.admin.accessToken);
     expect([unknown.status, unknown.body.error?.code]).toEqual([404, 'NOT_FOUND']);
   });

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { AuditService } from '@propsquare/application-audit';
 import {
   ChannelSettingsService,
+  NotificationRuleService,
   DeliveryLogService,
   InAppCentreService,
   type NoticeDisplayQuery,
@@ -33,6 +34,7 @@ import {
   NotConfiguredWhatsAppChannel,
   NotConfiguredWhatsAppTemplateDirectory,
   PgCommunicationsDeliveryUnitOfWork,
+  PgCommunicationsReminderUnitOfWork,
   PgCommunicationsSettingsUnitOfWork,
   PgCommunicationsUnitOfWork,
   PLATFORM_WHATSAPP_MAPPINGS,
@@ -967,6 +969,15 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     inApp: new InAppCentreService(deliveryReadDeps),
     deliveryLog: new DeliveryLogService(deliveryReadDeps),
     webhooks,
+    // I7 slice 6 (COM-03): the dues reminder schedule (the scheduler itself runs in the worker).
+    notificationRules: new NotificationRuleService({
+      uow: new PgCommunicationsReminderUnitOfWork({ pool, ...auditDeps }),
+      denials,
+      ids,
+      clock,
+      properties: communicationsSettingsDeps.properties,
+      modules: communicationsSettingsDeps.modules,
+    }),
   };
 
   return {

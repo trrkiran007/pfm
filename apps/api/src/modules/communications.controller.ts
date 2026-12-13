@@ -7,6 +7,7 @@ import {
   NotificationTemplateListQuery,
   ReadParamsSchema,
   UpdateCommunicationSettingsBody,
+  UpdateNotificationRuleBody,
   UpdateNotificationPreferencesBody,
   PreviewNotificationTemplateBody,
   WhatsAppTemplateMappingListQuery,
@@ -316,6 +317,53 @@ export class DeliveryLogController {
     return shape(
       { ...unwrap(await this.s.communications.deliveryLog.get(actor, id, messageId, meta)) },
       parseList(q.fields),
+    );
+  }
+}
+
+/** COM-03 (I7 slice 6): the property's dues reminder schedule. Tenant admin, property manager and accountant. */
+@Controller({ path: 'properties', version: '1' })
+export class NotificationRulesController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Get(':propertyId/notification-rules/:ruleId')
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('ruleId', ParseUuidV7Pipe) ruleId: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const q = parse(ReadParamsSchema, query);
+    return shape(
+      { ...unwrap(await this.s.communications.notificationRules.get(actor, propertyId, ruleId, meta)) },
+      parseList(q.fields),
+    );
+  }
+
+  @Put(':propertyId/notification-rules/:ruleId')
+  async update(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('ruleId', ParseUuidV7Pipe) ruleId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(UpdateNotificationRuleBody, body);
+    return unwrap(
+      await this.s.communications.notificationRules.put(
+        actor,
+        propertyId,
+        ruleId,
+        {
+          version: b.version,
+          offsetsDays: b.offsetsDays,
+          sendTime: b.sendTime,
+          channels: b.channels,
+          enabled: b.enabled,
+        },
+        meta,
+      ),
     );
   }
 }

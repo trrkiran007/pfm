@@ -419,3 +419,38 @@ export const MessagingWebhookHeaders = {
       'SES through SNS: informational only; the signed Type field of the body decides (SignatureVersion 1 or 2, signing certificate only from https://sns.<region>.amazonaws.com).',
   }),
 };
+
+// ---------------------------------------------------------------- I7 slice 6: the dues reminder schedule (COM-03) ------------
+
+/** COM-03: one property's dues reminder schedule, or the stored BRD default (`scope: platform`). */
+export const NotificationRuleSchema = z
+  .object({
+    id: UuidV7Schema,
+    kind: z.enum(['dues_reminder']),
+    scope: z.enum(['platform', 'property']).openapi({
+      description:
+        '`platform`: the stored BRD default (changing it stores the property’s own rule); `property`: the property’s own.',
+    }),
+    propertyId: UuidV7Schema.nullable(),
+    offsetsDays: z.array(z.number().int()).openapi({
+      description: 'Days relative to the due date (negative: before), e.g. -3, 0, 3, 7, 15.',
+    }),
+    sendTime: z.string().openapi({ description: 'Local time in the property timezone, HH:mm.', example: '10:00' }),
+    channels: z.array(TemplateChannelSchema),
+    enabled: z.boolean(),
+    version: z.number().int().min(1),
+    updatedAt: IsoInstant,
+  })
+  .openapi('NotificationRule');
+
+/** COM-03: the new schedule; offsets unique (checked by the domain, 400 VALIDATION_FAILED), each within -30..90, one to ten. */
+export const UpdateNotificationRuleBody = z
+  .object({
+    version: z.number().int().min(1).max(2_147_483_647),
+    offsetsDays: z.array(z.number().int().min(-30).max(90)).min(1).max(10),
+    sendTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:mm'),
+    channels: z.array(TemplateChannelSchema).min(1).max(3),
+    enabled: z.boolean(),
+  })
+  .strict()
+  .openapi('UpdateNotificationRule');
