@@ -611,3 +611,44 @@ describe('R34 (M5) an invitation shared in person', () => {
     });
   });
 });
+
+describe('OQ-398 (R36) the member mobile kept with an email invitation', () => {
+  const emailInvitation = (value: string) =>
+    newInvitation(ids.next(), T1, { kind: 'email', value }, 'CONSUMER', [P1], null, NOW, 7);
+
+  it('OQ-398: an email invitation stores the member mobile; one without it reads null', async () => {
+    const inv = emailInvitation('oq398-a@example.test');
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, 'e'.repeat(64), undefined, '+919700000398'));
+    expect(await inTenant(T1, (tx) => tx.invitations.memberMobileOf(inv.id))).toBe('+919700000398');
+    const plain = emailInvitation('oq398-b@example.test');
+    await inTenant(T1, (tx) => tx.invitations.insert(plain, 'f'.repeat(64)));
+    expect(await inTenant(T1, (tx) => tx.invitations.memberMobileOf(plain.id))).toBeNull();
+  });
+
+  it('OQ-398 / NFR-08: another tenant reads nothing (RLS)', async () => {
+    const inv = emailInvitation('oq398-c@example.test');
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, '1'.repeat(64), undefined, '+919700000399'));
+    expect(await inTenant(T2, (tx) => tx.invitations.memberMobileOf(inv.id))).toBeNull();
+  });
+
+  it('OQ-398: the database keeps a member mobile only on an email invitation and only in E.164', async () => {
+    const mobileTarget = newInvitation(
+      ids.next(),
+      T1,
+      { kind: 'mobile', value: '+919700000400' },
+      'CONSUMER',
+      [P1],
+      null,
+      NOW,
+      7,
+    );
+    await expect(
+      inTenant(T1, (tx) => tx.invitations.insert(mobileTarget, '2'.repeat(64), undefined, '+919700000401')),
+    ).rejects.toThrow();
+    await expect(
+      inTenant(T1, (tx) =>
+        tx.invitations.insert(emailInvitation('oq398-d@example.test'), '3'.repeat(64), undefined, '9700000402'),
+      ),
+    ).rejects.toThrow();
+  });
+});
