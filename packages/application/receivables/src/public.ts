@@ -45,3 +45,10 @@ export {
   type PaymentNoticeFact,
   type ReceiptNoticeFact,
 } from './notice-display-query';
+/** I7 slice 6 (COM-03, BR-COM-03): the dues reminders' open invoices by due date and the send-time settlement state. */
+export {
+  createDuesReminderQueries,
+  type DuesReminderQueries,
+  type InvoiceReminderState,
+  type OpenInvoiceForReminder,
+} from './dues-reminder-query';

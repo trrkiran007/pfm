@@ -803,6 +803,11 @@ export interface InvoiceRepository {
   appliedCredit(invoiceId: string): Promise<bigint>;
   /** I6 slice 4 (AMN-04): the non-cancelled booking invoice of a booking, or null. */
   liveOfBooking?(bookingId: string): Promise<InvoiceRow | null>;
+  /**
+   * I7 slice 6 (COM-03, OQ-337): the open invoices (posted or partially paid, not deleted) of the property in scope due on any of
+   * these dates, in one read on the open-invoice due-date index (migration 0134), no row lock. Opening invoices included.
+   */
+  openDueOn?(dueDates: readonly LocalDate[]): Promise<InvoiceRow[]>;
 }
 
 /** One append-only ledger row (BR-MNY-03). `businessDate` is the property-local day of the change, given by the writer. */

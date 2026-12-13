@@ -44,3 +44,4 @@ export * from './booking-settlement';
 export * from './booking-refund';
 export * from './deposit-release';
 export * from './notice-display-query';
+export * from './dues-reminder-query';

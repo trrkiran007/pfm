@@ -19,6 +19,7 @@ import type {
   WhatsAppMappingRepository,
 } from './ports';
 import type { CommunicationsOpsSettings, ProviderCallbackRepository } from './callback-ports';
+import type { InvoiceReminderStatusQuery } from './reminder-ports';
 import type {
   CommunicationsMonitor,
   CommunicationsSettingsTx,
@@ -408,6 +409,11 @@ export interface DeliveryDeps {
   readonly opsSettings?: CommunicationsOpsSettings;
   /** OQ-384 (R35): the backfill-wait alert window shared across workers. Absent: per process only (R29 m4). */
   readonly alertWindows?: SharedAlertWindows;
+  /**
+   * I7 slice 6 (BR-COM-03): Receivables' `InvoiceReminderStatus.forInvoices`, read at send time for a dues reminder. Absent in
+   * compositions that bind none: a dues reminder then fails closed (`invoice_unavailable`, retried), never sent unchecked.
+   */
+  readonly invoiceStatus?: InvoiceReminderStatusQuery;
 }
 
 /** The API's view of the in-app centre and the delivery log. */

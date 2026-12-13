@@ -1,6 +1,7 @@
 import {
   afterFailedAttempt,
   catalogueEntry,
+  duesReminderSendDecision,
   isReceiptPdf,
   MAX_SEND_ATTEMPTS,
   supersedingWhatsAppMapping,
@@ -16,6 +17,7 @@ import {
   sendDeadline,
   usageMonth,
   whatsAppSkipReason,
+  type DuesReminderSendDecision,
   type MessageCancelReason,
   type MessageStatus,
 } from '@propsquare/domain-communications';
@@ -26,6 +28,7 @@ import type { EmailAttachment } from './ports';
 import { resolveNotices } from './notice-facts';
 import type { StoredWhatsAppMapping } from './ports';
 import { meterAcceptedSend, type MeteringOutcome } from './settings-services';
+import { DUES_REMINDER_TEMPLATE_KEY } from './reminders';
 
 /** I7 slice 5 (OQ-322): the receipt notices whose email attaches the receipt PDF (the copy's for a duplicate). */
 export const RECEIPT_ATTACHMENT_KEYS: ReadonlySet<string> = new Set([
@@ -96,6 +99,8 @@ export type DispatchOutcome =
   | { readonly status: 'superseded' };
 
 const attachmentUnavailable: SendAttemptResult = { ok: false, failure: 'transient', code: 'attachment_unavailable' };
+/** BR-COM-03 (I7 slice 6): Receivables gave no state for a dues reminder's invoice: retried (BR-COM-04), never sent on a guess. */
+const invoiceUnavailable: SendAttemptResult = { ok: false, failure: 'transient', code: 'invoice_unavailable' };
 
 type Prepared =
   | {
@@ -204,8 +209,15 @@ export class DispatchService {
     }
     const { row, attempts, deadline } = claimed;
 
+    // ---- outside any transaction: the BR-COM-03 re-check of a dues reminder (I7 slice 6) ----
+    const dues = row.templateKey === DUES_REMINDER_TEMPLATE_KEY ? await this.duesDecision(tenantId, row) : null;
+    if (dues?.kind === 'cancel') return this.cancelClaimed(row, attempts, dues.reason, scope);
+
     // ---- outside any transaction: contact, facts, render, provider ----
-    const prepared = await this.prepare(tenantId, row, claimed);
+    const prepared: Prepared =
+      dues?.kind === 'unavailable'
+        ? { kind: 'send', masked: null, send: async () => invoiceUnavailable }
+        : await this.prepare(tenantId, row, claimed);
     const result: SendAttemptResult =
       prepared.kind === 'send'
         ? await prepared.send(deadline).catch((e: unknown): SendAttemptResult => ({
@@ -282,6 +294,54 @@ export class DispatchService {
     if (outcome.metering?.alerted)
       this.d.monitor.alert('notification_plan_limit_reached', { tenantId, usageMonth: usageMonth(after) });
     return outcome.outcome;
+  }
+
+  /**
+   * BR-COM-03 (I7 slice 6, I7.md "Dues reminders"): the decision of a dues reminder at send time, from the invoice's settlement
+   * state read now through Receivables' published `InvoiceReminderStatus.forInvoices` (its own transaction; none of ours is open).
+   * No query bound, no invoice id or no answer: `unavailable` (a transient failure, retried; never sent or cancelled on a guess).
+   */
+  private async duesDecision(tenantId: string, row: MessageRow): Promise<DuesReminderSendDecision> {
+    const invoiceId = row.data.invoiceId;
+    if (!this.d.invoiceStatus || !row.propertyId || !isUuid(invoiceId)) return { kind: 'unavailable' };
+    const states = await this.d.invoiceStatus
+      .forInvoices(tenantId, row.propertyId, [invoiceId as string])
+      .catch(() => [] as const);
+    return duesReminderSendDecision(states.find((s) => s.invoiceId === invoiceId)?.state ?? null);
+  }
+
+  /**
+   * BR-COM-03: a claimed dues reminder whose invoice is settled is moved `queued -> cancelled` (`invoice_settled`) in its own
+   * transaction, only while our attempt still holds it; no provider is called. Superseded when another dispatcher took it over.
+   */
+  private async cancelClaimed(
+    row: MessageRow,
+    attempts: number,
+    reason: MessageCancelReason,
+    scope: { readonly tenantId: string; readonly propertyId: string | null; readonly userId: null },
+  ): Promise<DispatchOutcome> {
+    const at = this.d.clock.now();
+    const done = await this.d.uow.run(scope, async (tx) => {
+      const current = await tx.messages.lock(row.id);
+      if (!current || current.status !== 'queued' || current.attempts !== attempts) return false;
+      if (!(await move(tx, row.id, 'queued', 'cancelled', { failureCode: reason }))) return false;
+      await tx.messages.appendEvent({
+        id: this.d.ids.next(),
+        messageId: row.id,
+        fromStatus: 'queued',
+        toStatus: 'cancelled',
+        code: reason,
+        at,
+      });
+      return true;
+    });
+    if (!done) return { status: 'superseded' };
+    this.d.monitor.count('notification_message', {
+      tenantId: scope.tenantId,
+      channel: row.channel,
+      status: 'cancelled',
+    });
+    return { status: 'cancelled', reason };
   }
 
   /**

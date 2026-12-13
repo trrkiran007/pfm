@@ -28,7 +28,6 @@ const PROPERTY = ID(3);
 const OTHER_PROPERTY = ID(4);
 const USER = ID(5);
 const MEMBER = ID(9);
-const OTHER_MEMBER = ID(10);
 const UNIT = ID(21);
 const ACCOUNT = ID(22);
 const PLATFORM_RULE = ID(30);
@@ -47,6 +46,7 @@ interface Run {
   localDate: string;
   ruleId: string;
   ruleVersion: number;
+  openedAt: Date;
   occurrences: number | null;
 }
 interface Occurrence {
@@ -139,7 +139,7 @@ function txOf(scope: CommunicationsScope): CommunicationsReminderTx {
     reminderRuns: {
       exists: async (localDate: string) =>
         w.runs.some((r) => r.tenantId === tenantId && r.propertyId === propertyId && r.localDate === localDate),
-      open: async (run: { id: string; localDate: string; ruleId: string; ruleVersion: number }) => {
+      open: async (run: { id: string; localDate: string; ruleId: string; ruleVersion: number; openedAt: Date }) => {
         if (w.runs.some((r) => r.tenantId === tenantId && r.propertyId === propertyId && r.localDate === run.localDate))
           return false;
         w.runs.push({ ...run, tenantId, propertyId: propertyId!, occurrences: null });
@@ -327,6 +327,7 @@ describe('COM-03 the dues reminder scheduler (one property)', () => {
         localDate: '2027-01-31',
         ruleId: PLATFORM_RULE,
         ruleVersion: 1,
+        openedAt: AT_SEND,
         occurrences: 5,
       },
     ]);

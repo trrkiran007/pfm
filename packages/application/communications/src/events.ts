@@ -16,6 +16,12 @@ export const CommunicationsEvents = {
    * the callback consumer applies it. Payload: the callback id and the message id. Ids only.
    */
   ProviderCallbackReceived: 'communications.provider-callback.received.v1',
+  /**
+   * I7 slice 6 (COM-03, ADR-0018 "Request"): a notice Communications requests of itself (a dues reminder occurrence), written by
+   * the scheduler with the occurrence in one transaction; the intake consumes it like any `<context>.notification.requested.v1`
+   * (the shared payload schema). Ids, dates and codes only.
+   */
+  NoticeRequested: 'communications.notification.requested.v1',
 } as const;
 
 /** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */
