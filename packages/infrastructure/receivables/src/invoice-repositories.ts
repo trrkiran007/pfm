@@ -740,6 +740,23 @@ export class PgInvoiceRepository implements InvoiceRepository {
   }
 
   /** I6 slice 4 (AMN-04): the non-cancelled booking invoice of a booking (0095's unique index keeps at most one). */
+  /**
+   * I7 slice 6 (COM-03, OQ-337): the open invoices of the property due on any of the dates, in one unlocked statement on the
+   * open-invoice due-date index (migration 0134). Opening invoices included.
+   */
+  async openDueOn(dueDates: readonly LocalDate[]): Promise<InvoiceRow[]> {
+    const unique = [...new Set(dueDates)];
+    if (unique.length === 0) return [];
+    const { rows } = await this.client.query<InvoiceDbRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND due_date = ANY($3::date[])
+          AND status IN ('posted', 'partially_paid') AND deleted_at IS NULL
+        ORDER BY due_date, id`,
+      [this.tenantId, this.propertyId, unique],
+    );
+    return rows.map(toInvoice);
+  }
+
   async liveOfBooking(bookingId: string): Promise<InvoiceRow | null> {
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice

@@ -1,4 +1,15 @@
-import { bigint, boolean, integer, jsonb, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  boolean,
+  date,
+  integer,
+  jsonb,
+  pgSchema,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 /**
  * Drizzle mapping of the `communications` schema (ADR-0018). Migration 0113 is authoritative. Slice 0 holds the context's own
@@ -255,5 +266,48 @@ export const inAppItem = communications.table('in_app_item', {
   unitId: uuid('unit_id'),
   data: jsonb('data').notNull(),
   readAt: ts('read_at'),
+  ...common,
+});
+
+/** I7 slice 6 (COM-03, BR-COM-02): the tables of migration 0135, in creation order. */
+export const COMMUNICATIONS_REMINDER_TABLES = ['notification_rule', 'reminder_run', 'reminder_occurrence'] as const;
+
+/** COM-03: the dues reminder schedule; the platform default (tenant and property NULL, the stored BRD schedule) or a property's own. */
+export const notificationRule = communications.table('notification_rule', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id'),
+  propertyId: uuid('property_id'),
+  kind: text('kind').notNull(),
+  offsetsDays: integer('offsets_days').array().notNull(),
+  sendTimeMinutes: integer('send_time_minutes').notNull(),
+  channels: text('channels').array().notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  ...common,
+});
+
+/** COM-03: one run per property and local date (the guard of every replica and tick). */
+export const reminderRun = communications.table('reminder_run', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  localDate: date('local_date', { mode: 'string' }).notNull(),
+  ruleId: uuid('rule_id').notNull(),
+  ruleVersion: integer('rule_version').notNull(),
+  openedAt: ts('opened_at').notNull(),
+  occurrences: integer('occurrences'),
+  ...common,
+});
+
+/** BR-COM-02: one reminder per invoice and offset (append-only), linked to its notice by the source key. */
+export const reminderOccurrence = communications.table('reminder_occurrence', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  runId: uuid('run_id').notNull(),
+  invoiceId: uuid('invoice_id').notNull(),
+  offsetDays: integer('offset_days').notNull(),
+  dueDate: date('due_date', { mode: 'string' }).notNull(),
+  memberId: uuid('member_id').notNull(),
+  sourceKey: text('source_key').notNull(),
   ...common,
 });

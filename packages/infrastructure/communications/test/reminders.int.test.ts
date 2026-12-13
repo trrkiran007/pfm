@@ -35,6 +35,8 @@ const TENANT_B = ids.next();
 const PROPERTY_A = ids.next();
 const PROPERTY_A2 = ids.next();
 const PROPERTY_B = ids.next();
+/** A property with no rule of its own (the concurrency run). */
+const PROPERTY_A3 = ids.next();
 const USER = ids.next();
 const MEMBER = ids.next();
 const UNIT = ids.next();
@@ -43,6 +45,7 @@ const ACCOUNT = ids.next();
 const PROPERTIES = [
   { tenantId: TENANT_A, id: PROPERTY_A },
   { tenantId: TENANT_A, id: PROPERTY_A2 },
+  { tenantId: TENANT_A, id: PROPERTY_A3 },
   { tenantId: TENANT_B, id: PROPERTY_B },
 ];
 let invoices: (OpenInvoiceForReminder & { tenantId: string; propertyId: string })[] = [];
@@ -340,7 +343,7 @@ describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
     );
     expect(events).toHaveLength(2);
     expect(events.every((e) => e.tenant_id === TENANT_B && e.property_id === PROPERTY_B)).toBe(true);
-    expect(events.map((e) => (e.payload.request as { idempotencyKey: string }).idempotencyKey).sort()).toEqual(
+    expect(events.map((e) => e.payload.idempotencyKey as string).sort()).toEqual(
       [`dues-reminder:${invoices[0]!.invoiceId}:-3`, `dues-reminder:${invoices[1]!.invoiceId}:3`].sort(),
     );
     const occ = await superRows(
@@ -366,15 +369,15 @@ describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
 
   it('COM-03 @concurrency: two schedulers on the same tick write one run, one occurrence and one request per invoice and offset', async () => {
     now = new Date('2027-03-10T04:31:00.000Z');
-    invoices = Array.from({ length: 5 }, () => invoice(TENANT_A, PROPERTY_A2, '2027-03-10'));
+    invoices = Array.from({ length: 5 }, () => invoice(TENANT_A, PROPERTY_A3, '2027-03-10'));
     const [x, y] = await Promise.all([
       new DuesReminderScheduler(schedulerDeps()).runProperty(TENANT_A, {
-        id: PROPERTY_A2,
+        id: PROPERTY_A3,
         status: 'active',
         timezone: 'Asia/Kolkata',
       }),
       new DuesReminderScheduler(schedulerDeps()).runProperty(TENANT_A, {
-        id: PROPERTY_A2,
+        id: PROPERTY_A3,
         status: 'active',
         timezone: 'Asia/Kolkata',
       }),
@@ -382,7 +385,7 @@ describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
     expect([x.kind, y.kind].sort()).toEqual(['already_run', 'run'].sort());
     const [runs] = await superRows<{ n: number }>(
       `SELECT count(*)::int AS n FROM communications.reminder_run WHERE tenant_id = $1 AND property_id = $2 AND local_date = '2027-03-10'`,
-      [TENANT_A, PROPERTY_A2],
+      [TENANT_A, PROPERTY_A3],
     );
     expect(runs!.n).toBe(1);
     const [occ] = await superRows<{ n: number; keys: number }>(
@@ -393,7 +396,7 @@ describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
     expect(occ).toEqual({ n: 5, keys: 5 });
     const [reqs] = await superRows<{ n: number }>(
       `SELECT count(*)::int AS n FROM communications.outbox_event WHERE type = $1 AND tenant_id = $2
-          AND payload->'request'->'data'->>'invoiceId' = ANY($3::text[])`,
+          AND payload->'data'->>'invoiceId' = ANY($3::text[])`,
       [CommunicationsEvents.NoticeRequested, TENANT_A, invoices.map((i) => i.invoiceId)],
     );
     expect(reqs!.n).toBe(5);
@@ -407,6 +410,7 @@ describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
       PLATFORM_DUES_REMINDER_RULE_ID,
       meta,
     );
+    if (!got.ok) throw new Error(JSON.stringify(got.error));
     expect(got).toMatchObject({
       ok: true,
       value: { scope: 'platform', sendTime: '10:00', offsetsDays: [-3, 0, 3, 7, 15] },
@@ -418,6 +422,7 @@ describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
       { version: 1, offsetsDays: [-1, 2], sendTime: '08:15', channels: ['in_app'], enabled: true },
       meta,
     );
+    if (!put.ok) throw new Error(JSON.stringify(put.error));
     expect(put).toMatchObject({
       ok: true,
       value: { scope: 'property', propertyId: PROPERTY_B, sendTime: '08:15', version: 1 },
