@@ -347,6 +347,8 @@ async function main(): Promise<void> {
           callbacks: { unmatched: ports.unmatchedCheck, purge: ports.callbackPurge },
           // R32 m8: the daily 90-day purge of secret_message rows (ps_system).
           secretMessages: { purge: ports.secretMessagePurge },
+          // I7 slice 6 (COM-03): the dues reminders (per tenant, every 5 minutes; each property once a day at its send time).
+          reminders: ports.reminders,
         });
       })(),
     ],

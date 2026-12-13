@@ -18,6 +18,7 @@ import { createTenancyQueries } from '@propsquare/application-tenancy';
 import {
   CallbackProcessor,
   DispatchService,
+  DuesReminderScheduler,
   SecretMessageService,
   IntakeService,
   PreferenceBackfill,
@@ -37,6 +38,7 @@ import {
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
   PgCommunicationsDeliveryUnitOfWork,
+  PgCommunicationsReminderUnitOfWork,
   PgCommunicationsOpsSettings,
   PgCommunicationsSettingsUnitOfWork,
   PgUnmatchedCallbackStore,
@@ -53,7 +55,9 @@ import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import {
   BookingRefunds,
   BookingSettlement,
+  createDuesReminderQueries,
   createNoticeDisplayQueries,
+  type DuesReminderQueries,
   DepositReleases,
   DEFAULT_SIGNED_LINK_SECONDS,
   InvoiceDocumentService,
@@ -163,6 +167,7 @@ export interface WorkerDeps {
       | 'consent'
       | 'display'
       | 'receiptAttachments'
+      | 'invoiceStatus'
     >
   >;
   /** BR-COM-04: the retry jitter in [0, 1) (Math.random when omitted; fixed in tests). */
@@ -358,7 +363,14 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   const communications = communicationsWorkerPorts(deps);
   for (const handler of preferenceHandlers(communications.seeder)) dispatcher.register(handler);
   // I7 slice 3 (COM-01, ADR-0018): intake of every producing context's notice requests and of the plan-limit alert, and dispatch.
-  for (const handler of deliveryHandlers(communications)) dispatcher.register(handler);
+  // I7 slice 6 (COM-03): the dues reminder occurrences go through intake too (appended after the earlier consumers).
+  for (const handler of deliveryHandlers({
+    intake: communications.intake,
+    dispatch: communications.dispatch,
+    callbacks: communications.callbacks,
+    reminders: communications.intake,
+  }))
+    dispatcher.register(handler);
   return dispatcher;
 }
 
@@ -473,6 +485,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   readonly callbackPurge: CallbackPurge;
   /** R32 m8: the 90-day retention purge of secret_message rows (a platform job on ps_system). */
   readonly secretMessagePurge: SecretMessagePurge;
+  /** I7 slice 6 (COM-03): the dues reminder scheduler behind the communications.dues-reminders job. */
+  readonly reminders: DuesReminderScheduler;
 } {
   const tenancy = createTenancyQueries(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -512,7 +526,11 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   });
   const opsSettings = new PgCommunicationsOpsSettings(deps.pool);
   const platformCallbacks = new PgUnmatchedCallbackStore(deps.systemPool ?? deps.pool);
-  const delivery = deliveryDepsOf(deps, { tenancy, residency, settings, consent, backfill, opsSettings });
+  // I7 slice 6 (COM-03, BR-COM-03): Receivables' published dues reads (its own transactions, never inside ours).
+  const dues = createDuesReminderQueries(
+    new PgReceivablesUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+  );
+  const delivery = deliveryDepsOf(deps, { tenancy, residency, settings, consent, backfill, opsSettings, dues });
   return {
     consent,
     usage: new UsageService(settings),
@@ -540,6 +558,19 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       store: new PgSecretMessagePurgeStore(deps.systemPool ?? deps.pool),
       clock: deps.clock,
     }),
+    // I7 slice 6 (COM-03, ADR-0006, NFR-08): the tenant child enumerates its own properties through Tenancy's published query
+    // (under that tenant, on ps_app) and runs each in its own RLS scope; Receivables is read between transactions.
+    reminders: new DuesReminderScheduler({
+      uow: new PgCommunicationsReminderUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+      ids: deps.ids,
+      clock: deps.clock,
+      properties: {
+        properties: async (t) =>
+          (await tenancy.getProperties(t, null)).map((p) => ({ id: p.id, status: p.status, timezone: p.timezone })),
+      },
+      dues: { openInvoicesDueOn: (t, p, d) => dues.openInvoicesDueOn(t, p, d) },
+      monitor: settings.monitor,
+    }),
   };
 }
 
@@ -559,6 +590,7 @@ function deliveryDepsOf(
     readonly consent: RecordedWhatsAppConsent;
     readonly backfill: PreferenceBackfill;
     readonly opsSettings: PgCommunicationsOpsSettings;
+    readonly dues: DuesReminderQueries;
   },
 ): DeliveryDeps {
   const auditDeps = { pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock };
@@ -624,6 +656,8 @@ function deliveryDepsOf(
     opsSettings: c.opsSettings,
     // OQ-384 (R35): the backfill-wait alert window shared across workers (one row per tenant and window).
     alertWindows: new PgSharedAlertWindows(deps.pool),
+    // I7 slice 6 (BR-COM-03): a dues reminder is re-checked at send time through Receivables' published settlement state.
+    invoiceStatus: q.invoiceStatus ?? { forInvoices: (t, p, i) => c.dues.forInvoices(t, p, i) },
   };
 }
 

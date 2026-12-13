@@ -1,5 +1,6 @@
 import {
   COMMUNICATIONS_INTAKE_CONSUMER,
+  DUES_REMINDER_CONSUMER,
   PLAN_LIMIT_NOTICE_CONSUMER,
   PROVIDER_CALLBACK_CONSUMER,
   type CallbackProcessor,
@@ -8,6 +9,8 @@ import {
 } from '@propsquare/application-communications';
 import {
   BOOKINGS_NOTIFICATION_REQUESTED_V1,
+  DUES_REMINDER_DUE_V1,
+  DuesReminderDuePayloadSchema,
   IDENTITY_NOTIFICATION_REQUESTED_V1,
   MESSAGE_QUEUED_V1,
   MessageQueuedPayloadSchema,
@@ -27,6 +30,7 @@ export const COMMUNICATIONS_DISPATCH_CONSUMER = 'communications.dispatch';
 type Intake = Pick<IntakeService, 'handle' | 'planLimitReached'>;
 type Dispatch = Pick<DispatchService, 'dispatch'>;
 type Callbacks = Pick<CallbackProcessor, 'process'>;
+type Reminders = Pick<IntakeService, 'duesReminderDue'>;
 
 /**
  * I7 slice 3 (COM-01, OQ-128, OQ-341, OQ-342): one producing context's `notification.requested.v1`, parsed leniently (keys of a
@@ -124,11 +128,37 @@ export class ProviderCallbackHandler implements EventHandler {
   }
 }
 
+/**
+ * I7 slice 6 (COM-03, BR-COM-02): a due dues reminder occurrence becomes the notice through intake, under its own inbox consumer.
+ * Parsed strictly (a Communications event: ids, a date, an offset and a channel code); a malformed payload, or one without a
+ * property, throws (ids only), so the queue retries and dead-letters it.
+ */
+export class DuesReminderDueHandler implements EventHandler {
+  readonly consumer = DUES_REMINDER_CONSUMER;
+  readonly eventType = DUES_REMINDER_DUE_V1;
+
+  constructor(private readonly reminders: Reminders) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = DuesReminderDuePayloadSchema.safeParse(event.payload);
+    if (!parsed.success) throw new Error(`malformed ${DUES_REMINDER_DUE_V1} payload for event ${event.id}`);
+    if (event.propertyId === null) throw new Error(`${DUES_REMINDER_DUE_V1} without a property: event ${event.id}`);
+    await this.reminders.duesReminderDue({
+      eventId: event.id,
+      tenantId: event.tenantId,
+      propertyId: event.propertyId,
+      payload: parsed.data,
+    });
+  }
+}
+
 export const deliveryHandlers = (s: {
   readonly intake: Intake;
   readonly dispatch: Dispatch;
   /** I7 slice 4: the callback processor (appended after the slice 3 consumers when given). */
   readonly callbacks?: Callbacks;
+  /** I7 slice 6: the dues reminder consumer (appended last when given). */
+  readonly reminders?: Reminders;
 }): EventHandler[] => [
   new NoticeRequestedHandler(BOOKINGS_NOTIFICATION_REQUESTED_V1, s.intake),
   new NoticeRequestedHandler(RECEIVABLES_NOTIFICATION_REQUESTED_V1, s.intake),
@@ -136,4 +166,5 @@ export const deliveryHandlers = (s: {
   new PlanLimitNoticeHandler(s.intake),
   new MessageQueuedHandler(s.dispatch),
   ...(s.callbacks ? [new ProviderCallbackHandler(s.callbacks)] : []),
+  ...(s.reminders ? [new DuesReminderDueHandler(s.reminders)] : []),
 ];
