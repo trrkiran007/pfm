@@ -83,6 +83,22 @@ export interface CommunicationsReminderUnitOfWork {
   run<T>(scope: CommunicationsScope, fn: (tx: CommunicationsReminderTx) => Promise<T>): Promise<T>;
 }
 
+/**
+ * `communications.dues-reminder.due.v1` (I7 slice 6): written with each occurrence; Communications' intake turns it into the notice.
+ * Ids, the due date, the offset and a channel code only (ADR-0008).
+ */
+export interface DuesReminderDuePayload extends Record<string, unknown> {
+  /** The BR-COM-02 source key: the occurrence key, with `:<channel>` when the rule names some channels only. */
+  readonly requestKey: string;
+  readonly invoiceId: string;
+  readonly dueDate: string;
+  readonly offsetDays: number;
+  readonly memberId: string;
+  readonly unitId: string | null;
+  /** Null: every channel of the catalogue entry. */
+  readonly channel: ChannelKind | null;
+}
+
 // ---------------- Published interfaces of other contexts, declared structurally (ADR-0018 m9) ----------------
 
 /** Receivables' `DuesReminderQuery.openInvoicesDueOn` row. */

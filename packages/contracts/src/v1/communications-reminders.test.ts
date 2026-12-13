@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  COMMUNICATIONS_NOTIFICATION_REQUESTED_V1,
-  NOTIFICATION_REQUESTED_EVENT_SCHEMAS,
-  NotificationRequestedEnvelopeSchema,
-  NotificationRequestedPayloadSchema,
-  isNotificationRequestedType,
-} from '../events/communications';
+import { isNotificationRequestedType } from '../events/communications';
+import { DUES_REMINDER_DUE_V1, DuesReminderDuePayloadSchema } from '../events/communications-reminders';
+import { EVENT_TYPE_RE } from '../events/envelope';
 import { generateOpenApiDocument } from '../openapi-registry';
 import { NotificationRuleSchema, UpdateNotificationRuleBody } from './communications';
 import { codesOf, V1_ROUTES } from './routes';
@@ -94,41 +90,48 @@ describe('COM-03 GET/PUT /properties/{propertyId}/notification-rules/{ruleId} co
   });
 
   it('COM-03: both operations are in the generated OpenAPI document', () => {
-    const doc = generateOpenApiDocument() as { paths: Record<string, Record<string, { operationId?: string }>> };
+    const doc = generateOpenApiDocument('0.0.0-test') as unknown as {
+      paths: Record<string, Record<string, { operationId?: string }>>;
+    };
     const path = doc.paths['/api/v1/properties/{propertyId}/notification-rules/{ruleId}'];
     expect(path?.get?.operationId).toBe('getNotificationRule');
     expect(path?.put?.operationId).toBe('updateNotificationRule');
   });
 });
 
-describe('COM-03 / ADR-0018 communications.notification.requested.v1 (a dues reminder Communications requests of itself)', () => {
-  it('ADR-0018: a request type with the shared payload; the envelope accepts it', () => {
-    expect(COMMUNICATIONS_NOTIFICATION_REQUESTED_V1).toBe('communications.notification.requested.v1');
-    expect(isNotificationRequestedType(COMMUNICATIONS_NOTIFICATION_REQUESTED_V1)).toBe(true);
-    expect(NOTIFICATION_REQUESTED_EVENT_SCHEMAS[COMMUNICATIONS_NOTIFICATION_REQUESTED_V1]).toBe(
-      NotificationRequestedPayloadSchema,
-    );
-    // R1 / OQ-340: the map gains the key at the end.
-    expect(Object.keys(NOTIFICATION_REQUESTED_EVENT_SCHEMAS).at(-1)).toBe(COMMUNICATIONS_NOTIFICATION_REQUESTED_V1);
-    const id = '01936f00-0000-7000-8000-0000000000a1';
-    expect(
-      NotificationRequestedEnvelopeSchema.safeParse({
-        id,
-        type: COMMUNICATIONS_NOTIFICATION_REQUESTED_V1,
-        occurredAt: '2027-01-31T04:30:00.000Z',
-        tenantId: id,
-        propertyId: id,
-        aggregateId: id,
-        traceparent: null,
-        payload: {
-          templateKey: 'receivables.dues.reminder',
-          idempotencyKey: `dues-reminder:${id}:3`,
-          recipient: { kind: 'member', memberId: id },
-          channel: null,
-          unitId: id,
-          data: { invoiceId: id, dueDate: '2027-01-28' },
-        },
-      }).success,
-    ).toBe(true);
+describe('COM-03 / ADR-0018 communications.dues-reminder.due.v1 (written with each reminder occurrence)', () => {
+  const id = '01936f00-0000-7000-8000-0000000000a1';
+  const payload = {
+    requestKey: `dues-reminder:${id}:-3`,
+    invoiceId: id,
+    dueDate: '2027-02-03',
+    offsetDays: -3,
+    memberId: id,
+    unitId: id,
+    channel: null,
+  };
+  const ok = (p: unknown) => DuesReminderDuePayloadSchema.safeParse(p).success;
+
+  it('ADR-0018: a Communications event of its own (as the plan-limit event), never a notification request type', () => {
+    expect(DUES_REMINDER_DUE_V1).toBe('communications.dues-reminder.due.v1');
+    expect(EVENT_TYPE_RE.test(DUES_REMINDER_DUE_V1)).toBe(true);
+    expect(isNotificationRequestedType(DUES_REMINDER_DUE_V1)).toBe(false);
+    expect(isNotificationRequestedType('communications.notification.requested.v1')).toBe(false);
+  });
+
+  it('BR-COM-02 / ADR-0008: ids, the due date, the offset and a channel code only; strict', () => {
+    expect(ok(payload)).toBe(true);
+    expect(ok({ ...payload, requestKey: `dues-reminder:${id}:-3:email`, channel: 'email', unitId: null })).toBe(true);
+    for (const bad of [
+      { ...payload, requestKey: `dues-reminder:GM-42:-3` },
+      { ...payload, requestKey: `dues-reminder:${id}:-3:sms` },
+      { ...payload, dueDate: '2027-02-30x' },
+      { ...payload, offsetDays: 91 },
+      { ...payload, channel: 'sms' },
+      { ...payload, invoiceNumber: 'GM/2026-27/0001' },
+      { ...payload, memberName: 'Synthetic Resident' },
+      { ...payload, balanceMinor: '1250000' },
+    ])
+      expect(ok(bad), JSON.stringify(bad)).toBe(false);
   });
 });

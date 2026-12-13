@@ -2057,7 +2057,7 @@ describe('OQ-384 (R35) the backfill-wait alert is shared across workers', () => 
  * (`invoice_unavailable`, retried under BR-COM-04), never a guess. No escalation (OQ-323).
  */
 describe('BR-COM-03 the send-time re-check of a dues reminder', () => {
-  const REMINDER_KEY = `dues-reminder:${INVOICE}:3`;
+  const REMINDER_KEY = `dues-reminder:${INVOICE}:3:email`;
   const statusReads: { tenantId: string; propertyId: string; ids: readonly string[]; openTx: number }[] = [];
   let state: string | null = 'posted';
   // The reminder's own platform text (the fake store's other templates are the invoice notice's).
@@ -2094,18 +2094,18 @@ describe('BR-COM-03 the send-time re-check of a dues reminder', () => {
     },
   });
   const queuedReminder = async (): Promise<MessageRow> => {
-    await new IntakeService(reminderDeps()).handle({
+    await new IntakeService(reminderDeps()).duesReminderDue({
       eventId: ID(9800),
-      eventType: CommunicationsEvents.NoticeRequested,
       tenantId: TENANT,
       propertyId: PROPERTY,
-      request: {
-        templateKey: 'receivables.dues.reminder',
-        idempotencyKey: REMINDER_KEY,
-        recipient: { kind: 'member', memberId: MEMBER },
-        channel: 'email',
+      payload: {
+        requestKey: REMINDER_KEY,
+        invoiceId: INVOICE,
+        dueDate: '2026-12-15',
+        offsetDays: 3,
+        memberId: MEMBER,
         unitId: UNIT,
-        data: { invoiceId: INVOICE, dueDate: '2026-12-15' },
+        channel: 'email',
       },
     });
     const m = w.messages.find((x) => x.sourceEventId === REMINDER_KEY);

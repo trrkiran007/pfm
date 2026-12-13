@@ -276,7 +276,7 @@ beforeEach(() => {
 
 const requests = () =>
   w.outbox
-    .filter((e) => e.type === CommunicationsEvents.NoticeRequested)
+    .filter((e) => e.type === CommunicationsEvents.DuesReminderDue)
     .map((e) => e.payload as Record<string, unknown>);
 const property = () => w.properties.find((p) => p.id === PROPERTY)!;
 
@@ -339,17 +339,20 @@ describe('COM-03 the dues reminder scheduler (one property)', () => {
       [INV(5), 15, '2027-01-16', `dues-reminder:${INV(5)}:15`],
     ]);
     expect(w.occurrences.every((o) => o.runId === w.runs[0]!.id && o.memberId === MEMBER)).toBe(true);
-    // Every MVP channel: one request each, channel null (intake decides every channel), keyed by the occurrence.
+    // Every MVP channel: one event each, channel null (intake decides every channel), keyed by the occurrence; written with it.
     expect(requests()).toEqual(
       w.occurrences.map((o) => ({
-        templateKey: DUES_REMINDER_TEMPLATE_KEY,
-        idempotencyKey: o.sourceKey,
-        recipient: { kind: 'member', memberId: MEMBER },
-        channel: null,
+        requestKey: o.sourceKey,
+        invoiceId: o.invoiceId,
+        dueDate: o.dueDate,
+        offsetDays: o.offsetDays,
+        memberId: MEMBER,
         unitId: o.invoiceId === INV(5) ? null : UNIT,
-        data: { invoiceId: o.invoiceId, dueDate: o.dueDate },
+        channel: null,
       })),
     );
+    expect(w.outbox.map((e) => e.aggregateId)).toEqual(w.occurrences.map((o) => o.id));
+    expect(CommunicationsEvents.DuesReminderDue).toBe('communications.dues-reminder.due.v1');
     expect(w.outbox.every((e) => e.tenantId === TENANT && e.propertyId === PROPERTY)).toBe(true);
     expect(w.outbox.every((e) => e.scope === `${TENANT}|${PROPERTY}`)).toBe(true);
     expect(DUES_REMINDER_TEMPLATE_KEY).toBe('receivables.dues.reminder');
@@ -359,7 +362,15 @@ describe('COM-03 the dues reminder scheduler (one property)', () => {
     w.invoices = [open(2)];
     await new DuesReminderScheduler(schedulerDeps()).runProperty(TENANT, property());
     const [r] = requests();
-    expect(Object.keys(r!.data as object).sort()).toEqual(['dueDate', 'invoiceId']);
+    expect(Object.keys(r!).sort()).toEqual([
+      'channel',
+      'dueDate',
+      'invoiceId',
+      'memberId',
+      'offsetDays',
+      'requestKey',
+      'unitId',
+    ]);
     expect(JSON.stringify(w.outbox)).not.toMatch(/GM\/|Example|1250000/);
   });
 
@@ -429,7 +440,7 @@ describe('COM-03 the dues reminder scheduler (one property)', () => {
     expect(w.duesReads[0]!.dueDates).toEqual(['2027-01-30']);
     expect(w.runs[0]).toMatchObject({ ruleId: ID(31), ruleVersion: 3 });
     const key = `dues-reminder:${INV(1)}:1`;
-    expect(requests().map((r) => [r.idempotencyKey, r.channel])).toEqual([
+    expect(requests().map((r) => [r.requestKey, r.channel])).toEqual([
       [`${key}:in_app`, 'in_app'],
       [`${key}:email`, 'email'],
     ]);
@@ -535,7 +546,7 @@ describe('COM-03 the simulated clock: each offset fires once, at local send time
       '2027-02-15T04:30:00.000Z',
     ]);
     expect(w.occurrences.map((o) => o.offsetDays)).toEqual([-3, 0, 3, 7, 15]);
-    expect(new Set(requests().map((r) => r.idempotencyKey)).size).toBe(5);
+    expect(new Set(requests().map((r) => r.requestKey)).size).toBe(5);
   });
 });
 

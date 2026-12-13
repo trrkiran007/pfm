@@ -17,11 +17,11 @@ export const CommunicationsEvents = {
    */
   ProviderCallbackReceived: 'communications.provider-callback.received.v1',
   /**
-   * I7 slice 6 (COM-03, ADR-0018 "Request"): a notice Communications requests of itself (a dues reminder occurrence), written by
-   * the scheduler with the occurrence in one transaction; the intake consumes it like any `<context>.notification.requested.v1`
-   * (the shared payload schema). Ids, dates and codes only.
+   * I7 slice 6 (COM-03, BR-COM-02): one dues reminder occurrence is due, written by the scheduler with the occurrence in one
+   * transaction; Communications' own intake turns it into the notice (as the plan-limit event, BR-COM-06). Ids, a date, an offset
+   * and a channel code only.
    */
-  NoticeRequested: 'communications.notification.requested.v1',
+  DuesReminderDue: 'communications.dues-reminder.due.v1',
 } as const;
 
 /** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */

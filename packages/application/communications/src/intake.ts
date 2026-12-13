@@ -20,6 +20,8 @@ import {
 import type { ChannelDecisionRecord, CommunicationsDeliveryTx, DeliveryDeps, PersonRef } from './delivery-ports';
 import { personKey } from './delivery-ports';
 import { CommunicationsEvents } from './events';
+import type { DuesReminderDuePayload } from './reminder-ports';
+import { DUES_REMINDER_TEMPLATE_KEY } from './reminders';
 import type { PropertyMessagingFacts } from './ports';
 
 /** R26 (OQ-371): the ops alert of notices that waited on the tenant's preference backfill past the stored threshold. */
@@ -31,6 +33,8 @@ const WAIT_ALERT_MAX_TENANTS = 10_000;
 export const COMMUNICATIONS_INTAKE_CONSUMER = 'communications.intake';
 /** BR-COM-06: the consumer that turns the month's plan-limit alert into the tenant admins' notice. */
 export const PLAN_LIMIT_NOTICE_CONSUMER = 'communications.plan-limit-notice';
+/** I7 slice 6 (COM-03): the inbox consumer of the dues reminder occurrences. */
+export const DUES_REMINDER_CONSUMER = 'communications.dues-reminder';
 export const PLAN_LIMIT_TEMPLATE_KEY = 'communications.plan_limit_reached';
 /** BR-COM-06 "the tenant admin is alerted": the permission only the tenant admin role holds (tenant-wide). */
 export const PLAN_LIMIT_AUDIENCE_PERMISSION = 'tenant.settings:update';
@@ -139,6 +143,33 @@ export class IntakeService {
           limitCount: input.payload.limitCount,
           totalCount: input.payload.totalCount,
         },
+      },
+    });
+  }
+
+  /**
+   * COM-03 / BR-COM-02 (I7 slice 6): a due dues reminder occurrence becomes the `receivables.dues.reminder` notice to the bill-to
+   * member, keyed by its occurrence (and channel, when the rule names some channels only). BR-COM-03 is re-checked at dispatch.
+   */
+  async duesReminderDue(input: {
+    readonly eventId: string;
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly payload: DuesReminderDuePayload;
+  }): Promise<IntakeOutcome> {
+    const p = input.payload;
+    return this.intake(DUES_REMINDER_CONSUMER, {
+      eventId: input.eventId,
+      eventType: CommunicationsEvents.DuesReminderDue,
+      tenantId: input.tenantId,
+      propertyId: input.propertyId,
+      request: {
+        templateKey: DUES_REMINDER_TEMPLATE_KEY,
+        idempotencyKey: p.requestKey,
+        recipient: { kind: 'member', memberId: p.memberId },
+        channel: p.channel,
+        unitId: p.unitId,
+        data: { invoiceId: p.invoiceId, dueDate: p.dueDate },
       },
     });
   }

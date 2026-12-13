@@ -331,7 +331,7 @@ describe('COM-03 the reminder adapters', () => {
 });
 
 describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
-  it('COM-03: at 10:00 IST the scheduler opens the run and writes one occurrence and one communications.notification.requested.v1 per open invoice and offset', async () => {
+  it('COM-03: at 10:00 IST the scheduler opens the run and writes one occurrence and one communications.dues-reminder.due.v1 per open invoice and offset', async () => {
     now = new Date('2027-02-03T04:30:00.000Z');
     invoices = [invoice(TENANT_B, PROPERTY_B, '2027-02-06'), invoice(TENANT_B, PROPERTY_B, '2027-01-31')];
     const out = await new DuesReminderScheduler(schedulerDeps()).runTenant(TENANT_B);
@@ -339,11 +339,11 @@ describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
     const events = await superRows<{ tenant_id: string; property_id: string; payload: Record<string, unknown> }>(
       `SELECT tenant_id::text, property_id::text, payload FROM communications.outbox_event WHERE type = $1 AND tenant_id = $2
         ORDER BY occurred_at, id`,
-      [CommunicationsEvents.NoticeRequested, TENANT_B],
+      [CommunicationsEvents.DuesReminderDue, TENANT_B],
     );
     expect(events).toHaveLength(2);
     expect(events.every((e) => e.tenant_id === TENANT_B && e.property_id === PROPERTY_B)).toBe(true);
-    expect(events.map((e) => e.payload.idempotencyKey as string).sort()).toEqual(
+    expect(events.map((e) => e.payload.requestKey as string).sort()).toEqual(
       [`dues-reminder:${invoices[0]!.invoiceId}:-3`, `dues-reminder:${invoices[1]!.invoiceId}:3`].sort(),
     );
     const occ = await superRows(
@@ -396,8 +396,8 @@ describe('COM-03 the scheduler and the rule endpoints on PostgreSQL', () => {
     expect(occ).toEqual({ n: 5, keys: 5 });
     const [reqs] = await superRows<{ n: number }>(
       `SELECT count(*)::int AS n FROM communications.outbox_event WHERE type = $1 AND tenant_id = $2
-          AND payload->'data'->>'invoiceId' = ANY($3::text[])`,
-      [CommunicationsEvents.NoticeRequested, TENANT_A, invoices.map((i) => i.invoiceId)],
+          AND payload->>'invoiceId' = ANY($3::text[])`,
+      [CommunicationsEvents.DuesReminderDue, TENANT_A, invoices.map((i) => i.invoiceId)],
     );
     expect(reqs!.n).toBe(5);
   });

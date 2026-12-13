@@ -6,8 +6,6 @@ import {
   auditBy,
   guard,
   notFoundLogged,
-  OutboxNotificationRequestWriter,
-  type NotificationChannel,
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import {
@@ -25,6 +23,7 @@ import { err, ok, type Actor, type DomainError, type Permission } from '@propsqu
 import { CommunicationsEvents } from './events';
 import type { R } from './ports';
 import type {
+  DuesReminderDuePayload,
   DuesReminderSchedulerDeps,
   NotificationRuleDeps,
   ReminderPropertyFacts,
@@ -68,9 +67,10 @@ export type ReminderRunOutcome =
  *    the property archived, the local send time not reached today in the property timezone, or today's run already opened.
  * 2. With no transaction open: Receivables' `openInvoicesDueOn` for today minus each offset (one batched read).
  * 3. In one communications transaction: the run row of (property, local date) (`ON CONFLICT DO NOTHING`: a second replica or
- *    tick writes nothing), one occurrence per (invoice, offset) (unique; the BR-COM-02 key), and per occurrence the notice request
- *    `communications.notification.requested.v1` to the bill-to member: one request, every channel, when the rule names every MVP
- *    channel, otherwise one per named channel (`<key>:<channel>`). Intake then applies BR-COM-01 and dispatch re-checks BR-COM-03.
+ *    tick writes nothing), one occurrence per (invoice, offset) (unique; the BR-COM-02 key), and per occurrence the event
+ *    `communications.dues-reminder.due.v1` for the bill-to member (written with the occurrence; Communications' own intake turns
+ *    it into the notice, as the plan-limit event): one, every channel, when the rule names every MVP channel, otherwise one per
+ *    named channel (`<key>:<channel>`). Intake then applies BR-COM-01 and dispatch re-checks BR-COM-03.
  *
  * A failure rolls the property's transaction back, so the next tick runs the date again; the other properties still run and the
  * job then throws, so the queue retries it (ADR-0006). No escalation (OQ-323).
@@ -136,7 +136,6 @@ export class DuesReminderScheduler {
         openedAt: now,
       });
       if (!opened) return { kind: 'already_run', localDate };
-      const writer = new OutboxNotificationRequestWriter(tx.outbox, CommunicationsEvents.NoticeRequested, this.d.ids);
       let occurrences = 0;
       let requests = 0;
       let skippedNoRecipient = 0;
@@ -148,8 +147,9 @@ export class DuesReminderScheduler {
           continue;
         }
         const sourceKey = reminderOccurrenceKey(invoice.invoiceId, offsetDays);
+        const occurrenceId = this.d.ids.next();
         const inserted = await tx.reminderOccurrences.insert({
-          id: this.d.ids.next(),
+          id: occurrenceId,
           runId,
           invoiceId: invoice.invoiceId,
           offsetDays,
@@ -160,15 +160,21 @@ export class DuesReminderScheduler {
         if (!inserted) continue; // BR-COM-02: this invoice's reminder at this offset exists already.
         occurrences += 1;
         for (const channel of channels) {
-          await writer.request({
+          const payload: DuesReminderDuePayload = {
+            requestKey: channel ? reminderRequestKey(sourceKey, channel) : sourceKey,
+            invoiceId: invoice.invoiceId,
+            dueDate: invoice.dueDate,
+            offsetDays,
+            memberId: invoice.billToMemberId,
+            unitId: invoice.unitId,
+            channel,
+          };
+          await tx.outbox.append({
+            type: CommunicationsEvents.DuesReminderDue,
             tenantId,
             propertyId: property.id,
-            recipient: { memberId: invoice.billToMemberId },
-            templateKey: DUES_REMINDER_TEMPLATE_KEY,
-            data: { invoiceId: invoice.invoiceId, dueDate: invoice.dueDate },
-            idempotencyKey: channel ? reminderRequestKey(sourceKey, channel) : sourceKey,
-            unitId: invoice.unitId,
-            ...(channel ? { channel: channel as NotificationChannel } : {}),
+            aggregateId: occurrenceId,
+            payload,
           });
           requests += 1;
         }
