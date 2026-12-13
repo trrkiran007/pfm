@@ -43,9 +43,14 @@ const ACCOUNT_LABEL_KEYS = [
   'receivables.payment.reversed',
   'receivables.dues.reminder',
 ];
-/** The version each platform default holds after every migration: 2 for the R22 rewrites (text channels), 1 otherwise. */
+/** R23 / OQ-370 (I7 slice 5): the deposit released texts migration 0127 rewrote to name {{deposit.applied}} (version 2). */
+const DEPOSIT_APPLIED_KEYS = ['booking.deposit_released'];
+/**
+ * The version each platform default holds after every migration: 2 for the R22 and R23 rewrites (text channels), 1 otherwise.
+ * A15 (R23 / OQ-370): the deposit released key joins the rewritten keys.
+ */
 const versionOf = (key: string, channel: string) =>
-  ACCOUNT_LABEL_KEYS.includes(key) && channel !== 'whatsapp' ? 2 : 1;
+  (ACCOUNT_LABEL_KEYS.includes(key) || DEPOSIT_APPLIED_KEYS.includes(key)) && channel !== 'whatsapp' ? 2 : 1;
 let uow: PgCommunicationsUnitOfWork;
 
 const asApp = (ctx: RequestDbContext, sql: string, params: unknown[] = []) =>
