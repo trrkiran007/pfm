@@ -179,6 +179,8 @@ export function noticeMergeValues(
   if (isUsageMonthText(data.usageMonth)) put('usage.month', data.usageMonth as string);
   // I7 slice 5 (OQ-91): an invoice run's period and invoice count.
   put('run.period', runPeriodLabel(data.periodStartDate as string | null, data.periodEndDate as string | null));
+  // I7 slice 5 fix (R32 M3): an ad-hoc run has no period; it is labelled by its issue date so its notices still render.
+  if (isDateValue(data.issueDate)) put('run.period', `ad hoc, ${formatLocalDateDmy(data.issueDate as string)}`);
   if (isCountValue(data.invoiceCount)) put('run.invoiceCount', data.invoiceCount as number);
   if (facts.payment) {
     put('payment.amount', facts.payment.amountMinor);

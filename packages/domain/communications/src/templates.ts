@@ -1,4 +1,4 @@
-import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { domainError, err, isUuid, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
 import type { ChannelKind } from './channels';
 import {
   formatInstantDmyHm,
@@ -293,6 +293,16 @@ export function renderWhatsApp(
       return err(
         domainError(TemplateErrorCodes.MERGE_VALUE_MISSING, 'A merge value is missing', [{ mergeField: name }]),
       );
+    // OQ-388 (R32): a link is sent as the UUID suffix of the template's URL button; the provider template holds the prefix.
+    if (name.endsWith('.link')) {
+      const suffix = typeof value === 'string' ? (value.split('/').pop() ?? '') : '';
+      if (!isUuid(suffix))
+        return err(
+          domainError(TemplateErrorCodes.MERGE_VALUE_MISSING, 'A merge value is missing', [{ mergeField: name }]),
+        );
+      variables.push(suffix);
+      continue;
+    }
     const f = formatValue(name, value, ctx);
     if (!f.ok) return f;
     variables.push(f.value.replace(/\s+/g, ' ').trim());
@@ -361,4 +371,41 @@ export function editTemplate(
   const v = validateTemplateContent(entry, current.channel, { subject, body });
   if (!v.ok) return v;
   return ok({ subject: v.value.subject, body: v.value.body, whatsappTemplateId: null });
+}
+
+const VERSIONED_NAME_RE = /^(.*)_v([1-9][0-9]*)$/;
+
+/**
+ * OQ-388 (R32): the mapping to use for `chosen`: a mapping of the same key and language whose provider name is the same base with a
+ * higher `_v<n>` and which is approved supersedes it (the highest such); until then `chosen` is used.
+ */
+export function supersedingWhatsAppMapping<M extends WhatsAppMapping>(chosen: M, candidates: readonly M[]): M {
+  const own = VERSIONED_NAME_RE.exec(chosen.providerTemplateName);
+  if (!own) return chosen;
+  let best = chosen;
+  let bestN = Number(own[2]);
+  for (const m of candidates) {
+    const v = VERSIONED_NAME_RE.exec(m.providerTemplateName);
+    if (!v || v[1] !== own[1] || m.templateKey !== chosen.templateKey || m.language !== chosen.language) continue;
+    if (Number(v[2]) > bestN && whatsAppSkipReason(m) === null) {
+      best = m;
+      bestN = Number(v[2]);
+    }
+  }
+  return best;
+}
+
+/** OQ-394 / R32 m3: the largest receipt PDF an email attaches (5 MB). */
+export const RECEIPT_PDF_MAX_BYTES = 5 * 1024 * 1024;
+
+/** OQ-394 / R32 m3: a receipt PDF may be attached when it is 1 byte to 5 MB and starts with the `%PDF` magic; else link-only. */
+export function isReceiptPdf(content: Uint8Array): boolean {
+  return (
+    content.byteLength >= 4 &&
+    content.byteLength <= RECEIPT_PDF_MAX_BYTES &&
+    content[0] === 0x25 &&
+    content[1] === 0x50 &&
+    content[2] === 0x44 &&
+    content[3] === 0x46
+  );
 }

@@ -46,9 +46,12 @@ export function secretTemplate(templateKey: string, channel: ChannelKind, langua
   );
 }
 
-/** OQ-331: the web page an invitation link opens; the token travels in its query (the page reads `token`). */
+/**
+ * OQ-331 / R32 m9: the web page an invitation link opens; the token travels in its fragment (`#token=`), which the browser never
+ * sends to a server (no request line, no referrer, no access log). The page reads it client-side.
+ */
 export function invitationLink(webBaseUrl: string, token: string): string {
-  return `${webBaseUrl.replace(/\/+$/, '')}/invite?token=${encodeURIComponent(token)}`;
+  return `${webBaseUrl.replace(/\/+$/, '')}/invite#token=${encodeURIComponent(token)}`;
 }
 
 /**
