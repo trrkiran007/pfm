@@ -3,9 +3,12 @@ import {
   catalogueEntry,
   invitationLink,
   isReceiptPdf,
+  isRecipient,
   noticeMergeValues,
   RECEIPT_PDF_MAX_BYTES,
   renderWhatsApp,
+  staffAudiencePermissions,
+  staffAudienceSkipReason,
   supersedingWhatsAppMapping,
   type NoticeFacts,
   type WhatsAppMapping,
@@ -139,5 +142,26 @@ describe('m3 / OQ-394 the receipt PDF an email may attach', () => {
     expect(isReceiptPdf(pdf(RECEIPT_PDF_MAX_BYTES + 1))).toBe(false);
     expect(isReceiptPdf(new Uint8Array([0x3c, 0x68, 0x74, 0x6d, 0x6c]))).toBe(false);
     expect(isReceiptPdf(new Uint8Array(0))).toBe(false);
+  });
+});
+
+describe('OQ-392 / OQ-393 a staff audience of several permissions, approver roles and an excluded recorder', () => {
+  const P = 'payment.reversal:approve';
+  it('OQ-392: alsoPermissions, roles and exceptUserIds are accepted in their shapes (additive to { kind, permission })', () => {
+    expect(isRecipient({ kind: 'staff', permission: P, alsoPermissions: ['payment.reversal:update'] })).toBe(true);
+    expect(
+      isRecipient({ kind: 'staff', permission: 'payment:update', roles: ['ACCOUNTANT'], exceptUserIds: [ID(3)] }),
+    ).toBe(true);
+    expect(isRecipient({ kind: 'staff', permission: P, alsoPermissions: ['nope'] })).toBe(false);
+    expect(isRecipient({ kind: 'staff', permission: P, roles: ['accountant'] })).toBe(false);
+    expect(isRecipient({ kind: 'staff', permission: P, exceptUserIds: ['x'] })).toBe(false);
+    expect(isRecipient({ kind: 'staff', permission: P, alsoPermissions: [P, P, P, P, P] })).toBe(false);
+  });
+  it('OQ-392: every permission of the audience must exist (unknown_permission otherwise)', () => {
+    expect(
+      staffAudiencePermissions({ kind: 'staff', permission: P, alsoPermissions: ['payment.reversal:update'] }),
+    ).toEqual([P, 'payment.reversal:update']);
+    expect(staffAudienceSkipReason(P, ['payment.reversal:launch'])).toBe('unknown_permission');
+    expect(staffAudienceSkipReason(P, ['payment.reversal:update'])).toBeNull();
   });
 });
