@@ -115,4 +115,6 @@ export const invitation = identity.table('invitation', {
   sentAt: ts('sent_at'),
   /** R34: `awaiting_in_person` (nothing sent) or `shared_in_person` (a fresh token shared by staff); migration 0128. */
   deliveryStatus: text('delivery_status'),
+  /** OQ-398 (R36): the member mobile kept with an email invitation, attached to the accepting user; migration 0133. */
+  memberMobile: text('member_mobile'),
 });

@@ -400,7 +400,7 @@ const toInvitation = (r: typeof s.invitation.$inferSelect): Invitation => ({
 
 export class DrizzleInvitationRepository implements InvitationRepository {
   constructor(private readonly db: Db) {}
-  async insert(inv: Invitation, tokenHash: string, sourceEventId?: string) {
+  async insert(inv: Invitation, tokenHash: string, sourceEventId?: string, memberMobile?: string | null) {
     await this.db.insert(s.invitation).values({
       id: inv.id,
       tenantId: inv.tenantId,
@@ -413,12 +413,21 @@ export class DrizzleInvitationRepository implements InvitationRepository {
       invitedBy: inv.invitedBy,
       version: inv.version,
       sourceEventId: sourceEventId ?? null,
+      memberMobile: memberMobile ?? null,
     });
     await this.db.insert(s.invitationToken).values({ tokenHash, invitationId: inv.id, tenantId: inv.tenantId });
   }
   async findBySourceEvent(eventId: string) {
     const [r] = await this.db.select().from(s.invitation).where(eq(s.invitation.sourceEventId, eventId));
     return r ? { invitation: toInvitation(r), sentAt: r.sentAt } : null;
+  }
+  /** OQ-398 (R36): read under the caller's tenant RLS (another tenant's invitation reads null). */
+  async memberMobileOf(id: string): Promise<string | null> {
+    const [r] = await this.db
+      .select({ m: s.invitation.memberMobile })
+      .from(s.invitation)
+      .where(eq(s.invitation.id, id));
+    return r?.m ?? null;
   }
   async markSent(id: string, at: Date) {
     await this.db.update(s.invitation).set({ sentAt: at }).where(eq(s.invitation.id, id));
