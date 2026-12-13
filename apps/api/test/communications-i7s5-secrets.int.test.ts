@@ -2,7 +2,7 @@ import { createLogger, loadEnv } from '@propsquare/platform';
 import { generateKeyPairSync } from 'node:crypto';
 import { Writable } from 'node:stream';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildServices, type Built } from '../src/composition/build';
 import { createApp } from '../src/create-app';
 import { startHarness, type Harness } from './support/harness';
@@ -91,6 +91,8 @@ describe('OQ-331 / OQ-343 identity secrets through SecretMessageCommand (default
     const before = emails().length;
     const res = await send('post', '/auth/otp/request', null, { email: a.accountant.email });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
+    // R32 M2: the email OTP is sent after the response, on the bounded executor.
+    await vi.waitFor(() => expect(emails().length).toBeGreaterThan(before));
     const sent = emails().slice(before);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ to: a.accountant.email });
@@ -99,7 +101,7 @@ describe('OQ-331 / OQ-343 identity secrets through SecretMessageCommand (default
     expect((await secretRows(`purpose = 'otp'`)).rows).toEqual([]);
   });
 
-  it('OQ-331: an email invitation is sent once with the /invite?token= link; one row, the HMAC and a masked address only', async () => {
+  it('OQ-331: an email invitation is sent once with the /invite#token= link (R32 m9); one row, the HMAC and a masked address only', async () => {
     const to = uniqueEmail('i7s5.invitee');
     const before = emails().length;
     const res = await send('post', '/tenant/invitations', a.admin.accessToken, {
@@ -114,7 +116,7 @@ describe('OQ-331 / OQ-343 identity secrets through SecretMessageCommand (default
     expect(sent[0]!.clientReference).toMatch(/^untracked-/);
     const token = tokens.find((t) => sent[0]!.text.includes(t));
     expect(token, 'the link carries the issued token').toBeDefined();
-    expect(sent[0]!.text).toContain(`/invite?token=${token}`);
+    expect(sent[0]!.text).toContain(`/invite#token=${token}`);
     const rows = (await secretRows(`purpose = 'invitation' AND tenant_id = $1`, [a.tenantId])).rows;
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ property_id: a.p1, status: 'sent', template_key: 'identity.invitation' });
@@ -124,7 +126,7 @@ describe('OQ-331 / OQ-343 identity secrets through SecretMessageCommand (default
 
   it('OQ-331: no text or jsonb column of any schema, and no log line, holds an OTP code, an invitation token or the invited address', async () => {
     const invited = emails()
-      .filter((m) => m.text.includes('/invite?token='))
+      .filter((m) => m.text.includes('/invite#token='))
       .map((m) => m.to);
     const needles = [OTP_CODE, ...tokens.filter((t) => emails().some((m) => m.text.includes(t))), ...invited];
     expect(needles.length).toBeGreaterThanOrEqual(3);

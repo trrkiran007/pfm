@@ -238,7 +238,9 @@ describe('OQ-321 member notices of the receivables catalogue', () => {
 });
 
 describe('OQ-332 staff notices by permission, property-scoped', () => {
-  it('@isolation OQ-332 / NFR-08: a payment awaiting confirmation reaches the holders of payment:update in the property only', async () => {
+  // A15 (R35 / OQ-393): the audience follows the approval the payment needs. This back-dated payment is approved by the property
+  // manager or tenant admin only, and its recorder (the accountant) never decides it, so the accountant is no longer told.
+  it('@isolation OQ-332 / OQ-393 / NFR-08: a back-dated payment awaiting confirmation reaches its approvers (PM, TA) in the property only, never its recorder', async () => {
     const back = new Date(Date.parse(`${today()}T00:00:00Z`) - 40 * 86_400_000).toISOString().slice(0, 10);
     const res = await offline(a.accountant.accessToken, {
       accountId: await acct('K-3'),
@@ -252,7 +254,7 @@ describe('OQ-332 staff notices by permission, property-scoped', () => {
     await pipeline.run(a.tenantId);
     const sent = sentSince(from);
     const to = sent.map(([t]) => t).sort();
-    expect(to).toEqual([a.admin.email, a.pm.email, a.accountant.email].sort());
+    expect(to).toEqual([a.admin.email, a.pm.email].sort());
     for (const other of [a.frontDesk, a.auditor, a.consumer, a.pm2, w.beta.admin, w.beta.pm])
       expect(to).not.toContain(other.email);
     for (const [, subject, text] of sent) {
@@ -338,10 +340,9 @@ describe('OQ-332 staff notices by permission, property-scoped', () => {
     expect(sent[0]![2]).not.toMatch(/\{\{/);
   });
 
-  // OQ-388 (proposed): the platform email default signs every notice with {{property.name}}, which a tenant-level notice (no
-  // property) cannot render; the email therefore fails closed (merge_value_missing), never blank. The in-app item reaches the
-  // tenant administrators. The email assertion changes with the ruling.
-  it('BR-COM-06 / OQ-336: the plan-limit alert reaches the tenant administrators only (in-app; the email fails closed, OQ-388)', async () => {
+  // A15 (R32 / OQ-388): a tenant-level notice signs off with {{tenant.name}} (migration 0131), so the email is sent now; before the
+  // ruling it failed closed (merge_value_missing) on {{property.name}}.
+  it('BR-COM-06 / OQ-336 / OQ-388: the plan-limit alert reaches the tenant administrators only (in-app and email, signed by the tenant)', async () => {
     const from = pipeline.email.sent.length;
     const out = await pipeline.intake.planLimitReached({
       eventId: h.ids.next(),
@@ -369,8 +370,11 @@ describe('OQ-332 staff notices by permission, property-scoped', () => {
         WHERE tenant_id = $1 AND template_key = 'communications.plan_limit_reached' AND channel = 'email'`,
       [a.tenantId],
     );
-    expect(emails).toEqual([{ status: 'failed', failure_code: 'merge_value_missing' }]);
-    expect(pipeline.email.sent.length).toBe(from);
+    expect(emails.map((e) => e.status)).toEqual(['sent']);
+    const sent = sentSince(from);
+    expect(sent.map(([t]) => t)).toEqual([a.admin.email]);
+    expect(sent[0]![2]).not.toMatch(/\{\{/);
+    expect(sent[0]![2]).toMatch(/Regards,\n.+$/);
   });
 });
 
@@ -395,5 +399,123 @@ describe('OQ-332 the in-app staff notice links to the staff page (mutation revie
     expect(mine).toHaveLength(1);
     expect(mine[0]!.body).toContain(`/staff/payments/${res.body.id}`);
     expect(mine[0]!.body).not.toContain(`/me/payments/${res.body.id}`);
+  });
+});
+
+// ---- contract-tester probe F3 (I7 slice 5): failed on 8d56f8ed; passes with OQ-393 ----
+// The confirmation notice goes to every holder of payment:update (tenant admin, property manager, accountant) whatever approval
+// the payment needs. BR-PAY-06 / BR-PAY-07 (payment-approvals.ts APPROVER_ROLES): a back-dated payment is approved by a property
+// manager or tenant admin only, a cash-limit one by an accountant only, and the person who recorded it never decides it
+// (canDecideApproval). So the accountant who recorded a back-dated payment is told to confirm what they may not confirm
+// (proposed OQ-393: the audience per approval kind, excluding the recorder).
+describe('probe F3: the confirmation notice reaches only people who may confirm', () => {
+  it('BR-PAY-06 / OQ-332: a back-dated payment recorded by the accountant is announced to the PM and tenant admin, not to its recorder', async () => {
+    const back = new Date(Date.parse(`${today()}T00:00:00Z`) - 50 * 86_400_000).toISOString().slice(0, 10);
+    const res = await offline(a.accountant.accessToken, {
+      accountId: await acct('K-3'),
+      mode: 'bank_transfer',
+      reference: 'SYNTH-PROBE-F3',
+      amountMinor: 33_000,
+      paymentDate: back,
+    });
+    expect(res.body.state, JSON.stringify(res.body)).toBe('pending_confirmation');
+    const from = pipeline.email.sent.length;
+    await notify(PAYMENT_CONFIRMATION_REQUESTED, res.body.id);
+    await pipeline.run(a.tenantId);
+    const to = sentSince(from)
+      .map(([t]) => t)
+      .sort();
+    expect(to).toEqual([a.admin.email, a.pm.email].sort());
+  });
+});
+
+// ---- contract-tester probe F2 (I7 slice 5): failed on 8d56f8ed; passes with OQ-392 ----
+// handleReversalRequested writes one request per decision permission with its own idempotency key. A user may hold several roles
+// (identity.role_assignment is unique per role): a tenant administrator (payment.reversal:update) who is also the property's
+// manager (payment.reversal:approve) is expanded into both audiences and is told twice (proposed OQ-392).
+describe('probe F2: one staff member holding both reversal permissions', () => {
+  it('PAY-07 / OQ-332: a tenant admin who is also the property manager hears of one reversal request once', async () => {
+    await sql(
+      h,
+      `INSERT INTO identity.role_assignment (id, tenant_id, user_id, role, property_id, status)
+       VALUES ($1, $2, $3, 'PROPERTY_MANAGER', $4, 'active')`,
+      [h.ids.next(), a.tenantId, a.admin.userId, P],
+    );
+    const paid = await offline(a.accountant.accessToken, {
+      accountId: await acct('K-3'),
+      mode: 'cash',
+      amountMinor: 40_000,
+      paymentDate: today(),
+    });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+    const from = pipeline.email.sent.length;
+    const asked = await h.req('post', `${PAY(P)}/${paid.body.id}/reversal-requests`, {
+      token: a.accountant.accessToken,
+      body: { reason: 'Synthetic probe entry' },
+      headers: { 'Idempotency-Key': newKey(h) },
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    await notify(PAYMENT_REVERSAL_REQUESTED, paid.body.id);
+    await pipeline.run(a.tenantId);
+    const to = sentSince(from).map(([t]) => t);
+    expect(to.filter((t) => t === a.admin.email)).toHaveLength(1);
+  });
+});
+
+// ---- I7 slice 5 fix pass (R32 M3): an ad-hoc run has no period; its notices are labelled by the issue date ----
+describe('M3 (R32) the notices of an ad-hoc invoice run', () => {
+  it('M3: awaiting approval, posted and failed notices of an ad-hoc run name it "ad hoc, <issue date>" and render whole', async () => {
+    const fx = await makeProperty(h, admin, 'Ad Hoc Notices', { unitCodes: ['AH-1'] });
+    const head = await h.post(`/properties/${fx.id}/charge-heads`, admin, {
+      name: 'Ad hoc notice head',
+      taxRateBp: 1800,
+      hsnSac: '997212',
+      ledgerCode: 'GL-4100',
+      allocationPriority: 7,
+    });
+    expect(head.status, JSON.stringify(head.body)).toBe(201);
+    const run = await h.req('post', `/properties/${fx.id}/invoice-runs`, {
+      token: admin,
+      body: {
+        kind: 'ad_hoc',
+        targets: [{ kind: 'unit', id: fx.units['AH-1'] }],
+        lines: [{ chargeHeadId: head.body.id, amountMinor: 50_000, description: 'Synthetic levy' }],
+      },
+      headers: { 'Idempotency-Key': newKey(h) },
+    });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    const posted = await h.req('post', `/properties/${fx.id}/invoice-runs/${run.body.id}/post`, {
+      token: admin,
+      body: { version: run.body.version },
+      headers: { 'Idempotency-Key': newKey(h) },
+    });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(202);
+    await drainRunPosts(h, fx.id);
+    const [issue] = await sql<{ d: string }>(
+      h,
+      `SELECT to_char(issue_date, 'DD-MM-YYYY') AS d FROM receivables.invoice_run WHERE id = $1`,
+      [run.body.id],
+    );
+    const label = `ad hoc, ${issue!.d}`;
+    const from = pipeline.email.sent.length;
+    expect(await notify(INVOICE_RUN_POSTED, run.body.id, fx.id)).toEqual(['sent']);
+    // The awaiting approval and failed notices read the same stored run (replayed here: this run neither waited nor failed).
+    for (const kind of ['awaiting_approval', 'failed'] as const)
+      expect(
+        await notifier.handleRunEvent(kind, {
+          eventId: h.ids.next(),
+          tenantId: a.tenantId,
+          propertyId: fx.id,
+          payload: { runId: run.body.id },
+        }),
+      ).toBe('sent');
+    await pipeline.run(a.tenantId);
+    const sent = sentSince(from);
+    expect(sent).toHaveLength(3);
+    for (const [to, subject, text] of sent) {
+      expect(to).toBe(a.admin.email);
+      expect(`${subject}\n${text}`).toContain(label);
+      expect(`${subject}\n${text}`).not.toMatch(/\{\{/);
+    }
   });
 });
