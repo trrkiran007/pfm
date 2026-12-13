@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 // Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
 import { AuditService } from '@propsquare/application-audit';
 import {
@@ -13,6 +13,8 @@ import {
   UsageService,
   WhatsAppTemplateAdminService,
   type CommunicationsMonitor,
+  type EmailChannel,
+  SecretMessageService,
   type SnsSubscriptionConfirmer,
 } from '@propsquare/application-communications';
 import {
@@ -34,6 +36,9 @@ import {
   PgCommunicationsSettingsUnitOfWork,
   PgCommunicationsUnitOfWork,
   PLATFORM_WHATSAPP_MAPPINGS,
+  HmacDestinationHasher,
+  messagingChannels,
+  PgSecretMessageUnitOfWork,
 } from '@propsquare/infrastructure-communications';
 import {
   AccessService,
@@ -44,6 +49,9 @@ import {
   type IdentityDeps,
   type InvitationSender,
   type OtpSender,
+  type RandomSource,
+  SecretMessageInvitationSender,
+  SecretMessageOtpSender,
   type TenancyLookup,
 } from '@propsquare/application-identity';
 import { createTenancyQueries, TenancyService, type UploadSigner } from '@propsquare/application-tenancy';
@@ -201,6 +209,8 @@ export interface BuildOptions {
   readonly snsSubscriptions?: SnsSubscriptionConfirmer;
   /** I7 slice 4 (NFR-13): tests may inject a recording communications monitor. */
   readonly communicationsMonitor?: CommunicationsMonitor;
+  /** I7 slice 5 (OQ-331): tests may inject synthetic OTP codes and tokens (a CSPRNG otherwise). */
+  readonly identityRandom?: RandomSource;
 }
 
 export interface Built {
@@ -270,20 +280,103 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           throw new Error('AUTH_JWT_PRIVATE_KEY must be configured outside development/test');
         })();
 
-  // OQ-19 / LG-03: real SMS and email adapters arrive before launch; until then codes only reach the
-  // developer console locally and are dropped (with a warning) elsewhere.
+  // I7 slice 1 (COM-05, COM-08, COM-15, ADR-0018): templates. The channels are the fakes in development and test, and fail
+  // closed elsewhere until the provider adapters (slice 3). WhatsApp consent (OQ-330) is the recorded consent (slice 2).
+  const messaging = isLocal(env)
+    ? {
+        email: new FakeEmailChannel(),
+        whatsapp: new FakeWhatsAppChannel(),
+        whatsappDirectory: new FakeWhatsAppTemplateDirectory(
+          PLATFORM_WHATSAPP_MAPPINGS.map((m) => ({
+            name: m.providerTemplateName,
+            language: m.language,
+            status: m.approvalStatus,
+          })),
+        ),
+      }
+    : undefined;
+
+  // I7 slice 5 (OQ-331, OQ-343, ADR-0005 addendum A, ADR-0018 "Secrets"): identity's email OTP and email invitation go through
+  // Communications' SecretMessageCommand after identity's commit (one hop). Its email channel is the configured provider when
+  // MESSAGING_EMAIL_PROVIDER names one (ses or smtp), the fake in development and test, and fails closed otherwise
+  // (not_configured: counted, never sent). The destination HMAC key is derived from the OTP pepper under its own label, so no
+  // stored value can be compared with an OTP hash. A mobile OTP stays on the SMS fake until LG-03; a mobile invitation is never
+  // sent by WhatsApp (Q-08): staff share it in person.
+  const otpPepper = secret(env, 'AUTH_OTP_PEPPER', env.AUTH_OTP_PEPPER, DEV_PEPPER);
+  // The provider adapter is built at the first send, so the API's start-up checks stay those of the webhook settings (R29 m5,
+  // OQ-333); a provider named without its sending settings fails closed per send (not_configured, counted), never at random.
+  let providerEmail: EmailChannel | null = null;
+  const configuredEmail = (): EmailChannel => {
+    if (providerEmail) return providerEmail;
+    try {
+      providerEmail = messagingChannels({
+        nodeEnv: env.NODE_ENV,
+        emailProvider: env.MESSAGING_EMAIL_PROVIDER,
+        whatsappProvider: 'none',
+        concurrency: env.MESSAGING_PROVIDER_CONCURRENCY,
+        ses: {
+          region: env.SES_REGION,
+          from: env.SES_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          accessKeyId: env.SES_ACCESS_KEY_ID,
+          secretAccessKey: env.SES_SECRET_ACCESS_KEY,
+        },
+        smtp: {
+          host: env.SMTP_HOST,
+          port: env.SMTP_PORT,
+          secure: env.SMTP_SECURE,
+          username: env.SMTP_USERNAME,
+          credential: env.SMTP_CREDENTIAL,
+          from: env.SMTP_FROM_ADDRESS,
+          heloName: env.SMTP_HELO_NAME,
+        },
+      }).email;
+    } catch {
+      providerEmail = new NotConfiguredEmailChannel();
+    }
+    return providerEmail;
+  };
+  const secretEmail: EmailChannel =
+    env.MESSAGING_EMAIL_PROVIDER === 'ses' || env.MESSAGING_EMAIL_PROVIDER === 'smtp'
+      ? { send: (m) => configuredEmail().send(m) }
+      : (messaging?.email ?? new NotConfiguredEmailChannel());
+  const secretMonitor: CommunicationsMonitor =
+    opts.communicationsMonitor ??
+    new LoggingGatewayMonitor(
+      opts.logger ?? { info: () => undefined, error: () => undefined },
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    );
+  const secretMessages = new SecretMessageService({
+    uow: new PgSecretMessageUnitOfWork(pool),
+    ids,
+    clock,
+    email: secretEmail,
+    hasher: new HmacDestinationHasher(
+      createHmac('sha256', otpPepper).update('propsquare/communications/secret-destination/v1').digest(),
+    ),
+    monitor: secretMonitor,
+    webBaseUrl: env.WEB_BASE_URL,
+    tenantNames: { tenantName: async (t) => (await tenancyQueries.getTenantBrief(t))?.legalName ?? null },
+  });
+  // OQ-19 / LG-03: the SMS adapter arrives before launch; until then a mobile code only reaches the developer console locally
+  // and is dropped (with a warning) elsewhere.
+  const smsOtp = new FakeOtpSender((m) => {
+    if (isLocal(env)) opts.logger?.warn({ devOnly: true, purpose: m.purpose, code: m.code }, 'DEV OTP (not sent)');
+    else opts.logger?.warn({ purpose: m.purpose }, 'OTP delivery adapter not configured');
+  });
+  const inPersonInvitation = new FakeInvitationSender((m) => {
+    if (isLocal(env))
+      opts.logger?.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
+    else opts.logger?.warn({ role: m.role }, 'Invitation to be shared in person (no channel for a mobile number)');
+  });
   const otpSender =
-    opts.otpSender ??
-    new FakeOtpSender((m) => {
-      if (isLocal(env)) opts.logger?.warn({ devOnly: true, purpose: m.purpose, code: m.code }, 'DEV OTP (not sent)');
-      else opts.logger?.warn({ purpose: m.purpose }, 'OTP delivery adapter not configured');
-    });
+    opts.otpSender ?? new SecretMessageOtpSender({ secrets: secretMessages, sms: smsOtp, monitor: secretMonitor });
   const invitationSender =
     opts.invitationSender ??
-    new FakeInvitationSender((m) => {
-      if (isLocal(env))
-        opts.logger?.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
-      else opts.logger?.warn({ role: m.role }, 'Invitation delivery adapter not configured');
+    new SecretMessageInvitationSender({
+      secrets: secretMessages,
+      inPerson: inPersonInvitation,
+      monitor: secretMonitor,
     });
 
   const tenancyLookup: TenancyLookup = {
@@ -306,8 +399,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     ids,
     clock,
     passwords: new Argon2PasswordHasher(),
-    hasher: new HmacSecretHasher(secret(env, 'AUTH_OTP_PEPPER', env.AUTH_OTP_PEPPER, DEV_PEPPER)),
-    random: new CryptoRandomSource(),
+    hasher: new HmacSecretHasher(otpPepper),
+    random: opts.identityRandom ?? new CryptoRandomSource(),
     tokens,
     totp: new RfcTotpService(Buffer.from(secret(env, 'MFA_SECRET_KEY', env.MFA_SECRET_KEY, DEV_MFA_KEY), 'base64')),
     otpSender,
@@ -729,21 +822,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
-  // I7 slice 1 (COM-05, COM-08, COM-15, ADR-0018): templates. The channels are the fakes in development and test, and fail
-  // closed elsewhere until the provider adapters (slice 3). WhatsApp consent (OQ-330) is the recorded consent (slice 2).
-  const messaging = isLocal(env)
-    ? {
-        email: new FakeEmailChannel(),
-        whatsapp: new FakeWhatsAppChannel(),
-        whatsappDirectory: new FakeWhatsAppTemplateDirectory(
-          PLATFORM_WHATSAPP_MAPPINGS.map((m) => ({
-            name: m.providerTemplateName,
-            language: m.language,
-            status: m.approvalStatus,
-          })),
-        ),
-      }
-    : undefined;
   const userContacts = createUserContactQueries(identityUow);
   // I7 slice 2 (COM-06, COM-08, BR-COM-06, OQ-330): preferences, WhatsApp consent, property channels and metering. The consent
   // port is rebound from NoRecordedConsent to the recorded consent (R13 / OQ-355 exit), here and in the worker.
