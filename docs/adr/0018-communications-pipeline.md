@@ -314,3 +314,34 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   are still never dead-lettered.
 - **Batched member read (R27).** The WhatsApp consent check reads the members of all asked users in one residency query
   (`memberIdsForUsers`), with the same answer per user as `memberIdForUser`.
+
+## Addendum D (2026-12-13, I7 slice 5; OQ-91, OQ-261, OQ-296, OQ-322, OQ-331, OQ-332, OQ-343, OQ-370): the rest of the catalogue and SecretMessageCommand
+
+- **Catalogue producers.** Each producer writes `<ctx>.notification.requested.v1` in its own unit of work. The receivables
+  catalogue notifier handles payment failed (to the user who opened the payment), cheque bounced and payment reversed (to the
+  bill-to member), the three invoice-run events (staff holding `invoice:create`), and two new additive events:
+  `receivables.payment.confirmation-requested.v1` (staff holding `payment:update`) and
+  `receivables.payment.reversal-requested.v1` (staff holding the reversal permissions). The bookings staff notifier handles
+  pending approval (`booking:update`) and `bookings.booking.payment-reversed.v1`. Staff audiences are expanded at intake in the
+  notice's property; a tenant-level notice (no property) reaches tenant-wide holders only. The worker registers both consumers
+  when the composition sets `catalogueNotices` (production always does).
+- **Receipt attachment (OQ-322).** An email of a receipt notice attaches `receipt.pdf`, read through Receivables'
+  `ReceiptAttachmentQuery` by the UUID object key of the rendered version (or of the duplicate copy). While the current version is
+  not rendered, dispatch records the transient `attachment_unavailable` and retries; the email is never sent without the PDF.
+  Attachment file names are plain names only. WhatsApp carries the link only. The link is `/me/receipts/{id}`; the verification
+  token never appears in a notice.
+- **Deposit released wording (OQ-296 / OQ-370).** The platform default says what was kept, what was credited and how much of the
+  credit went against the booking invoice (`{{deposit.applied}}`). Migration 0127 rewrites the defaults as a new version where
+  the body lacks the field; tenant overrides are untouched.
+- **SecretMessageCommand (OQ-331, OQ-343).** Identity's email OTP and email invitations are sent through Communications'
+  `SecretMessageService` after commit, in one hop, untracked (`untracked-<id>` reference; SES tag `ps_kind=untracked`). The row
+  in `communications.secret_message` holds the source id (unique per issuance), the purpose, the channel, the destination as an
+  HMAC-SHA-256 (hex), a masked destination, the template key and version, and the send status with a leased claim. The secret is
+  never stored, logged, or put in an event or another row. A tenantless OTP leaves no row. The HMAC key is derived from the OTP
+  pepper as `HMAC-SHA-256(pepper, "propsquare/communications/secret-destination/v1")` in both the API and the worker. Mobile OTP
+  stays on the SMS sender; a mobile invitation is shared in person, never by WhatsApp (Q-08). The fake senders are no longer the
+  production binding. In the worker, a failed invitation send throws so the job retries with the same invitation.
+- **Lazy provider email in the API.** The API builds its provider email channel on first secret send, and only when
+  `MESSAGING_EMAIL_PROVIDER` is `ses` or `smtp`; a configuration error falls back to the not-configured channel. Startup
+  behaviour of the webhook configuration is unchanged (R29, OQ-333); whether the API should refuse to start instead is proposed
+  as OQ-389.
