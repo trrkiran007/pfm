@@ -12,10 +12,13 @@ describe('COM-07 / COM-15 POST /webhooks/messaging/{provider} contract', () => {
   const route = V1_ROUTES.find((r) => r.operationId === 'receiveMessagingWebhook');
 
   // A15 (R34): the in-person share route of the slice 5 fix pass is appended after it (R12); it stays right after slice 3's.
+  // A15 (R12, I7 slice 6): slice 6 appends its routes after shareInvitation, so "only shareInvitation follows" became "shareInvitation
+  // follows next, and every later route comes after it" (presence plus relative order).
   it('R12: appended right after the slice 3 routes (getPropertyMessage); only later slices follow it', () => {
     const at = V1_ROUTES.findIndex((r) => r.operationId === 'getPropertyMessage');
     expect(V1_ROUTES[at + 1]?.operationId).toBe('receiveMessagingWebhook');
-    expect(V1_ROUTES.slice(at + 2).map((r) => r.operationId)).toEqual(['shareInvitation']);
+    expect(V1_ROUTES[at + 2]?.operationId).toBe('shareInvitation');
+    expect(V1_ROUTES.slice(at + 3).map((r) => r.operationId)).not.toContain('receiveMessagingWebhook');
   });
 
   it('ADR-0018: unauthenticated, client-version exempt, POST on /webhooks/messaging/{provider}', () => {
@@ -60,8 +63,11 @@ describe('COM-07 / COM-15 POST /webhooks/messaging/{provider} contract', () => {
 });
 
 describe('R34 (M5) POST /tenant/invitations/{invitationId}/share contract', () => {
+  // A15 (R12, I7 slice 6): "the last route" became "right after the webhook route" (slice 6 appends after it).
   it('R12 / R34: appended as the last route; authenticated; the version body; 400, 403, 404, 409 documented', () => {
-    const share = V1_ROUTES.at(-1)!;
+    const at = V1_ROUTES.findIndex((r) => r.operationId === 'receiveMessagingWebhook');
+    const share = V1_ROUTES[at + 1]!;
+    expect(share.operationId).toBe('shareInvitation');
     expect(share).toMatchObject({ method: 'post', path: '/tenant/invitations/{invitationId}/share', auth: true });
     expect(share.errors).toEqual([400, 403, 404, 409]);
     expect(share.body?.safeParse({ version: 1 }).success).toBe(true);

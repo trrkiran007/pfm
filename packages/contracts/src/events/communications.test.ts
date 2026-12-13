@@ -52,13 +52,13 @@ describe('ADR-0018 notification request event types', () => {
     expect(BOOKINGS_NOTIFICATION_REQUESTED_V1).toBe('bookings.notification.requested.v1');
     expect(RECEIVABLES_NOTIFICATION_REQUESTED_V1).toBe('receivables.notification.requested.v1');
     expect(IDENTITY_NOTIFICATION_REQUESTED_V1).toBe('identity.notification.requested.v1');
-    expect(Object.keys(NOTIFICATION_REQUESTED_EVENT_SCHEMAS).sort()).toEqual(
-      [
-        BOOKINGS_NOTIFICATION_REQUESTED_V1,
-        IDENTITY_NOTIFICATION_REQUESTED_V1,
-        RECEIVABLES_NOTIFICATION_REQUESTED_V1,
-      ].sort(),
-    );
+    // A15 (R1 / OQ-340, I7 slice 6): the map gains communications.notification.requested.v1 at the end, so the exact key set
+    // became "the first three keys are these, in this order"; the slice 6 test pins the fourth.
+    expect(Object.keys(NOTIFICATION_REQUESTED_EVENT_SCHEMAS).slice(0, 3)).toEqual([
+      BOOKINGS_NOTIFICATION_REQUESTED_V1,
+      RECEIVABLES_NOTIFICATION_REQUESTED_V1,
+      IDENTITY_NOTIFICATION_REQUESTED_V1,
+    ]);
     for (const [type, schema] of Object.entries(NOTIFICATION_REQUESTED_EVENT_SCHEMAS)) {
       expect(EVENT_TYPE_RE.test(type), type).toBe(true);
       expect(schema).toBe(NotificationRequestedPayloadSchema);
