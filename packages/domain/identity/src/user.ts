@@ -57,6 +57,19 @@ export function markVerified(u: User, id: Identifier, at: Date): User {
   return u;
 }
 
+const E164_MOBILE = /^\+[1-9]\d{7,14}$/;
+
+/**
+ * OQ-398 (R36): on accepting an email invitation, the member's recorded mobile becomes a login identifier of the user. A mobile OTP
+ * proves possession at each sign-in, so it is attached unverified. Null when nothing is attached: no or malformed mobile, the user
+ * already has a mobile (never replaced), or another user holds it.
+ */
+export function attachInvitedMobile(u: User, mobile: string | null, heldByOther: boolean): User | null {
+  const m = mobile?.trim();
+  if (!m || !E164_MOBILE.test(m) || u.mobile !== null || heldByOther) return null;
+  return { ...u, mobile: m, mobileVerifiedAt: null, version: u.version + 1 };
+}
+
 export const isLocked = (u: User, now: Date): boolean =>
   u.lockedUntil !== null && u.lockedUntil.getTime() > now.getTime();
 
