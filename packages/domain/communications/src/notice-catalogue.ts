@@ -105,7 +105,8 @@ export const NOTICE_CATALOGUE: readonly CatalogueEntry[] = [
   notice('booking.refund_credited', 'booking_money', [...BOOKING, 'refund.amount']),
   notice('booking.deposit_released', 'booking_money', DEPOSIT),
   notice('booking.deposit_forfeited', 'booking_money', DEPOSIT),
-  notice('staff.booking.approval_needed', 'approval_needed', [...BOOKING, 'member.name']),
+  // OQ-387 (R32): the staff approval text names the account ({{account.label}}; the allowlist only grows).
+  notice('staff.booking.approval_needed', 'approval_needed', [...BOOKING, 'member.name', 'account.label']),
   notice('staff.invoice_run.awaiting_approval', 'approval_needed', RUN),
   notice('staff.invoice_run.posted', 'staff_operational', RUN),
   notice('staff.invoice_run.failed', 'staff_operational', RUN),
