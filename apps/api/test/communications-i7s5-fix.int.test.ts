@@ -2,11 +2,13 @@ import { createLogger, loadEnv } from '@propsquare/platform';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { Writable } from 'node:stream';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildServices, type Built } from '../src/composition/build';
 import { createApp } from '../src/create-app';
 import { startHarness, type Harness } from './support/harness';
-import { auditRows, buildWorld, uniqueEmail, type World } from './support/world';
+import { drainMemberInvitations } from './support/consumers';
+import { csvPost } from './support/registry';
+import { acceptInviteRaw, auditRows, buildWorld, lastCode, uniqueEmail, type World } from './support/world';
 
 /**
  * I7 slice 5 fix pass over HTTP (owner rulings R32 M2, m7, OQ-389 and R34 M5): the API as composed by default. A mobile-only
@@ -261,5 +263,81 @@ describe('R32 m7 / OQ-389 start-up refusals outside development and test', () =>
 
   it('OQ-389: an SMTP provider without its sending settings refuses to start (no lazy build outside development and test)', async () => {
     await expect(prod({ MESSAGING_EMAIL_PROVIDER: 'smtp' })).rejects.toThrow(/SMTP/);
+  });
+});
+
+describe('OQ-398 (R36) an email invitation attaches the member mobile', () => {
+  const inviteMember = async (memberMobile: string, email: string) => {
+    const csv =
+      [
+        'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary',
+        `OQ398 Member,${memberMobile},${email},en,,,,,,`,
+      ].join('\r\n') + '\r\n';
+    const res = await csvPost(
+      h,
+      `/properties/${w.alpha.p1}/members/import?invite=true`,
+      w.alpha.admin.accessToken,
+      csv,
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ created: 1, invitesQueued: 1 });
+    await drainMemberInvitations(h);
+  };
+  const userRow = async (id: string) =>
+    (
+      await h.db.superPool.query<{ mobile: string | null; mobile_verified_at: Date | null }>(
+        `SELECT mobile, mobile_verified_at FROM identity."user" WHERE id = $1`,
+        [id],
+      )
+    ).rows[0];
+
+  it('OQ-398: a member invited by email accepts by email, then signs in by mobile OTP as the same user; audited without the number', async () => {
+    const memberMobile = mobile();
+    const email = uniqueEmail('oq398');
+    await inviteMember(memberMobile, email);
+    const accepted = await acceptInviteRaw(h, email, { displayName: 'OQ398 Member' });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    const userId = accepted.body.userId as string;
+    expect(await userRow(userId)).toEqual({ mobile: memberMobile, mobile_verified_at: null });
+
+    const req = await h.post('/auth/otp/request', null, { mobile: memberMobile });
+    expect(req.status).toBe(200);
+    const code = await vi.waitFor(() => lastCode(h, memberMobile, 'login'));
+    const verified = await h.post('/auth/otp/verify', null, {
+      challengeId: req.body.challengeId,
+      mobile: memberMobile,
+      code,
+      device: { platform: 'script', name: 'vitest' },
+    });
+    expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+    expect(verified.body.userId).toBe(userId);
+
+    const audit = await auditRows(h, `action = 'identity.user.mobile_attached' AND entity_id = $1`, [userId]);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ tenant_id: w.alpha.tenantId, actor_user_id: userId, entity_type: 'user' });
+    expect(JSON.stringify(audit[0])).not.toContain(memberMobile.slice(3));
+  });
+
+  it('OQ-398: when another user holds the mobile, the acceptance succeeds and nothing is attached', async () => {
+    const held = mobile();
+    const holder = await h.post('/tenant/invitations', w.alpha.admin.accessToken, {
+      mobile: held,
+      role: 'ACCOUNTANT',
+      propertyIds: [w.alpha.p1],
+    });
+    expect(holder.status, JSON.stringify(holder.body)).toBe(201);
+    const holderAccepted = await acceptInviteRaw(h, held, { displayName: 'OQ398 Holder' });
+    expect(holderAccepted.status, JSON.stringify(holderAccepted.body)).toBe(200);
+
+    const email = uniqueEmail('oq398-held');
+    await inviteMember(held, email);
+    const accepted = await acceptInviteRaw(h, email, { displayName: 'OQ398 Member' });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    expect(accepted.body.userId).not.toBe(holderAccepted.body.userId);
+    expect(await userRow(accepted.body.userId as string)).toEqual({ mobile: null, mobile_verified_at: null });
+    expect((await userRow(holderAccepted.body.userId as string))?.mobile).toBe(held);
+    expect(
+      await auditRows(h, `action = 'identity.user.mobile_attached' AND entity_id = $1`, [accepted.body.userId]),
+    ).toHaveLength(0);
   });
 });
