@@ -157,7 +157,10 @@ describe('OQ-348 migration 0117: the platform defaults and mappings equal the Ty
          FROM communications.notification_template t JOIN ${R} r ON r.template_id = t.id`,
     );
     const defaults = PLATFORM_DEFAULT_TEMPLATES.length + PLATFORM_WHATSAPP_MAPPINGS.length;
-    const rewritten = PLATFORM_DEFAULT_TEMPLATES.filter((t) => ACCOUNT_LABEL_KEYS.includes(t.templateKey)).length;
+    // A15 (R23 / OQ-370): the 0127 rewrites of the deposit released texts add their version 2 revisions.
+    const rewritten = PLATFORM_DEFAULT_TEMPLATES.filter(
+      (t) => ACCOUNT_LABEL_KEYS.includes(t.templateKey) || DEPOSIT_APPLIED_KEYS.includes(t.templateKey),
+    ).length;
     expect(rows[0]).toEqual({ ok: true, n: defaults + rewritten, current: defaults });
   });
 });

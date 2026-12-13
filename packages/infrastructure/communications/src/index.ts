@@ -11,3 +11,4 @@ export * from './messaging-choice';
 export * from './callback-repositories';
 export * from './webhooks';
 export * from './webhook-config';
+export * from './secret-repositories';

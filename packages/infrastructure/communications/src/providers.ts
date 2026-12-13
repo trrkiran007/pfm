@@ -123,6 +123,18 @@ export class SesEmailChannel implements EmailChannel {
         Simple: {
           Subject: { Data: m.subject, Charset: 'UTF-8' },
           Body: { Text: { Data: m.text, Charset: 'UTF-8' }, Html: { Data: m.html, Charset: 'UTF-8' } },
+          // I7 slice 5 (OQ-322): a receipt notice attaches its PDF (named by attachmentName, never a number).
+          ...(m.attachments?.length
+            ? {
+                Attachments: m.attachments.map((a) => ({
+                  FileName: attachmentName(a.fileName),
+                  ContentType: a.contentType,
+                  ContentDisposition: 'ATTACHMENT',
+                  ContentTransferEncoding: 'BASE64',
+                  RawContent: Buffer.from(a.content).toString('base64'),
+                })),
+              }
+            : {}),
         },
       },
       // R28 M5: a send without a message (a template test) is marked, so the webhook skips its status callbacks.
@@ -269,9 +281,16 @@ const wrap76 = (v: string) => v.replace(/.{1,76}/g, '$&\r\n');
 const encodedWord = (v: string) => `=?UTF-8?B?${b64(v)}?=`;
 
 /** The RFC 5322 message: multipart/alternative, every part base64 (no line can start with a dot or exceed the limit). */
+/** OQ-322: an attachment's file name is a plain name (no quote, separator or line break can reach a header). */
+export function attachmentName(fileName: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(fileName)) throw new Error('attachment file name is not a plain name');
+  return fileName;
+}
+
 export function smtpMessage(m: EmailMessage, from: string, domain: string, date: Date): string {
   const boundary = `ps-${createHash('sha256').update(m.clientReference).digest('hex').slice(0, 24)}`;
-  return [
+  const attachments = m.attachments ?? [];
+  const headers = [
     `From: ${from}`,
     `To: ${m.to}`,
     `Subject: ${encodedWord(m.subject)}`,
@@ -279,8 +298,42 @@ export function smtpMessage(m: EmailMessage, from: string, domain: string, date:
     `Message-ID: <${m.clientReference}@${domain}>`,
     `X-PropSquare-Message: ${m.clientReference}`,
     'MIME-Version: 1.0',
+  ];
+  if (attachments.length === 0)
+    return [
+      ...headers,
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+      '',
+      ...alternative(m, boundary),
+    ].join('\r\n');
+  // I7 slice 5 (OQ-322): multipart/mixed around the alternative text and the attached PDF(s).
+  const mixed = `${boundary}-m`;
+  return [
+    ...headers,
+    `Content-Type: multipart/mixed; boundary="${mixed}"`,
+    '',
+    `--${mixed}`,
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
     '',
+    ...alternative(m, boundary),
+    ...attachments.flatMap((a) => {
+      const name = attachmentName(a.fileName);
+      return [
+        `--${mixed}`,
+        `Content-Type: ${a.contentType}; name="${name}"`,
+        `Content-Disposition: attachment; filename="${name}"`,
+        'Content-Transfer-Encoding: base64',
+        '',
+        wrap76(Buffer.from(a.content).toString('base64')),
+      ];
+    }),
+    `--${mixed}--`,
+    '',
+  ].join('\r\n');
+}
+
+function alternative(m: EmailMessage, boundary: string): string[] {
+  return [
     `--${boundary}`,
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: base64',
@@ -293,7 +346,7 @@ export function smtpMessage(m: EmailMessage, from: string, domain: string, date:
     wrap76(b64(m.html)),
     `--${boundary}--`,
     '',
-  ].join('\r\n');
+  ];
 }
 
 /** COM-01: plain SMTP submission (EHLO, STARTTLS, AUTH PLAIN, MAIL, RCPT, DATA). The provider id is our Message-ID. */

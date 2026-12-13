@@ -113,9 +113,11 @@ const TEXT: Readonly<Record<string, { readonly subject: string; readonly line: s
     subject: 'Refund credited for {{booking.amenity}}',
     line: 'A refund of {{refund.amount}} for your booking of {{booking.amenity}} from {{booking.start}} is credited to your account. Details: {{booking.link}}',
   },
+  // I7 slice 5 (OQ-296, R23 / OQ-370): the released notice says how much was kept and how much of the credit went against the
+  // booking invoice (migration 0127; 0117 is never edited).
   'booking.deposit_released': {
     subject: 'Deposit released for {{booking.amenity}}',
-    line: 'Your deposit of {{deposit.held}} for {{booking.amenity}} on {{booking.start}} is released: {{deposit.released}} credited, {{deposit.deducted}} deducted. Details: {{booking.link}}',
+    line: 'Your deposit of {{deposit.held}} for {{booking.amenity}} on {{booking.start}} is released. {{deposit.deducted}} was kept and {{deposit.released}} is credited to your account, of which {{deposit.applied}} went against your booking invoice. Details: {{booking.link}}',
   },
   'booking.deposit_forfeited': {
     subject: 'Deposit forfeited for {{booking.amenity}}',
