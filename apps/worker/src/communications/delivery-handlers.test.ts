@@ -156,3 +156,56 @@ describe('I7 slice 3 worker delivery consumers', () => {
     ).rejects.toThrow(/malformed/);
   });
 });
+
+/**
+ * I7 slice 6 (COM-03, BR-COM-02, ADR-0018): `communications.dues-reminder.due.v1`, written by the scheduler with each occurrence,
+ * becomes the dues reminder notice through intake (its own consumer). Parsed strictly (a Communications event, ids only); a
+ * malformed payload or one without a property throws, so the queue retries and dead-letters it.
+ */
+describe('I7 slice 6 the dues reminder consumer', () => {
+  const payload = {
+    requestKey: `dues-reminder:${M}:-3`,
+    invoiceId: M,
+    dueDate: '2027-02-03',
+    offsetDays: -3,
+    memberId: M,
+    unitId: null,
+    channel: null,
+  };
+  const withReminders = () => {
+    const base = services();
+    const reminders = { duesReminderDue: vi.fn(async () => OUT) };
+    const handlers = deliveryHandlers({ intake: base.intake, dispatch: base.dispatch, reminders });
+    return {
+      handlers,
+      reminders,
+      handler: handlers.find((h) => h.eventType === 'communications.dues-reminder.due.v1'),
+    };
+  };
+
+  it('COM-03: appended last when the composition binds it, under its own consumer; absent otherwise', () => {
+    const { handlers, handler } = withReminders();
+    expect(handlers.at(-1)).toBe(handler);
+    expect([handler?.consumer, handler?.eventType]).toEqual([
+      'communications.dues-reminder',
+      'communications.dues-reminder.due.v1',
+    ]);
+    expect(services().handlers.some((h) => h.eventType === 'communications.dues-reminder.due.v1')).toBe(false);
+  });
+
+  it('COM-03: the payload is handed to intake with the envelope ids', async () => {
+    const { reminders, handler } = withReminders();
+    await handler!.handle(envelope('communications.dues-reminder.due.v1', payload));
+    expect(reminders.duesReminderDue).toHaveBeenCalledWith({ eventId: E, tenantId: T, propertyId: P, payload });
+  });
+
+  it('ADR-0018 / ADR-0008: a malformed payload (a document number, an unknown key) or no property throws; intake is not called', async () => {
+    const { reminders, handler } = withReminders();
+    for (const bad of [{ ...payload, invoiceNumber: 'GM/2026-27/0001' }, { ...payload, requestKey: 'x' }, {}])
+      await expect(handler!.handle(envelope('communications.dues-reminder.due.v1', bad))).rejects.toThrow(/malformed/);
+    await expect(handler!.handle(envelope('communications.dues-reminder.due.v1', payload, null))).rejects.toThrow(
+      /property/,
+    );
+    expect(reminders.duesReminderDue).not.toHaveBeenCalled();
+  });
+});
