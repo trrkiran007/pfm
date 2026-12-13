@@ -562,3 +562,52 @@ describe('ADR-0006 identity writes audit and outbox in the same transaction', ()
     expect(ev.rows).toEqual([{ tenant_id: T1, type: 'identity.test.event.v1', payload: { ok: true } }]);
   });
 });
+
+describe('R34 (M5) an invitation shared in person', () => {
+  it('R34: awaiting_in_person is recorded (never sent_at); a fresh token replaces the old one, which stops resolving', async () => {
+    const inv = newInvitation(
+      ids.next(),
+      T1,
+      { kind: 'mobile', value: '+919700000042' },
+      'CONSUMER',
+      [P1],
+      null,
+      NOW,
+      7,
+    );
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, 'a'.repeat(64)));
+    expect(await inTenant(T1, (tx) => tx.invitations.deliveryOf(inv.id))).toBeNull();
+    await inTenant(T1, (tx) => tx.invitations.markAwaitingInPerson(inv.id, NOW));
+    expect(await inTenant(T1, (tx) => tx.invitations.deliveryOf(inv.id))).toBe('awaiting_in_person');
+    const sent = await db.superPool.query(`SELECT sent_at FROM identity.invitation WHERE id = $1`, [inv.id]);
+    expect(sent.rows[0].sent_at).toBeNull();
+    expect(await inTenant(T1, (tx) => tx.invitations.replaceToken(inv.id, 'b'.repeat(64), NOW))).toBe(true);
+    expect(await global((tx) => tx.invitations.resolveToken('a'.repeat(64)))).toBeNull();
+    expect(await global((tx) => tx.invitations.resolveToken('b'.repeat(64)))).toEqual({
+      invitationId: inv.id,
+      tenantId: T1,
+    });
+    expect(await inTenant(T1, (tx) => tx.invitations.deliveryOf(inv.id))).toBe('shared_in_person');
+  });
+
+  it('R34 / NFR-08: another tenant cannot mark or replace the token of an invitation (RLS)', async () => {
+    const inv = newInvitation(
+      ids.next(),
+      T1,
+      { kind: 'mobile', value: '+919700000043' },
+      'CONSUMER',
+      [P1],
+      null,
+      NOW,
+      7,
+    );
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, 'c'.repeat(64)));
+    expect(await inTenant(T2, (tx) => tx.invitations.replaceToken(inv.id, 'd'.repeat(64), NOW))).toBe(false);
+    await inTenant(T2, (tx) => tx.invitations.markAwaitingInPerson(inv.id, NOW));
+    expect(await inTenant(T1, (tx) => tx.invitations.deliveryOf(inv.id))).toBeNull();
+    expect(await global((tx) => tx.invitations.resolveToken('c'.repeat(64)))).toEqual({
+      invitationId: inv.id,
+      tenantId: T1,
+    });
+  });
+});
