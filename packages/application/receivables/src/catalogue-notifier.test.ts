@@ -73,13 +73,14 @@ function world(over: { account?: Record<string, unknown> | null; payment?: Recor
   const n = new ReceivablesCatalogueNotifier({
     uow,
     contacts: {
-      primaryOccupants: async (_t, _p, unitIds) => unitIds.map((unitId) => ({ unitId, memberId: OCCUPANT })),
+      primaryOccupants: async (_t: string, _p: string, unitIds: readonly string[]) =>
+        unitIds.map((unitId) => ({ unitId, memberId: OCCUPANT })),
     } as never,
     clock: { now: () => new Date('2026-12-13T04:30:00.000Z') },
   });
   return { n, sent, inbox };
 }
-const at = (payload: Record<string, unknown>, eventId = 'ev-1') => ({
+const at = <P extends Record<string, unknown>>(payload: P, eventId = 'ev-1') => ({
   eventId,
   tenantId: TENANT,
   propertyId: PROPERTY,

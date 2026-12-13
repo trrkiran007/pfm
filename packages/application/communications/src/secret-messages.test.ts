@@ -1,3 +1,4 @@
+import type { Uuid } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
 import type { EmailMessage } from './ports';
 import {
@@ -63,7 +64,7 @@ function world(opts: { failNext?: 'transient' | 'permanent' } = {}) {
         return fn(tx);
       },
     },
-    ids: { next: () => `01950000-0000-7000-8000-${String(++n).padStart(12, '0')}` },
+    ids: { next: () => `01950000-0000-7000-8000-${String(++n).padStart(12, '0')}` as Uuid },
     clock: { now: () => NOW },
     email: {
       send: async (m) => {

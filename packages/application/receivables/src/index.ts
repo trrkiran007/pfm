@@ -21,6 +21,7 @@ export * from './access';
 export * from './invoice-runs';
 export * from './notifier';
 export * from './catalogue-notifier';
+export * from './receipt-attachments';
 export * from './unit-area';
 export * from './consumer-access';
 export * from './statements';
