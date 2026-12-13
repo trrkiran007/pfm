@@ -63,6 +63,7 @@ function world(over: { account?: Record<string, unknown> | null; payment?: Recor
                   id: RUN,
                   periodStart: '2026-12-01',
                   periodEnd: '2026-12-31',
+                  issueDate: '2026-12-01',
                   itemCount: 120,
                   postedCount: 118,
                 }
@@ -172,33 +173,62 @@ describe('COM-02 receivables catalogue notices', () => {
       [
         'staff.invoice_run.awaiting_approval',
         { staffPermission: RUN_NOTICE_PERMISSION },
-        { runId: RUN, periodStartDate: '2026-12-01', periodEndDate: '2026-12-31', invoiceCount: 120 },
+        {
+          runId: RUN,
+          periodStartDate: '2026-12-01',
+          periodEndDate: '2026-12-31',
+          issueDate: '2026-12-01',
+          invoiceCount: 120,
+        },
         'ev-a',
       ],
       [
         'staff.invoice_run.posted',
         { staffPermission: RUN_NOTICE_PERMISSION },
-        { runId: RUN, periodStartDate: '2026-12-01', periodEndDate: '2026-12-31', invoiceCount: 118 },
+        {
+          runId: RUN,
+          periodStartDate: '2026-12-01',
+          periodEndDate: '2026-12-31',
+          issueDate: '2026-12-01',
+          invoiceCount: 118,
+        },
         'ev-p',
       ],
       [
         'staff.invoice_run.failed',
         { staffPermission: RUN_NOTICE_PERMISSION },
-        { runId: RUN, periodStartDate: '2026-12-01', periodEndDate: '2026-12-31', invoiceCount: 118 },
+        {
+          runId: RUN,
+          periodStartDate: '2026-12-01',
+          periodEndDate: '2026-12-31',
+          issueDate: '2026-12-01',
+          invoiceCount: 118,
+        },
         'ev-f',
       ],
     ]);
     expect(RUN_NOTICE_PERMISSION).toBe('invoice:create');
   });
 
-  it('OQ-332 / BR-PAY-06 / BR-PAY-07: a payment awaiting confirmation goes to the staff who may confirm it, naming the payer', async () => {
+  // A15 (R35 / OQ-393): the audience follows the approval asked for, and the recorder is left out.
+  it('OQ-332 / OQ-393 / BR-PAY-06 / BR-PAY-07: a payment awaiting confirmation goes to the staff who may confirm it, naming the payer', async () => {
     const w = world({ account: { id: ACCOUNT, unitId: UNIT, memberId: null } });
     await w.n.handleConfirmationRequested(
-      at({ paymentId: PAYMENT, accountId: ACCOUNT, amountMinor: '600000', paymentDate: '2026-12-01' }),
+      at({
+        paymentId: PAYMENT,
+        accountId: ACCOUNT,
+        amountMinor: '600000',
+        paymentDate: '2026-12-01',
+        approvals: ['backdate'],
+      }),
     );
     expect(w.sent).toEqual([
       expect.objectContaining({
-        recipient: { staffPermission: CONFIRMATION_NOTICE_PERMISSION },
+        recipient: {
+          staffPermission: CONFIRMATION_NOTICE_PERMISSION,
+          staffRoles: ['PROPERTY_MANAGER', 'TENANT_ADMIN'],
+          exceptUserIds: [OPENER],
+        },
         templateKey: 'staff.payment.confirmation_needed',
         unitId: UNIT,
         data: { paymentId: PAYMENT, amountMinor: '600000', paymentDate: '2026-12-01', payerMemberId: OCCUPANT },
@@ -207,14 +237,19 @@ describe('COM-02 receivables catalogue notices', () => {
     expect(CONFIRMATION_NOTICE_PERMISSION).toBe('payment:update');
   });
 
-  it('OQ-332 / PAY-07: a reversal request goes to the staff who may decide it (approve or update), once per permission', async () => {
+  // A15 (R32 m1 / OQ-392): one request whose audience is any of the decision permissions, so each person is told once.
+  it('OQ-332 / OQ-392 / PAY-07: a reversal request goes to the staff who may decide it (approve or update), each person once', async () => {
     const w = world();
     await w.n.handleReversalRequested(
       at({ paymentId: PAYMENT, requestId: REQUEST, accountId: ACCOUNT, amountMinor: '118000' }),
     );
-    expect(w.sent.map((r) => [r.recipient, r.idempotencyKey, r.templateKey])).toEqual(
-      REVERSAL_NOTICE_PERMISSIONS.map((p) => [{ staffPermission: p }, `ev-1:${p}`, 'staff.payment.reversal_requested']),
-    );
+    expect(w.sent.map((r) => [r.recipient, r.idempotencyKey, r.templateKey])).toEqual([
+      [
+        { staffPermission: 'payment.reversal:approve', alsoPermissions: ['payment.reversal:update'] },
+        'ev-1',
+        'staff.payment.reversal_requested',
+      ],
+    ]);
     expect(w.sent[0]?.data).toEqual({ paymentId: PAYMENT, amountMinor: '118000', payerMemberId: MEMBER });
     expect([...REVERSAL_NOTICE_PERMISSIONS]).toEqual(['payment.reversal:approve', 'payment.reversal:update']);
   });
@@ -281,5 +316,68 @@ describe('OQ-145 / OQ-321 bill-to resolution (mutation review)', () => {
     await w.n.handleChequeBounced(bounced);
     expect(w.sent).toEqual([expect.objectContaining({ recipient: { memberId: MEMBER }, unitId: UNIT })]);
     expect(w.asked).toEqual([]);
+  });
+});
+
+describe('OQ-393 (R35) the confirmation audience follows the approval kind', () => {
+  const ask = async (approvals: string[], payment?: Record<string, unknown> | null) => {
+    const w = world(payment === undefined ? {} : { payment });
+    await w.n.handleConfirmationRequested(
+      at({ paymentId: PAYMENT, accountId: ACCOUNT, amountMinor: '600000', paymentDate: '2026-12-01', approvals }),
+    );
+    return w.sent.map((r) => r.recipient);
+  };
+  it('OQ-393: cash limit → the accountant; both → each approver role; the recorder is never told', async () => {
+    expect(await ask(['cash_limit'])).toEqual([
+      { staffPermission: 'payment:update', staffRoles: ['ACCOUNTANT'], exceptUserIds: [OPENER] },
+    ]);
+    expect(await ask(['cash_limit', 'backdate'])).toEqual([
+      {
+        staffPermission: 'payment:update',
+        staffRoles: ['ACCOUNTANT', 'PROPERTY_MANAGER', 'TENANT_ADMIN'],
+        exceptUserIds: [OPENER],
+      },
+    ]);
+  });
+  it('OQ-393: a payment without a recorded recorder leaves nobody out', async () => {
+    expect(await ask(['backdate'], { id: PAYMENT, accountId: ACCOUNT, recordedBy: null })).toEqual([
+      { staffPermission: 'payment:update', staffRoles: ['PROPERTY_MANAGER', 'TENANT_ADMIN'] },
+    ]);
+  });
+});
+
+describe('M3 (R32) an ad-hoc run names its issue date', () => {
+  it('OQ-91: the run notices carry the issue date, so a run without a period is labelled by it', async () => {
+    const sent: NotificationRequest[] = [];
+    const uow = {
+      run: async (_scope: unknown, fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          notifications: { request: async (r: NotificationRequest) => void sent.push(r) },
+          inbox: { seen: async () => false, record: async () => undefined },
+          runs: {
+            get: async () => ({
+              id: RUN,
+              periodStart: null,
+              periodEnd: null,
+              issueDate: '2026-12-13',
+              itemCount: 2,
+              postedCount: 2,
+            }),
+          },
+        }),
+    } as unknown as ReceivablesUnitOfWork;
+    const n = new ReceivablesCatalogueNotifier({
+      uow,
+      contacts: { primaryOccupants: async () => [] } as never,
+      clock: { now: () => new Date('2026-12-13T04:30:00.000Z') },
+    });
+    await n.handleRunEvent('posted', at({ runId: RUN }, 'ev-adhoc'));
+    expect(sent[0]?.data).toEqual({
+      runId: RUN,
+      periodStartDate: null,
+      periodEndDate: null,
+      issueDate: '2026-12-13',
+      invoiceCount: 2,
+    });
   });
 });

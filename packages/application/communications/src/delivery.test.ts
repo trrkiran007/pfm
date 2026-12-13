@@ -1955,3 +1955,97 @@ describe('R29 m4 the backfill-wait alert is raised once per tenant per window', 
     expect(w.alertsRaised.filter((a) => a.name === 'notification_backfill_wait')).toHaveLength(2);
   });
 });
+
+describe('OQ-392 / OQ-393 (R32 m1, R35) a staff audience of several permissions, roles and an excluded user', () => {
+  const STAFF_C = ID(7303);
+  const staffDeps = (asked: unknown[]) => ({
+    ...deps(),
+    staff: {
+      withPermission: async (
+        _t: string,
+        _p: string | null,
+        permission: string,
+        opts?: { roles?: readonly string[] },
+      ) => {
+        asked.push([permission, opts?.roles ?? null]);
+        return permission === 'payment.reversal:approve' ? [STAFF_A, STAFF_B] : [STAFF_B, STAFF_C];
+      },
+    },
+  });
+
+  it('OQ-392: a person holding several of the permissions is told once (one notification per person)', async () => {
+    const asked: unknown[] = [];
+    await new IntakeService(staffDeps(asked)).handle(
+      invoiceRequest({
+        templateKey: 'staff.payment.reversal_requested',
+        recipient: {
+          kind: 'staff',
+          permission: 'payment.reversal:approve',
+          alsoPermissions: ['payment.reversal:update'],
+        },
+        data: {},
+      }),
+    );
+    expect(asked).toEqual([
+      ['payment.reversal:approve', null],
+      ['payment.reversal:update', null],
+    ]);
+    expect(w.notifications.map((n) => n.recipientKey)).toEqual([
+      `user:${STAFF_A}`,
+      `user:${STAFF_B}`,
+      `user:${STAFF_C}`,
+    ]);
+  });
+
+  it('OQ-393: the roles are passed to identity and the excluded user (the recorder) is left out', async () => {
+    const asked: unknown[] = [];
+    await new IntakeService(staffDeps(asked)).handle(
+      invoiceRequest({
+        templateKey: 'staff.payment.confirmation_needed',
+        recipient: { kind: 'staff', permission: 'payment:update', roles: ['ACCOUNTANT'], exceptUserIds: [STAFF_B] },
+        data: {},
+      }),
+    );
+    expect(asked).toEqual([['payment:update', ['ACCOUNTANT']]]);
+    expect(w.notifications.map((n) => n.recipientKey)).toEqual([`user:${STAFF_C}`]);
+  });
+
+  it('OQ-392: an unknown permission among them is unknown_permission (handled, never dead-lettered)', async () => {
+    await new IntakeService(staffDeps([])).handle(
+      invoiceRequest({
+        templateKey: 'staff.payment.reversal_requested',
+        recipient: {
+          kind: 'staff',
+          permission: 'payment.reversal:approve',
+          alsoPermissions: ['payment.reversal:launch'],
+        },
+        data: {},
+      }),
+    );
+    expect(w.notifications.at(-1)?.decisions[0]?.reason).toBe('unknown_permission');
+  });
+});
+
+describe('OQ-384 (R35) the backfill-wait alert is shared across workers', () => {
+  it('OQ-384: with a shared alert window, only the intake that claims the window alerts (per tenant)', async () => {
+    w.backfillDone.clear();
+    const claims: [string, string, number][] = [];
+    let granted = true;
+    const gate = {
+      claim: async (kind: string, tenantId: string, until: Date) => {
+        claims.push([kind, tenantId, until.getTime() - w.now.getTime()]);
+        return granted;
+      },
+    };
+    const late = (intake: IntakeService) =>
+      intake.handle({ ...invoiceRequest(), occurredAt: new Date(w.now.getTime() - 31 * 60_000) }).catch((e) => e);
+    await late(new IntakeService({ ...deps(), alertWindows: gate }));
+    granted = false;
+    await late(new IntakeService({ ...deps(), alertWindows: gate }));
+    expect(w.alertsRaised.filter((a) => a.name === 'notification_backfill_wait')).toHaveLength(1);
+    expect(claims).toEqual([
+      ['notification_backfill_wait', TENANT, 30 * 60_000],
+      ['notification_backfill_wait', TENANT, 30 * 60_000],
+    ]);
+  });
+});

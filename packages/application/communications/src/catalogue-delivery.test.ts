@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RECEIPT_ATTACHMENT_KEYS, receiptAttachmentOf } from './dispatch';
+import { RECEIPT_ATTACHMENT_KEYS, receiptAttachmentDecision, receiptAttachmentOf, receiptVersionOf } from './dispatch';
 import { resolveNotices, type NoticeFactsDeps } from './notice-facts';
 
 /**
@@ -124,5 +124,61 @@ describe('OQ-322 the copy is asked for only by a duplicate notice (mutation revi
       receiptId: ID(40),
       reprintId: null,
     });
+  });
+});
+
+describe('OQ-394 (R35, R32 m3) what a receipt email attaches', () => {
+  const pdf = { fileName: 'receipt.pdf', content: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]) };
+  it('OQ-394: a current, valid PDF is attached', () => {
+    expect(receiptAttachmentDecision(pdf, 1, 4)).toEqual({ kind: 'attach', content: pdf.content });
+  });
+  it('OQ-394: a receipt that moved on is sent link-only at once; an invalid file (size or %PDF) too', () => {
+    expect(receiptAttachmentDecision('not_current', 1, 4)).toEqual({ kind: 'link_only', reason: 'not_current' });
+    expect(receiptAttachmentDecision({ fileName: 'receipt.pdf', content: new Uint8Array([60, 104]) }, 1, 4)).toEqual({
+      kind: 'link_only',
+      reason: 'invalid_pdf',
+    });
+  });
+  it('OQ-394: not rendered yet → retried; on the last attempt link-only', () => {
+    expect(receiptAttachmentDecision(null, 1, 4)).toEqual({ kind: 'retry' });
+    expect(receiptAttachmentDecision(null, 3, 4)).toEqual({ kind: 'retry' });
+    expect(receiptAttachmentDecision(null, 4, 4)).toEqual({ kind: 'link_only', reason: 'not_rendered' });
+  });
+  it('OQ-394: the notice names its receipt version (receiptVersion) for the read', () => {
+    expect(receiptVersionOf({ receiptVersion: 3 })).toBe(3);
+    expect(receiptVersionOf({ receiptVersion: '3' })).toBeNull();
+    expect(receiptVersionOf({})).toBeNull();
+  });
+});
+
+describe('OQ-387 (R32) a booking notice names the member number of a member without a unit', () => {
+  it('OQ-387: account.label falls back to the member number of the booking’s member (memberId) when no unit is known', async () => {
+    const d = deps([]);
+    const [r] = await resolveNotices(
+      {
+        ...d,
+        members: {
+          getMembers: async (_t, _p, list) =>
+            list.map((id) => ({
+              id,
+              name: 'Club Member',
+              email: null,
+              mobile: null,
+              status: 'active',
+              memberNo: 'MC-0042',
+            })),
+        },
+      },
+      TENANT,
+      [
+        {
+          propertyId: PROPERTY,
+          recipient: { kind: 'user', id: ID(10) },
+          unitId: null,
+          data: { bookingId: ID(20), memberId: ID(31) },
+        },
+      ],
+    );
+    expect(r?.facts.memberNumber).toBe('MC-0042');
   });
 });

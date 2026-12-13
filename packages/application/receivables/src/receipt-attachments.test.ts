@@ -97,3 +97,21 @@ describe('OQ-322 receipt attachment query (I7 slice 5)', () => {
     await expect(noRead.receiptPdf(T, P, { receiptId: R, reprintId: null })).resolves.toBeNull();
   });
 });
+
+describe('OQ-394 (R35) the PDF of the receipt version the notice names', () => {
+  it('OQ-394: the named version when it is current and rendered; not_current when the receipt moved on (link-only)', async () => {
+    await expect(
+      setup({ version: 1, rendered: 1 }).q.receiptPdf(T, P, { receiptId: R, reprintId: null }, { receiptVersion: 1 }),
+    ).resolves.toEqual({ fileName: RECEIPT_ATTACHMENT_PDF_NAME, content: PDF });
+    const moved = setup({ version: 2, rendered: 2 });
+    await expect(moved.q.receiptPdf(T, P, { receiptId: R, reprintId: null }, { receiptVersion: 1 })).resolves.toBe(
+      'not_current',
+    );
+    expect(moved.reads).toEqual([]);
+  });
+  it('OQ-394: the named version not rendered yet answers null (retried; link-only on the last attempt)', async () => {
+    await expect(
+      setup({ version: 2, rendered: 1 }).q.receiptPdf(T, P, { receiptId: R, reprintId: null }, { receiptVersion: 2 }),
+    ).resolves.toBeNull();
+  });
+});

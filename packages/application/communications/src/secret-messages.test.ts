@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import type { EmailMessage } from './ports';
 import {
   SECRET_MESSAGE_METRIC,
+  SECRET_MESSAGE_RETENTION_DAYS,
+  SecretMessageErasure,
   SecretMessageFailed,
+  SecretMessagePurge,
   SecretMessageService,
   type SecretMessageClaim,
   type SecretMessageRow,
@@ -118,7 +121,7 @@ describe('OQ-331 / OQ-343 SecretMessageCommand', () => {
     expect(w.sent).toHaveLength(1);
     const m = w.sent[0]!;
     expect(m.to).toBe('invitee@example.test');
-    expect(m.text).toContain(`https://app.propsquare.test/invite?token=${encodeURIComponent(SECRET)}`);
+    expect(m.text).toContain(`https://app.propsquare.test/invite#token=${encodeURIComponent(SECRET)}`);
     expect(m.subject).toContain('Synthetic Estates');
     // R28 M5: untracked, so the webhook skips its status callbacks.
     expect(m.clientReference).toBe(`untracked-${out.messageId}`);
@@ -321,5 +324,91 @@ describe('OQ-331 / OQ-343 SecretMessageCommand (mutation review)', () => {
       metric: SECRET_MESSAGE_METRIC,
       attrs: { purpose: 'invitation', channel: 'email', status: 'failed', scope: 'tenant' },
     });
+  });
+});
+
+// ---- contract-tester probe F1 (I7 slice 5): failed on 8d56f8ed; passes with OQ-391 (R32 M1) ----
+// A claim that is still leased (another attempt holds it, or the attempt that held it died before the provider call) is answered
+// `duplicate`, exactly like a sent row. The worker's member invitation consumer then marks the invitation sent and records its
+// inbox row, so an invitation whose first attempt crashed inside the lease is never delivered. A busy claim must not read as a
+// delivery: the caller has to be able to retry (proposed OQ-391).
+describe('probe F1: a busy claim is not a delivery', () => {
+  it('OQ-343 / ADR-0005 A1: a send while the issuance is leased by another attempt fails retryably (never answered as sent)', async () => {
+    const w = world();
+    const to = 'invitee@example.test';
+    w.rows.set('01950000-0000-7000-8000-00000000f001', {
+      id: '01950000-0000-7000-8000-00000000f001',
+      propertyId: PROPERTY,
+      sourceId: SOURCE,
+      purpose: 'invitation',
+      channel: 'email',
+      destinationHmac: `hmac(${`email:${to}`.length})`,
+      maskedDestination: 'i***@example.test',
+      templateKey: 'identity.invitation',
+      templateVersion: 2,
+      status: 'sending',
+      attempts: 1,
+      claimedUntil: new Date(NOW.getTime() + 60_000),
+      failureCode: null,
+    });
+    const outcome = await w.service.send(invitation({ to })).then(
+      (o) => ({ resolved: o }),
+      (e: unknown) => ({ rejected: e }),
+    );
+    expect(w.sent).toEqual([]);
+    expect('rejected' in outcome && outcome.rejected instanceof SecretMessageFailed).toBe(true);
+  });
+});
+
+describe('OQ-391 (R32 M1) a busy claim is retryable; only a sent row is a duplicate', () => {
+  it('OQ-391: the busy failure carries the code in_progress (the member invitation job retries it)', async () => {
+    const w = world();
+    await w.service.send(invitation());
+    const id = [...w.rows.keys()][0]!;
+    w.rows.set(id, { ...w.rows.get(id)!, status: 'sending', claimedUntil: new Date(NOW.getTime() + 1000) });
+    await expect(w.service.send(invitation())).rejects.toMatchObject({ code: 'in_progress' });
+    w.rows.set(id, { ...w.rows.get(id)!, status: 'sent', claimedUntil: null });
+    await expect(w.service.send(invitation())).resolves.toMatchObject({ status: 'duplicate', messageId: id });
+  });
+});
+
+describe('R32 nit: the tenant name of an invitation is the caller’s when given', () => {
+  it('OQ-331: an invitation naming its tenant is rendered with that name (tenancy is read only when it is absent)', async () => {
+    const w = world();
+    await w.service.send(invitation({ tenantName: 'Given Estates' }));
+    expect(w.sent[0]!.subject).toBe('You are invited to Given Estates on PropSquare');
+    await w.service.send(invitation({ sourceId: '01950000-0000-7000-8000-0000000000c2' }));
+    expect(w.sent[1]!.subject).toBe('You are invited to Synthetic Estates on PropSquare');
+  });
+});
+
+describe('R32 m8 secret_message retention and erasure (ADM-08)', () => {
+  it('m8: the purge removes rows older than 90 days (SECRET_MESSAGE_RETENTION_DAYS) through the store', async () => {
+    const cutoffs: Date[] = [];
+    const purge = new SecretMessagePurge({
+      store: { purgeBefore: async (cutoff) => (cutoffs.push(cutoff), 3) },
+      clock: { now: () => NOW },
+    });
+    expect(await purge.run()).toEqual({ purged: 3 });
+    expect(SECRET_MESSAGE_RETENTION_DAYS).toBe(90);
+    expect(cutoffs).toEqual([new Date(NOW.getTime() - 90 * 86_400_000)]);
+  });
+  it('ADM-08: erasing a person clears the HMAC and masked address of their rows (by the keyed HMAC of the address)', async () => {
+    const asked: { scope: unknown; hmac: string }[] = [];
+    const erasure = new SecretMessageErasure({
+      uow: {
+        run: async (scope, fn) =>
+          fn({
+            secretMessages: {
+              eraseDestination: async (hmac: string) => (asked.push({ scope, hmac }), 2),
+            },
+          } as never),
+      },
+      hasher: { hmac: (v) => `hmac[${v}]` },
+    });
+    expect(await erasure.eraseDestination(TENANT, ' Invitee@Example.TEST ')).toEqual({ erased: 2 });
+    expect(asked).toEqual([
+      { scope: { tenantId: TENANT, propertyId: null, userId: null }, hmac: 'hmac[email:invitee@example.test]' },
+    ]);
   });
 });

@@ -171,3 +171,48 @@ describe('OQ-331 secret send failure metrics (mutation review)', () => {
     expect(w.counts).toEqual([{ metric: SECRET_SEND_FAILED_METRIC, attrs: { purpose: 'otp', code: 'send_failed' } }]);
   });
 });
+
+describe('R32 m6 / R34 / nit: the senders after the fix pass', () => {
+  it('m6: an email OTP without its issuance throws (never falls to the SMS sender)', async () => {
+    const w = world();
+    const s = new SecretMessageOtpSender({ secrets: w.secrets, sms: w.sms, monitor: w.monitor });
+    await expect(s.send({ kind: 'email', value: 'resident@example.test' }, '481516', 'login')).rejects.toThrow(
+      /issuance/,
+    );
+    expect(w.sms.sent).toEqual([]);
+    expect(w.calls).toEqual([]);
+  });
+
+  it('R34 / OQ-343: a mobile invitation is not delivered; the sender answers awaiting_in_person (shared in person by staff)', async () => {
+    const w = world();
+    const s = new SecretMessageInvitationSender({ secrets: w.secrets, inPerson: w.inPerson, monitor: w.monitor });
+    const out = await s.send({
+      to: { kind: 'mobile', value: '+919700000001' },
+      token: 'SynthToken0000000000000000000001',
+      tenantName: 'Synthetic Estates',
+      role: 'CONSUMER',
+      expiresAt: EXPIRES,
+      invitationId: INVITATION,
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+    });
+    expect(out).toEqual({ delivery: 'awaiting_in_person' });
+    expect(w.calls).toEqual([]);
+  });
+
+  it('nit: an email invitation passes the tenant name it was given', async () => {
+    const w = world();
+    const s = new SecretMessageInvitationSender({ secrets: w.secrets, inPerson: w.inPerson, monitor: w.monitor });
+    await s.send({
+      to: { kind: 'email', value: 'invitee@example.test' },
+      token: 'SynthToken0000000000000000000002',
+      tenantName: 'Synthetic Estates',
+      role: 'CONSUMER',
+      expiresAt: EXPIRES,
+      invitationId: INVITATION,
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+    });
+    expect(w.calls[0]).toMatchObject({ tenantName: 'Synthetic Estates' });
+  });
+});

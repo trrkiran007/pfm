@@ -121,3 +121,41 @@ describe('OQ-342 notice request writer (tx.notifications.request)', () => {
     expect(checkNotificationRequest(request({ idempotencyKey: `${E}:billing-contact` }))).toBeNull();
   });
 });
+
+describe('OQ-392 / OQ-393 (R32 m1, R35) a staff audience of several permissions, roles and an excluded user', () => {
+  it('OQ-392: further permissions, approver roles and excluded users are written (additive); absent ones are not', async () => {
+    const { w, appended } = writer();
+    await w.request(
+      request({
+        recipient: {
+          staffPermission: 'payment:update',
+          alsoPermissions: ['payment.reversal:update'],
+          staffRoles: ['ACCOUNTANT'],
+          exceptUserIds: [M],
+        },
+      }),
+    );
+    expect(appended[0]?.payload).toMatchObject({
+      recipient: {
+        kind: 'staff',
+        permission: 'payment:update',
+        alsoPermissions: ['payment.reversal:update'],
+        roles: ['ACCOUNTANT'],
+        exceptUserIds: [M],
+      },
+    });
+    await w.request(request({ recipient: { staffPermission: 'booking:update' } }));
+    expect(appended[1]?.payload.recipient).toEqual({ kind: 'staff', permission: 'booking:update' });
+  });
+  it('OQ-392: each part is shape-checked', () => {
+    expect(
+      checkNotificationRequest(request({ recipient: { staffPermission: 'payment:update', alsoPermissions: ['x'] } })),
+    ).toMatch(/alsoPermissions/);
+    expect(
+      checkNotificationRequest(request({ recipient: { staffPermission: 'payment:update', staffRoles: ['admin'] } })),
+    ).toMatch(/staffRoles/);
+    expect(
+      checkNotificationRequest(request({ recipient: { staffPermission: 'payment:update', exceptUserIds: ['me'] } })),
+    ).toMatch(/exceptUserIds/);
+  });
+});

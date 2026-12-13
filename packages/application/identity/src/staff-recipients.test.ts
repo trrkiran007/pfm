@@ -88,3 +88,14 @@ describe('OQ-332 a revoked grant reaches nobody (mutation review)', () => {
     expect(await q.withPermission(TENANT, P1, 'booking:update')).toEqual([PM1]);
   });
 });
+
+describe('OQ-393 (R35) the staff audience restricted to roles', () => {
+  it('OQ-393: with roles, only grants of those roles that carry the permission count', async () => {
+    const { q } = harness();
+    expect([...(await q.withPermission(TENANT, P1, 'booking:update', { roles: ['PROPERTY_MANAGER'] }))]).toEqual([PM1]);
+    expect(
+      [...(await q.withPermission(TENANT, P1, 'booking:update', { roles: ['TENANT_ADMIN', 'FRONT_DESK'] }))].sort(),
+    ).toEqual([ADMIN, FD1].sort());
+    expect([...(await q.withPermission(TENANT, P1, 'booking:update', { roles: ['ACCOUNTANT'] }))]).toEqual([]);
+  });
+});
