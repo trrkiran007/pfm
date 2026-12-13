@@ -138,9 +138,9 @@ describe('OQ-296 / OQ-370 deposit released wording', () => {
 });
 
 describe('OQ-331 / OQ-343 secret messages', () => {
-  it('OQ-331: the invitation link carries the token in the query of the invite page; nothing else', () => {
-    expect(invitationLink(`${BASE}/`, 'abc_DEF-123')).toBe(`${BASE}/invite?token=abc_DEF-123`);
-    expect(invitationLink(BASE, 'a b&c')).toBe(`${BASE}/invite?token=a%20b%26c`);
+  it('OQ-331 / m9: the invitation link carries the token in the fragment of the invite page; nothing else', () => {
+    expect(invitationLink(`${BASE}/`, 'abc_DEF-123')).toBe(`${BASE}/invite#token=abc_DEF-123`);
+    expect(invitationLink(BASE, 'a b&c')).toBe(`${BASE}/invite#token=a%20b%26c`);
   });
 
   it('OQ-331: an OTP email renders from the secret constant with the code and expiry only', () => {
@@ -172,7 +172,7 @@ describe('OQ-331 / OQ-343 secret messages', () => {
     expect(r.ok).toBe(true);
     if (r.ok && r.value.channel === 'email') {
       expect(r.value.subject).toContain('Sample Estates');
-      expect(r.value.text).toContain(`${BASE}/invite?token=tok3n`);
+      expect(r.value.text).toContain(`${BASE}/invite#token=tok3n`);
       expect(r.value.text).toContain('property_manager');
     }
   });
