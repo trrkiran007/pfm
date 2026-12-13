@@ -341,3 +341,48 @@ describe('OQ-398 (R36) an email invitation attaches the member mobile', () => {
     ).toHaveLength(0);
   });
 });
+
+describe('R39 / OQ-398 the kept member mobile is cleared once the invitation is accepted or revoked', () => {
+  const memberMobileOf = async (email: string) =>
+    (
+      await h.db.superPool.query<{ id: string; m: string | null }>(
+        `SELECT id, member_mobile AS m FROM identity.invitation WHERE target_value = $1`,
+        [email],
+      )
+    ).rows[0];
+  const importMember = async (memberMobile: string, email: string) => {
+    const csv =
+      [
+        'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary',
+        `R39 Member,${memberMobile},${email},en,,,,,,`,
+      ].join('\r\n') + '\r\n';
+    const res = await csvPost(
+      h,
+      `/properties/${w.alpha.p1}/members/import?invite=true`,
+      w.alpha.admin.accessToken,
+      csv,
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await drainMemberInvitations(h);
+  };
+
+  it('R39: after the acceptance (and its attach attempt) the invitation no longer holds the mobile', async () => {
+    const memberMobile = mobile();
+    const email = uniqueEmail('r39-accept');
+    await importMember(memberMobile, email);
+    expect((await memberMobileOf(email))?.m).toBe(memberMobile);
+    const accepted = await acceptInviteRaw(h, email, { displayName: 'R39 Member' });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    expect((await memberMobileOf(email))?.m).toBeNull();
+  });
+
+  it('R39: a revoked invitation no longer holds the mobile', async () => {
+    const email = uniqueEmail('r39-revoke');
+    await importMember(mobile(), email);
+    const row = await memberMobileOf(email);
+    expect(row?.m).not.toBeNull();
+    const revoked = await h.post(`/tenant/invitations/${row!.id}/revoke`, w.alpha.admin.accessToken, {});
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+    expect((await memberMobileOf(email))?.m).toBeNull();
+  });
+});

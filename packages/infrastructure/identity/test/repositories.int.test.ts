@@ -652,3 +652,23 @@ describe('OQ-398 (R36) the member mobile kept with an email invitation', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('R39 / OQ-398 the member mobile is cleared (data minimisation)', () => {
+  it('R39: clearMemberMobile removes the kept mobile; another tenant clears nothing (RLS)', async () => {
+    const inv = newInvitation(
+      ids.next(),
+      T1,
+      { kind: 'email', value: 'r39-a@example.test' },
+      'CONSUMER',
+      [P1],
+      null,
+      NOW,
+      7,
+    );
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, '4'.repeat(64), undefined, '+919700000439'));
+    await inTenant(T2, (tx) => tx.invitations.clearMemberMobile(inv.id));
+    expect(await inTenant(T1, (tx) => tx.invitations.memberMobileOf(inv.id))).toBe('+919700000439');
+    await inTenant(T1, (tx) => tx.invitations.clearMemberMobile(inv.id));
+    expect(await inTenant(T1, (tx) => tx.invitations.memberMobileOf(inv.id))).toBeNull();
+  });
+});
