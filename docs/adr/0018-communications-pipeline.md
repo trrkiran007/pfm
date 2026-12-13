@@ -298,7 +298,7 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
 - **Alerting by rate (R29 m3).** A 401 is counted, never alerted per request. The alerts `messaging_webhook_verification_failed`,
   `messaging_callback_unreadable` and `email_complaint` are rate rules on those counters in the monitoring system; their thresholds
   are monitoring configuration, and there is no thresholds API in MVP (R30 / OQ-380). The backfill-wait alert is raised once per
-  tenant per threshold window by each worker process (R29 m4).
+  tenant per threshold window by each worker process (R29 m4); since the slice 5 fix pass, once across all workers (OQ-384, below).
 - **Migrations on existing data (R29 M22).** Tests can migrate through a given migration, write data as it was then, and apply the
   rest (`runMigrations({ through })`, `startDbAt`); 0124's `message_ref` backfill is tested that way. Migration 0125 holds the
   fixes above; 0124 is not edited.
@@ -314,6 +314,15 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   are still never dead-lettered.
 - **Batched member read (R27).** The WhatsApp consent check reads the members of all asked users in one residency query
   (`memberIdsForUsers`), with the same answer per user as `memberIdForUser`.
+- **Amendment (2026-12-13, owner ruling R35; OQ-384, OQ-385, OQ-386).**
+  - *Backfill-wait alert across workers (OQ-384).* Each worker still keeps its per-process window, and an alert is raised only by
+    the worker that claims the shared window: one `communications.alert_window` row per (tenant, kind), inserted or moved forward
+    only once the previous window has passed (migration 0130). A failed claim does not suppress the alert (it fails open).
+  - *Thresholds (OQ-385).* Monitoring configuration, not an API: webhook verification failures above 20 per 5 minutes alert;
+    unreadable (signed, not a status) callbacks above 10 per 5 minutes alert; provider complaints above 0.1% of the day's sends
+    alert.
+  - *Rate limiter (OQ-386).* Accepted as built: the webhook source and provider limits fail open when Redis is unavailable (the
+    signature check still applies, and verification failures still count and alert).
 
 ## Addendum D (2026-12-13, I7 slice 5; OQ-91, OQ-261, OQ-296, OQ-322, OQ-331, OQ-332, OQ-343, OQ-370): the rest of the catalogue and SecretMessageCommand
 
@@ -327,7 +336,8 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   when the composition sets `catalogueNotices` (production always does).
 - **Receipt attachment (OQ-322).** An email of a receipt notice attaches `receipt.pdf`, read through Receivables'
   `ReceiptAttachmentQuery` by the UUID object key of the rendered version (or of the duplicate copy). While the current version is
-  not rendered, dispatch records the transient `attachment_unavailable` and retries; the email is never sent without the PDF.
+  not rendered, dispatch records the transient `attachment_unavailable` and retries (superseded by OQ-394 in the amendment below:
+  link-only on the last attempt).
   Attachment file names are plain names only. WhatsApp carries the link only. The link is `/me/receipts/{id}`; the verification
   token never appears in a notice.
 - **Deposit released wording (OQ-296 / OQ-370).** The platform default says what was kept, what was credited and how much of the
@@ -345,3 +355,51 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   `MESSAGING_EMAIL_PROVIDER` is `ses` or `smtp`; a configuration error falls back to the not-configured channel. Startup
   behaviour of the webhook configuration is unchanged (R29, OQ-333); whether the API should refuse to start instead is proposed
   as OQ-389.
+- **Wording.** The stored failure code of a send through an unconfigured channel is `channel_not_configured` (the channel answers
+  `not_configured`; the message and the secret_message row record `channel_not_configured`).
+
+### Amendment D1 (2026-12-13, I7 slice 5 fix pass; owner rulings R32 to R35)
+
+- **Busy claims (OQ-391, R32 M1).** Only a `sent` secret_message row answers `duplicate`. A row another attempt holds inside its
+  lease (or a crashed attempt left) answers `SecretMessageFailed('in_progress')`: the caller keeps its issuance and retries after
+  the lease; the worker's member invitation job is retried and the invitation is marked sent only after a send succeeds.
+- **Email OTP after the response (R32 M2).** The API submits the email OTP send to a bounded in-process executor (8 concurrent,
+  500 waiting) after the challenge commits; the response never waits on the provider, and a known and an unknown address do the
+  same awaited work. A full queue or a failed send is counted, never surfaced.
+- **One staff notice per person (OQ-392, R32 m1).** A staff recipient names one permission and up to four further ones
+  (`alsoPermissions`, any of them), optionally the roles whose grants count (`roles`) and up to five excluded users
+  (`exceptUserIds`). Intake resolves each permission through identity's published query (with the roles filter), takes the
+  union, removes duplicates and the excluded users. The reversal request is one notice request with both decision permissions.
+- **Confirmation audience (OQ-393, R35).** A payment awaiting confirmation is announced to the roles that may give the approval
+  it needs (`APPROVER_ROLES`: back-dated to the property manager and tenant administrator, cash limit to the accountant, both to
+  each), never to the user who recorded it.
+- **Receipt attachment (OQ-394, R35; R32 m3).** The email attaches the PDF of the receipt version the notice names
+  (`receiptVersion`). If the receipt has moved to a later version, or the file is not a PDF (`%PDF`, at most 5 MB), the email is
+  sent link-only. While the named version is not rendered the send is retried; on the last attempt it is sent link-only. Each
+  link-only send is counted (`receipt_attachment_link_only`, by reason).
+- **Ad-hoc runs (R32 M3).** A run without a period is labelled `ad hoc, <issue date>` in its staff notices.
+- **Texts (OQ-387, OQ-388).** The staff confirmation and approval texts name `{{account.label}}` (migration 0131). The plan-limit
+  email, a tenant-level notice, signs off with `{{tenant.name}}`. The receipt notices gain `_v2` WhatsApp mappings carrying the
+  receipt link as a URL button (the variable is the receipt id, never a number); they are loaded `pending` (migration 0132), and
+  dispatch keeps using the `_v1` mapping the template names until an approved `_v<n+1>` of the same key and language exists.
+- **Destination HMAC key (R32 m7).** Outside development and test the API and the worker require the dedicated
+  `COMMUNICATIONS_DESTINATION_HMAC_KEY` (base64, at least 32 bytes) and its `COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION`.
+  Development and test derive version 1 from the OTP pepper under the label `propsquare/communications/secret-destination/v1`
+  (defined once, in infrastructure-communications). Each row stores `hmac_key_version` (migration 0129).
+- **Retention and erasure (R32 m8).** secret_message rows are kept 90 days: a daily worker job deletes older rows through
+  `communications.purge_secret_messages` on ps_system (ps_app still never deletes). Erasing a person (ADM-08) clears the
+  destination HMAC and masked address of their rows in the tenant (`SecretMessageErasure`, found by the HMAC of the address) and
+  stamps `erased_at`; the row stays without naming anyone.
+- **Invitation link (R32 m9).** The link is `/invite#token=...`: the fragment is not sent to the web server. The invite page
+  still accepts `?token=` and removes the query from the address.
+- **Start-up (OQ-389).** Outside development and test, `MESSAGING_EMAIL_PROVIDER=none` refuses to start unless
+  `MESSAGING_EMAIL_OTP_DISABLED=true`, and `ses` or `smtp` is built at start-up (a missing setting refuses to start). The lazy
+  build stays for development and test only.
+- **Tenant name (R32 nit).** Identity passes the tenant name it read; Communications reads tenancy only when none is given.
+- **Mobile-only invitations (R34, M5; ADR-0005).** A member with an email is invited by email. Otherwise nothing is sent: the
+  invitation is marked `awaiting_in_person` (never `sent`) and the create response says so with its version. Staff holding
+  `staff:update` in its scope share it through `POST /tenant/invitations/{invitationId}/share` with that version: a fresh token
+  is returned once, replaces the stored token hash (ps_app holds UPDATE of `identity.invitation_token.token_hash` only, migration
+  0128) so the previous token stops working, the invitation becomes `shared_in_person`, and the share is audited
+  (`identity.invitation.shared`, never the token). A stale version is 409 and issues nothing.
+

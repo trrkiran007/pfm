@@ -300,12 +300,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   // I7 slice 5 (OQ-331, OQ-343, ADR-0005 addendum A, ADR-0018 "Secrets"): identity's email OTP and email invitation go through
   // Communications' SecretMessageCommand after identity's commit (one hop). Its email channel is the configured provider when
   // MESSAGING_EMAIL_PROVIDER names one (ses or smtp), the fake in development and test, and fails closed otherwise
-  // (not_configured: counted, never sent). The destination HMAC key is derived from the OTP pepper under its own label, so no
+  // (channel_not_configured: counted, never sent). The destination HMAC key is derived from the OTP pepper under its own label, so no
   // stored value can be compared with an OTP hash. A mobile OTP stays on the SMS fake until LG-03; a mobile invitation is never
   // sent by WhatsApp (Q-08): staff share it in person.
   const otpPepper = secret(env, 'AUTH_OTP_PEPPER', env.AUTH_OTP_PEPPER, DEV_PEPPER);
   // The provider adapter is built at the first send, so the API's start-up checks stay those of the webhook settings (R29 m5,
-  // OQ-333); a provider named without its sending settings fails closed per send (not_configured, counted), never at random.
+  // OQ-333); a provider named without its sending settings fails closed per send (channel_not_configured, counted; development and test only, OQ-389), never at random.
   let providerEmail: EmailChannel | null = null;
   const buildProviderEmail = (): EmailChannel =>
     messagingChannels({
