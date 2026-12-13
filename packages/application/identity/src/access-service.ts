@@ -376,6 +376,8 @@ export class AccessService {
         // M7: optimistic version check — a concurrent accept or revoke wins exactly once.
         if (!(await tx.invitations.update(next, inv.version)))
           return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        // R39 (data minimisation): a revoked invitation keeps no member mobile.
+        await tx.invitations.clearMemberMobile(inv.id);
         await tx.audit.record({
           ...auditBy(actor, meta),
           action: 'identity.invitation.revoked',
@@ -555,6 +557,12 @@ export class AccessService {
         .catch(() => undefined);
     }
     const signedIn = memberMobile ? await this.attachMemberMobile(user.value, memberMobile, inv, meta) : user.value;
+    // R39 (data minimisation): after the attach attempt, whatever its outcome, the invitation forgets the mobile. The
+    // acceptance has committed, so a failure here does not undo it.
+    if (memberMobile)
+      await this.d.uow
+        .run({ tenantId: inv.tenantId, userId: user.value.id }, (tx) => tx.invitations.clearMemberMobile(inv.id))
+        .catch(() => undefined);
     return ok(
       await this.d.uow.run({ tenantId: null }, (tx) =>
         this.auth.startSession(tx, signedIn, input.device, 'invitation', meta),
