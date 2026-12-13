@@ -43,7 +43,11 @@ export interface Delivered {
  * through dispatch to the fake email and WhatsApp providers. `deliveries` reads what was decided: each external message (with
  * its status) and each in-app item, with the request's data (ids only).
  */
-export function communicationsPipeline(h: Harness) {
+export function communicationsPipeline(
+  h: Harness,
+  /** I7 slice 5 (OQ-322): the receipt PDF read the email of a receipt notice attaches (none: no attachment, as before). */
+  opts: { readonly receiptAttachments?: DeliveryDeps['receiptAttachments'] } = {},
+) {
   const s = h.built.services;
   const audit = { pool: h.built.pool, kek, ids, clock: h.clock };
   const identity = new PgIdentityUnitOfWork(audit);
@@ -83,6 +87,7 @@ export function communicationsPipeline(h: Harness) {
     backfill: { isDone: async () => true, schedule: async () => undefined },
     monitor: { count: () => undefined, alert: () => undefined },
     webBaseUrl: 'http://localhost:3001',
+    ...(opts.receiptAttachments ? { receiptAttachments: opts.receiptAttachments } : {}),
   };
   const intake = new IntakeService(deps);
   // R25 M1: the in-app centre as a member reads it (titles and bodies rendered on read); the caller is a stand-in user whose
@@ -112,6 +117,9 @@ export function communicationsPipeline(h: Harness) {
   return {
     email,
     whatsapp,
+    /** I7 slice 5: the intake and dispatch services of this pipeline (the plan-limit notice is asked of intake directly). */
+    intake,
+    dispatch,
     /** Runs intake on every unhandled request of the tenant, then dispatch on every unhandled queued message. */
     async run(tenantId: string): Promise<void> {
       for (const schema of ['bookings', 'receivables'] as const) {
