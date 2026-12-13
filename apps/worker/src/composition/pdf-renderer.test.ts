@@ -49,65 +49,70 @@ async function visibleText(html: string): Promise<string> {
   }
 }
 
-describe('BIL-07 invoice PDF renderer (headless Chromium, JavaScript off, network blocked)', () => {
-  const renderer = new ChromiumPdfRenderer();
+// A15 (R39): headless Chromium is slow to start under parallel load; this suite alone gets 30 s per test.
+describe(
+  'BIL-07 invoice PDF renderer (headless Chromium, JavaScript off, network blocked)',
+  { timeout: 30_000 },
+  () => {
+    const renderer = new ChromiumPdfRenderer();
 
-  it('BIL-07: a charge-head, member and unit name with markup render as literal text in the PDF', async () => {
-    const html = renderInvoiceHtml(
-      view({
-        billToName: HOSTILE,
-        unitLabel: HOSTILE,
-        lines: [
-          {
-            kind: 'charge',
-            description: HOSTILE,
-            hsnSac: null,
-            taxRateBp: 0n,
-            amountMinor: 100n,
-            taxMinor: 0n,
-            cgstMinor: 0n,
-            sgstMinor: 0n,
-          },
-        ],
-      }),
-    );
-    expect(html).toContain(escapeHtml(HOSTILE));
-    const out = await renderer.render(html);
-    expect(out.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-    // The PDF is printed from the same document; its text is the literal markup, not the markup itself.
-    const text = await visibleText(html);
-    expect(text).toContain(HOSTILE);
-    expect(text).not.toContain('\u0000');
-  });
+    it('BIL-07: a charge-head, member and unit name with markup render as literal text in the PDF', async () => {
+      const html = renderInvoiceHtml(
+        view({
+          billToName: HOSTILE,
+          unitLabel: HOSTILE,
+          lines: [
+            {
+              kind: 'charge',
+              description: HOSTILE,
+              hsnSac: null,
+              taxRateBp: 0n,
+              amountMinor: 100n,
+              taxMinor: 0n,
+              cgstMinor: 0n,
+              sgstMinor: 0n,
+            },
+          ],
+        }),
+      );
+      expect(html).toContain(escapeHtml(HOSTILE));
+      const out = await renderer.render(html);
+      expect(out.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      // The PDF is printed from the same document; its text is the literal markup, not the markup itself.
+      const text = await visibleText(html);
+      expect(text).toContain(HOSTILE);
+      expect(text).not.toContain('\u0000');
+    });
 
-  it('BIL-07: JavaScript is disabled while rendering: an inline script never runs', async () => {
-    const probe = `<!doctype html><html><body><div id="x">before</div>
+    it('BIL-07: JavaScript is disabled while rendering: an inline script never runs', async () => {
+      const probe = `<!doctype html><html><body><div id="x">before</div>
       <script>document.getElementById('x').textContent = 'js-ran';</script></body></html>`;
-    const out = await renderer.render(probe);
-    expect(out.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-    // The same probe with JavaScript on shows the script runs; the production context is created with it off.
-    const withJs = await visibleText(probe);
-    expect(withJs.trim()).toBe('js-ran');
-    expect(out.javaScriptEnabled).toBe(false);
-  });
+      const out = await renderer.render(probe);
+      expect(out.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      // The same probe with JavaScript on shows the script runs; the production context is created with it off.
+      const withJs = await visibleText(probe);
+      expect(withJs.trim()).toBe('js-ran');
+      expect(out.javaScriptEnabled).toBe(false);
+    });
 
-  it('BIL-07: an external image or font makes no network request; every request is refused and none is allowed', async () => {
-    const probe = `<!doctype html><html><body><p>x</p>
+    it('BIL-07: an external image or font makes no network request; every request is refused and none is allowed', async () => {
+      const probe = `<!doctype html><html><body><p>x</p>
       <img src="https://example.invalid/logo.png">
       <link rel="stylesheet" href="https://example.invalid/site.css"></body></html>`;
-    const out = await renderer.render(probe);
-    expect(out.requests.allowed).toBe(0);
-    expect(out.requests.blocked).toBeGreaterThanOrEqual(1);
-  });
+      const out = await renderer.render(probe);
+      expect(out.requests.allowed).toBe(0);
+      expect(out.requests.blocked).toBeGreaterThanOrEqual(1);
+    });
 
-  it('BIL-07: the rendered invoice template itself makes zero network requests', async () => {
-    const out = await renderer.render(renderInvoiceHtml(view()));
-    expect(out.requests.allowed).toBe(0);
-    expect(out.requests.blocked).toBe(0);
-  });
+    it('BIL-07: the rendered invoice template itself makes zero network requests', async () => {
+      const out = await renderer.render(renderInvoiceHtml(view()));
+      expect(out.requests.allowed).toBe(0);
+      expect(out.requests.blocked).toBe(0);
+    });
 
-  it('BIL-07 / BR-BIL-03: the same snapshot renders the same visible text (deterministic)', async () => {
-    const html = renderInvoiceHtml(view());
-    expect(await visibleText(html)).toBe(await visibleText(html));
-  });
-});
+    it('BIL-07 / BR-BIL-03: the same snapshot renders the same visible text (deterministic)', async () => {
+      const html = renderInvoiceHtml(view());
+      expect(await visibleText(html)).toBe(await visibleText(html));
+    });
+  },
+);
