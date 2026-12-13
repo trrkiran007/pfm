@@ -33,6 +33,18 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Callbacks that arrive before their message is known are matched later or alerted after a grace period, and purged after 30 days (unmatched) or 90 days (processed) (NFR-13, OQ-381).
 - Ops alert when a tenant's notices wait on the preference backfill for more than 30 minutes (OQ-371).
 
+### Added (I7 slice 5: notice catalogue and secret messages)
+- Notices for payment failed, cheque bounced, payment reversed, invoice runs, payment confirmation and reversal requests, booking staff actions and deposit applied; each staff member gets one notice per event, and confirmation requests go only to those who may approve them (COM-02, OQ-392, OQ-393).
+- Email OTPs and invitations are sent without storing the secret; the destination is kept only as a keyed hash (ADR-0005 A1, OQ-391).
+- Members without an email are invited in person: staff issue a fresh link shown once, and the action is audited (MEM-05, OQ-396).
+- A member invited by email can also sign in with their recorded mobile (OQ-398).
+- Receipt emails attach the receipt version they are about, or carry the link only (RCT-01, OQ-394).
+
+### Changed (I7 slice 5)
+- Staff notice texts name the account rather than the unit; tenant-wide notices sign off with the tenant name (OQ-387, OQ-388).
+- Outside development and test the API refuses to start with invalid email provider settings (OQ-389).
+- Invitation links carry the token after `#` rather than in the query string.
+
 ### Changed (I7 slice 2)
 - A property's `notificationTypes` can no longer be set through `PATCH /properties/{id}/settings` (400); types follow the template and plan (OQ-364).
 
