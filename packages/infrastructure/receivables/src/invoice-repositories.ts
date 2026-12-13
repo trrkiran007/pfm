@@ -742,7 +742,8 @@ export class PgInvoiceRepository implements InvoiceRepository {
   /** I6 slice 4 (AMN-04): the non-cancelled booking invoice of a booking (0095's unique index keeps at most one). */
   /**
    * I7 slice 6 (COM-03, OQ-337): the open invoices of the property due on any of the dates, in one unlocked statement on the
-   * open-invoice due-date index (migration 0134). Opening invoices included.
+   * open-invoice due-date index (migrations 0134 and 0136). Opening invoices included. `number IS NOT NULL` names 0136's
+   * predicate (every open invoice has its number, 0031 invoice_number_iff_posted); it is a presence test, never a lookup.
    */
   async openDueOn(dueDates: readonly LocalDate[]): Promise<InvoiceRow[]> {
     const unique = [...new Set(dueDates)];
@@ -750,7 +751,7 @@ export class PgInvoiceRepository implements InvoiceRepository {
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
         WHERE tenant_id = $1 AND property_id = $2 AND due_date = ANY($3::date[])
-          AND status IN ('posted', 'partially_paid') AND deleted_at IS NULL
+          AND status IN ('posted', 'partially_paid') AND deleted_at IS NULL AND number IS NOT NULL
         ORDER BY due_date, id`,
       [this.tenantId, this.propertyId, unique],
     );
