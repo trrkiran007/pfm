@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BoundedExecutor } from './bounded-executor';
-import { memberInvitationIdentifier } from './member-invitation-request';
+import { memberInvitationIdentifier, memberInvitationMobile } from './member-invitation-request';
 
 /**
  * I7 slice 5 fix pass (R32 M2, R34): the bounded in-process executor the email OTP is sent on after the commit (the response
@@ -56,5 +56,18 @@ describe('R34 the identifier a member is invited on', () => {
       value: '+919700000001',
     });
     expect(memberInvitationIdentifier({ mobile: null, email: null })).toBeNull();
+  });
+});
+
+describe('OQ-398 (R36) the member mobile kept with an email invitation', () => {
+  it('OQ-398: an invitation sent by email keeps the member mobile, to attach as a login identifier on acceptance', () => {
+    expect(memberInvitationMobile({ mobile: ' +919700000001 ', email: 'member@example.test' })).toBe('+919700000001');
+  });
+  it('OQ-398: nothing is kept without an email (the mobile is the target), without a mobile, or for a malformed one', () => {
+    expect(memberInvitationMobile({ mobile: '+919700000001', email: null })).toBeNull();
+    expect(memberInvitationMobile({ mobile: null, email: 'member@example.test' })).toBeNull();
+    expect(memberInvitationMobile({ mobile: '9700000001', email: 'member@example.test' })).toBeNull();
+    expect(memberInvitationMobile({ mobile: '+919700000001', email: 'not-an-email' })).toBeNull();
+    expect(memberInvitationMobile(null)).toBeNull();
   });
 });
