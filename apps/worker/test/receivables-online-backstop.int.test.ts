@@ -15,8 +15,11 @@ import { FakePaymentGateway, ReceiptTokenVault, ReceivablesGatewayVault } from '
 import { UuidV7Generator } from '@propsquare/platform';
 import type { Actor } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { buildDispatcher } from '../src/composition/build';
 import { GatewayEventReceivedHandler } from '../src/receivables/gateway-event.handler';
 import { startWorkerDb, type WorkerDb } from './support/db';
+import { workerDeps } from './support/deps';
 import { fakeParties, flat, receivablesDepsFor, seedBilling, TEST_RECEIVABLES_KEK } from './support/receivables';
 
 /**
@@ -225,5 +228,39 @@ describe('OQ-141 the sweep in the worker', () => {
     expect(await w.system.sweepTenant(w.tenantId, 'sweep-worker')).toMatchObject({ failed: 1 });
     const env = await envelopeOf(w.o.paymentId, 'receivables.payment.failed.v1');
     expect(PaymentFailedPayloadSchema.safeParse(env.payload).success).toBe(true);
+  });
+});
+
+// ---- I7 slice 5 fix pass (owner ruling R32 / OQ-390): the payment-failed notice from a signed failed webhook ----
+describe('OQ-390 COM-02 the payment-failed notice driven by the gateway', () => {
+  it('OQ-390 / COM-02: a signed payment.failed webhook, then the sweep, gives payment.failed.v1; the catalogue consumer asks to tell its opener', async () => {
+    const w = await world();
+    const failed = await w.gateway.checkout(w.o.checkout.orderId, { status: 'failed' });
+    const d = w.gateway.webhook('payment.failed', failed.payment, WEBHOOK_SECRET);
+    await w.svc.handleWebhook(
+      {
+        tenantId: w.tenantId,
+        credentialId: w.credentialId,
+        rawBody: d.rawBody,
+        signature: d.signature,
+        eventId: d.eventId,
+      },
+      w.meta,
+    );
+    w.setNow('2026-11-28T04:30:00.000Z');
+    expect(await w.system.sweepTenant(w.tenantId, 'sweep-oq-390')).toMatchObject({ failed: 1 });
+    const env = await envelopeOf(w.o.paymentId, 'receivables.payment.failed.v1');
+    const dispatcher = buildDispatcher({ ...workerDeps(db, randomBytes(32)), catalogueNotices: true });
+    await dispatcher.dispatch(env);
+    const [opener] = await rows<{ recorded_by: string }>(`SELECT recorded_by FROM receivables.payment WHERE id = $1`, [
+      w.o.paymentId,
+    ]);
+    const asks = await rows<{ payload: { templateKey: string; recipient: unknown; data: Record<string, unknown> } }>(
+      `SELECT payload FROM receivables.outbox_event WHERE type = 'receivables.notification.requested.v1' AND tenant_id = $1`,
+      [w.tenantId],
+    );
+    const ask = asks.map((r) => r.payload).find((p) => p.templateKey === 'receivables.payment.failed');
+    expect(ask?.recipient).toEqual({ kind: 'user', userId: opener!.recorded_by });
+    expect(ask?.data.paymentId).toBe(w.o.paymentId);
   });
 });

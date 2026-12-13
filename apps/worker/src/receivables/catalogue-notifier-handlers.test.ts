@@ -138,7 +138,14 @@ describe('OQ-332 / OQ-91 / OQ-321 the receivables catalogue notifier handlers', 
       ['run', ['awaiting_approval', { ...base, payload: { runId: ID } }]],
       ['run', ['posted', { ...base, payload: { runId: ID } }]],
       ['run', ['failed', { ...base, payload: { runId: ID } }]],
-      ['confirmation', { ...base, payload: { paymentId: ID, accountId: ID, amountMinor: '118000', paymentDate: DAY } }],
+      // A15 (R35 / OQ-393): the confirmation route forwards the approvals the payment needs (its audience follows them).
+      [
+        'confirmation',
+        {
+          ...base,
+          payload: { paymentId: ID, accountId: ID, amountMinor: '118000', paymentDate: DAY, approvals: ['backdate'] },
+        },
+      ],
       ['reversal', { ...base, payload: { paymentId: ID, requestId: ID, accountId: ID, amountMinor: '118000' } }],
     ]);
   });
@@ -237,5 +244,33 @@ describe('OQ-343 / ADR-0018 addendum D the worker destination HMAC key (mutation
         createHmac('sha256', pepper).update('propsquare/communications/secret-destination/v1').digest(),
       ),
     ).toBe(true);
+  });
+});
+
+describe('R32 m4 the bookings staff handler parses leniently (OQ-128)', () => {
+  it('m4: a pending-approval payload with a field added by a later producer is accepted (additive change)', async () => {
+    const calls: unknown[] = [];
+    const notifier = {
+      handlePendingApproval: async (i: unknown) => (calls.push(i), 'sent'),
+      handlePaymentReversed: async (i: unknown) => (calls.push(i), 'sent'),
+    } as unknown as BookingStaffNotifier;
+    const [pending] = bookingStaffHandlers(notifier);
+    const payload = {
+      bookingId: ID,
+      amenityId: ID,
+      memberId: ID,
+      unitId: null,
+      startsAt: '2026-12-20T04:30:00.000Z',
+      endsAt: '2026-12-20T05:30:00.000Z',
+      headCount: 1,
+      status: 'pending_approval',
+      createdByKind: 'consumer',
+      addedLater: 'synthetic',
+    };
+    await pending!.handle(env(BookingEvents.pendingApproval, payload));
+    expect(calls).toHaveLength(1);
+    await expect(pending!.handle(env(BookingEvents.pendingApproval, { bookingId: 'nope' }))).rejects.toThrow(
+      /malformed/,
+    );
   });
 });

@@ -36,7 +36,7 @@ afterAll(async () => {
   await db?.stop();
 });
 
-function harness(opts: { pdf?: Uint8Array | null; staffProperty?: () => string } = {}) {
+function harness(opts: { pdf?: Uint8Array | null; staffProperty?: () => string; realStaff?: boolean } = {}) {
   const email = new FakeEmailChannel();
   const whatsapp = new FakeWhatsAppChannel();
   const pdfAsks: unknown[] = [];
@@ -114,11 +114,13 @@ function harness(opts: { pdf?: Uint8Array | null; staffProperty?: () => string }
       },
     },
   };
+  // Tester observation (slice 5 fix): `realStaff` resolves the audience through identity's published query on the database.
+  const { staff: fakeStaff, ...withoutStaff } = deliveryQueries;
   const deps: WorkerDeps = {
     ...workerDeps(db, kek),
     clock,
     messaging: { email, whatsapp },
-    deliveryQueries,
+    deliveryQueries: opts.realStaff ? withoutStaff : { ...withoutStaff, staff: fakeStaff },
     jitter: () => 0,
     catalogueNotices: true,
   };
@@ -479,5 +481,48 @@ describe('OQ-322 the production binding of the receipt attachment read (mutation
     expect(base.email.sent).toEqual([]);
     const [m] = (await messagesOf(tenant)).filter((x) => x.channel === 'email');
     expect(m).toMatchObject({ status: 'queued', failure_code: 'attachment_unavailable' });
+  });
+});
+
+// ---- I7 slice 5 fix pass (tester observation): the bookings staff audience through identity's real staff query ----
+describe('@isolation OQ-332 / NFR-08 the bookings staff notice with the real staff query', () => {
+  it('@isolation OQ-332: only the active booking:update holders of the booking’s property in its tenant are told', async () => {
+    const tenant = await backfilledTenant();
+    const other = await backfilledTenant();
+    const b = await seedBooking(db, tenant, { status: 'pending_approval', startsAt: START });
+    const users = {
+      here: ids.next(),
+      elsewhere: ids.next(),
+      otherTenant: ids.next(),
+      revoked: ids.next(),
+      desk: ids.next(),
+    };
+    for (const id of Object.values(users))
+      await db.superPool.query(`INSERT INTO identity."user" (id, email, status) VALUES ($1, $2, 'active')`, [
+        id,
+        `staff.${id.slice(-6)}@example.test`,
+      ]);
+    const grant = (user: string, t: string, role: string, property: string, status = 'active') =>
+      db.superPool.query(
+        `INSERT INTO identity.role_assignment (id, tenant_id, user_id, role, property_id, status) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [ids.next(), t, user, role, property, status],
+      );
+    await grant(users.here, tenant, 'PROPERTY_MANAGER', b.scope.property);
+    await grant(users.elsewhere, tenant, 'PROPERTY_MANAGER', ids.next());
+    await grant(users.otherTenant, other, 'PROPERTY_MANAGER', b.scope.property);
+    await grant(users.revoked, tenant, 'PROPERTY_MANAGER', b.scope.property, 'revoked');
+    await grant(users.desk, tenant, 'AUDITOR', b.scope.property);
+    const { pump, email } = harness({ realStaff: true });
+    await writeOutbox(
+      db,
+      tenant,
+      b.scope.property,
+      BookingEvents.pendingApproval,
+      b.id,
+      corePayload(b, 'pending_approval', START),
+    );
+    await pump(tenant);
+    const to = email.sent.filter((m) => m.to.startsWith('staff.')).map((m) => m.to);
+    expect(to).toEqual([`staff.${users.here.slice(-6)}@example.test`]);
   });
 });
