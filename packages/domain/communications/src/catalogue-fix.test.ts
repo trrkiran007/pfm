@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allowedMergeFields,
   catalogueEntry,
   invitationLink,
   isReceiptPdf,
@@ -163,5 +164,12 @@ describe('OQ-392 / OQ-393 a staff audience of several permissions, approver role
     ).toEqual([P, 'payment.reversal:update']);
     expect(staffAudienceSkipReason(P, ['payment.reversal:launch'])).toBe('unknown_permission');
     expect(staffAudienceSkipReason(P, ['payment.reversal:update'])).toBeNull();
+  });
+});
+
+describe('OQ-387 (R32) the staff approval notice names the account', () => {
+  it('OQ-387: staff.booking.approval_needed may name {{account.label}} (the unit code, or the member number of a club member)', () => {
+    expect(allowedMergeFields(catalogueEntry('staff.booking.approval_needed')!)).toContain('account.label');
+    expect(allowedMergeFields(catalogueEntry('staff.payment.confirmation_needed')!)).toContain('account.label');
   });
 });
