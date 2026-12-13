@@ -429,6 +429,10 @@ export class DrizzleInvitationRepository implements InvitationRepository {
       .where(eq(s.invitation.id, id));
     return r?.m ?? null;
   }
+  /** R39: under the caller's tenant RLS (another tenant's invitation is untouched). */
+  async clearMemberMobile(id: string) {
+    await this.db.update(s.invitation).set({ memberMobile: null }).where(eq(s.invitation.id, id));
+  }
   async markSent(id: string, at: Date) {
     await this.db.update(s.invitation).set({ sentAt: at }).where(eq(s.invitation.id, id));
   }

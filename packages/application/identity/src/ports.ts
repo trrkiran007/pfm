@@ -115,6 +115,8 @@ export interface InvitationRepository {
   insert(inv: Invitation, tokenHash: string, sourceEventId?: string, memberMobile?: string | null): Promise<void>;
   /** OQ-398 (R36): the member mobile kept with an email invitation (attached to the accepting user); null otherwise. */
   memberMobileOf(id: string): Promise<string | null>;
+  /** R39 (data minimisation): forgets the kept member mobile once the invitation is accepted or revoked. */
+  clearMemberMobile(id: string): Promise<void>;
   /** M6: the invitation created for a request event, with its send marker (null until delivered). */
   findBySourceEvent(eventId: string): Promise<{ invitation: Invitation; sentAt: Date | null } | null>;
   /** M6: records the delivery; a retry sends only invitations without this marker. */
