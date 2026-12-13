@@ -149,7 +149,9 @@ describe('OQ-392 / OQ-393 (R32 m1, R35) a staff audience of several permissions,
   });
   it('OQ-392: each part is shape-checked', () => {
     expect(
-      checkNotificationRequest(request({ recipient: { staffPermission: 'payment:update', alsoPermissions: ['x'] } })),
+      checkNotificationRequest(
+        request({ recipient: { staffPermission: 'payment:update', alsoPermissions: ['x'] as never } }),
+      ),
     ).toMatch(/alsoPermissions/);
     expect(
       checkNotificationRequest(request({ recipient: { staffPermission: 'payment:update', staffRoles: ['admin'] } })),
