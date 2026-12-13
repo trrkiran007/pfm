@@ -70,6 +70,8 @@ export interface SecretMessageRepository {
   claim(row: NewSecretMessage, now: Date, claimedUntil: Date): Promise<SecretMessageClaim>;
   markSent(id: string, providerMessageId: string | null, at: Date): Promise<void>;
   markFailed(id: string, code: string, at: Date): Promise<void>;
+  /** R32 m8 / ADM-08: clears the HMAC and masked address of the tenant's rows of this destination; the count cleared. */
+  eraseDestination(destinationHmac: string): Promise<number>;
 }
 
 export interface SecretMessageTx {
@@ -159,16 +161,25 @@ export class SecretMessageService implements SecretMessageCommand {
           leaseUntil(now),
         ),
       );
-      if (claim.kind !== 'claimed') {
+      // OQ-391 (R32 M1): only a sent row is a duplicate. A busy claim (another attempt holds the lease, or one died inside it) is
+      // a retryable failure: the caller keeps its issuance and retries after the lease, never treating it as delivered.
+      if (claim.kind === 'sent') {
         count('duplicate');
         return { status: 'duplicate', messageId: claim.id };
+      }
+      if (claim.kind === 'busy') {
+        count('busy');
+        throw new SecretMessageFailed('in_progress');
       }
       messageId = claim.id;
     }
 
     const role = request.role && ROLE_RE.test(request.role.toLowerCase()) ? request.role.toLowerCase() : null;
+    // R32 nit: the caller's tenant name when given; tenancy is read only as a fallback.
     const tenantName =
-      request.purpose === 'invitation' && tenantId ? await this.d.tenantNames.tenantName(tenantId) : null;
+      request.purpose === 'invitation' && tenantId
+        ? request.tenantName?.trim() || (await this.d.tenantNames.tenantName(tenantId))
+        : null;
     const values = secretMessageValues(request.purpose, {
       secret: request.secret,
       expiresAt: request.expiresAt,
@@ -211,5 +222,39 @@ export class SecretMessageService implements SecretMessageCommand {
     }
     count('sent');
     return messageId ? { status: 'sent', messageId } : { status: 'sent', messageId: null };
+  }
+}
+
+/** R32 m8: how long a secret_message row is kept (days); the daily purge removes older rows. */
+export const SECRET_MESSAGE_RETENTION_DAYS = 90;
+
+/** R32 m8: the platform store of the purge (a definer function on ps_system; cross-tenant, rows only, never an address). */
+export interface SecretMessagePurgeStore {
+  purgeBefore(cutoff: Date): Promise<number>;
+}
+
+/** R32 m8: the daily purge of secret_message rows past the retention (ADR-0018 addendum D). */
+export class SecretMessagePurge {
+  constructor(private readonly d: { readonly store: SecretMessagePurgeStore; readonly clock: Clock }) {}
+
+  async run(): Promise<{ readonly purged: number }> {
+    const cutoff = new Date(this.d.clock.now().getTime() - SECRET_MESSAGE_RETENTION_DAYS * 86_400_000);
+    return { purged: await this.d.store.purgeBefore(cutoff) };
+  }
+}
+
+/**
+ * R32 m8 / ADM-08: erasing a person clears the destination HMAC and masked address of their secret messages in the tenant
+ * (found by the keyed HMAC of the address, as the rows were written). The rows stay (counts and statuses), naming nobody.
+ */
+export class SecretMessageErasure {
+  constructor(private readonly d: { readonly uow: SecretMessageUnitOfWork; readonly hasher: DestinationHasher }) {}
+
+  async eraseDestination(tenantId: string, email: string): Promise<{ readonly erased: number }> {
+    const hmac = this.d.hasher.hmac(`email:${email.trim().toLowerCase()}`);
+    const erased = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, (tx) =>
+      tx.secretMessages.eraseDestination(hmac),
+    );
+    return { erased };
   }
 }

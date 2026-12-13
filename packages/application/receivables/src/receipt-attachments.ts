@@ -21,10 +21,14 @@ export class ReceiptAttachmentQuery {
     tenantId: string,
     propertyId: string,
     ref: { readonly receiptId: string; readonly reprintId: string | null },
-  ): Promise<{ readonly fileName: string; readonly content: Uint8Array } | null> {
+    opts: { readonly receiptVersion?: number | null } = {},
+  ): Promise<{ readonly fileName: string; readonly content: Uint8Array } | 'not_current' | null> {
     const key = await this.d.uow.run({ tenantId, propertyId, userId: null }, async (tx) => {
       const receipt = await tx.receipts.get(ref.receiptId);
       if (!receipt) return null;
+      // OQ-394 (R35): the notice names its receipt version; once the receipt moved on, that version's PDF is not current.
+      const named = opts.receiptVersion ?? null;
+      if (!ref.reprintId && named !== null && receipt.version > named) return 'not_current' as const;
       if (ref.reprintId) {
         const copy = await tx.receiptReprints.get(ref.reprintId);
         return copy && copy.receiptId === receipt.id ? copy.pdfKey : null;
@@ -34,6 +38,7 @@ export class ReceiptAttachmentQuery {
         return null;
       return doc.pdfKey;
     });
+    if (key === 'not_current') return key;
     if (!key || !this.d.objects.getObject) return null;
     const content = await this.d.objects.getObject(key);
     return content ? { fileName: RECEIPT_ATTACHMENT_PDF_NAME, content } : null;

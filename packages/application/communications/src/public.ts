@@ -43,6 +43,8 @@ export interface SecretMessageRequest {
   readonly expiresAt: string;
   /** I7 slice 5 (additive): the role code an invitation offers (lower-case, shown in the message); absent for an OTP. */
   readonly role?: string | null;
+  /** R32 nit (additive): the tenant's name as the caller read it; Communications reads tenancy only when it is absent. */
+  readonly tenantName?: string | null;
 }
 
 /**

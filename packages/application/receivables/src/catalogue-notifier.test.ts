@@ -320,7 +320,7 @@ describe('OQ-145 / OQ-321 bill-to resolution (mutation review)', () => {
 });
 
 describe('OQ-393 (R35) the confirmation audience follows the approval kind', () => {
-  const ask = async (approvals: string[], payment?: Record<string, unknown> | null) => {
+  const ask = async (approvals: ('cash_limit' | 'backdate')[], payment?: Record<string, unknown> | null) => {
     const w = world(payment === undefined ? {} : { payment });
     await w.n.handleConfirmationRequested(
       at({ paymentId: PAYMENT, accountId: ACCOUNT, amountMinor: '600000', paymentDate: '2026-12-01', approvals }),

@@ -17,7 +17,17 @@ import type { EventOutbox } from './outbox';
  * expands the staff audience to users at intake.
  */
 export type NotificationRecipient =
-  { readonly userId: string } | { readonly memberId: string } | { readonly staffPermission: Permission };
+  | { readonly userId: string }
+  | { readonly memberId: string }
+  | {
+      readonly staffPermission: Permission;
+      /** OQ-392 (R32 m1, additive): further permissions; anyone holding any of them, each person told once. */
+      readonly alsoPermissions?: readonly Permission[];
+      /** OQ-393 (R35, additive): only grants of these roles count (the approver roles of the approval asked for). */
+      readonly staffRoles?: readonly string[];
+      /** OQ-393 (R35, additive): users left out (the recorder of the payment). */
+      readonly exceptUserIds?: readonly string[];
+    };
 
 /** Port channels. `whatsapp` is appended in I7 (COM-15); earlier channels keep their place. */
 export const NotificationChannels = ['email', 'sms', 'push', 'in_app', 'whatsapp'] as const;
@@ -82,6 +92,9 @@ const PAISE_RE = /^(0|[1-9]\d{0,18})$/;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const PERMISSION_RE = /^[a-z][a-z_]*(\.[a-z][a-z_]*)*:(create|read|update|delete|approve|request)$/;
 const BIGINT_MAX = BigInt('9223372036854775807');
+const ROLE_CODE_RE = /^[A-Z][A-Z_]{1,31}$/;
+const optionalList = (v: unknown, max: number, item: (x: unknown) => boolean): boolean =>
+  v === undefined || (Array.isArray(v) && v.length <= max && v.every(item));
 
 /** OQ-341 (owner ruling R2): the value a data key may hold, by its suffix; any other key holds a lower-case code. */
 function dataValueAllowed(key: string, value: unknown): boolean {
@@ -112,6 +125,11 @@ export function checkNotificationRequest(request: NotificationRequest): string |
   if ('staffPermission' in r) {
     if (typeof r.staffPermission !== 'string' || !PERMISSION_RE.test(r.staffPermission))
       return 'staffPermission must be a permission';
+    if (!optionalList(r.alsoPermissions, 4, (p) => typeof p === 'string' && PERMISSION_RE.test(p)))
+      return 'alsoPermissions must be at most 4 permissions';
+    if (!optionalList(r.staffRoles, 6, (p) => typeof p === 'string' && ROLE_CODE_RE.test(p)))
+      return 'staffRoles must be at most 6 role codes';
+    if (!optionalList(r.exceptUserIds, 5, isUuid)) return 'exceptUserIds must be at most 5 UUIDs';
     if (request.propertyId === null) return 'a staff audience needs a property (OQ-332)';
   } else if ('memberId' in r) {
     if (!isUuid(r.memberId)) return 'memberId must be a UUID';
@@ -139,7 +157,13 @@ export function notificationRequestedPayload(request: NotificationRequest): Reco
         ? { kind: 'member', memberId: r.memberId }
         : 'userId' in r
           ? { kind: 'user', userId: r.userId }
-          : { kind: 'staff', permission: r.staffPermission },
+          : {
+              kind: 'staff',
+              permission: r.staffPermission,
+              ...(r.alsoPermissions?.length ? { alsoPermissions: [...r.alsoPermissions] } : {}),
+              ...(r.staffRoles?.length ? { roles: [...r.staffRoles] } : {}),
+              ...(r.exceptUserIds?.length ? { exceptUserIds: [...r.exceptUserIds] } : {}),
+            },
     channel: request.channel ?? null,
     unitId: request.unitId ?? null,
     data: { ...request.data },

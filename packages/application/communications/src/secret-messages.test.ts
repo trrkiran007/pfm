@@ -58,6 +58,9 @@ function world(opts: { failNext?: 'transient' | 'permanent' } = {}) {
         const r = rows.get(id)!;
         rows.set(id, { ...r, status: 'failed', failureCode: code, claimedUntil: null });
       },
+      async eraseDestination() {
+        return 0;
+      },
     },
   };
   const service = new SecretMessageService({

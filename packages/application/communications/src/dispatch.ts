@@ -1,6 +1,9 @@
 import {
   afterFailedAttempt,
   catalogueEntry,
+  isReceiptPdf,
+  MAX_SEND_ATTEMPTS,
+  supersedingWhatsAppMapping,
   effectivePreference,
   effectiveTemplates,
   leaseUntil,
@@ -44,6 +47,35 @@ export function receiptAttachmentOf(
   if (channel !== 'email' || !RECEIPT_ATTACHMENT_KEYS.has(templateKey) || !isUuid(data.receiptId)) return null;
   const reprintId = templateKey === 'receivables.receipt.duplicate' && isUuid(data.reprintId) ? data.reprintId : null;
   return { receiptId: data.receiptId as string, reprintId: reprintId as string | null };
+}
+
+/** OQ-394 (R35): the receipt version a receipt notice names (`receiptVersion`), or null. */
+export function receiptVersionOf(data: Readonly<Record<string, unknown>>): number | null {
+  const v = data.receiptVersion;
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 ? v : null;
+}
+
+export type ReceiptAttachmentDecision =
+  | { readonly kind: 'attach'; readonly content: Uint8Array }
+  | { readonly kind: 'retry' }
+  | { readonly kind: 'link_only'; readonly reason: 'not_current' | 'invalid_pdf' | 'not_rendered' };
+
+/**
+ * OQ-394 (R35) / R32 m3: what the email of a receipt notice carries. The named version's PDF when current and valid (5 MB at most,
+ * `%PDF`); link-only when the receipt moved on or the file is not a valid PDF; while it is not rendered the send is retried, and
+ * on the last attempt it goes link-only (the receipt link is always in the text), never lost.
+ */
+export function receiptAttachmentDecision(
+  answer: { readonly fileName: string; readonly content: Uint8Array } | 'not_current' | null,
+  attempt: number,
+  maxAttempts: number,
+): ReceiptAttachmentDecision {
+  if (answer === 'not_current') return { kind: 'link_only', reason: 'not_current' };
+  if (answer === null)
+    return attempt >= maxAttempts ? { kind: 'link_only', reason: 'not_rendered' } : { kind: 'retry' };
+  return isReceiptPdf(answer.content)
+    ? { kind: 'attach', content: answer.content }
+    : { kind: 'link_only', reason: 'invalid_pdf' };
 }
 
 /** OQ-322: the attachment's file name: never a document number (ADR-0008). */
@@ -281,8 +313,11 @@ export class DispatchService {
       } | null;
       readonly whatsappRow: { whatsappTemplateId: string | null } | null;
       readonly mappings: readonly StoredWhatsAppMapping[];
+      /** The attempt this send is (1-based); OQ-394 sends link-only on the last. */
+      readonly attempts?: number;
     },
   ): Promise<Prepared> {
+    const attempt = claimed.attempts ?? 1;
     const entry = catalogueEntry(row.templateKey);
     if (!entry) return { kind: 'fail', code: 'unknown_template', masked: null };
     const [resolved] = await resolveNotices({ ...this.d, userContacts: this.d.userContacts }, tenantId, [
@@ -310,11 +345,18 @@ export class DispatchService {
       const ref = row.propertyId ? receiptAttachmentOf(row.templateKey, row.channel, row.data) : null;
       let attachments: EmailAttachment[] | undefined;
       if (ref && row.propertyId && this.d.receiptAttachments) {
-        const pdf = await this.d.receiptAttachments.receiptPdf(tenantId, row.propertyId, ref).catch(() => null);
-        if (!pdf) return { kind: 'send', masked, send: async () => attachmentUnavailable };
-        attachments = [
-          { fileName: RECEIPT_ATTACHMENT_FILE_NAME, contentType: 'application/pdf', content: pdf.content },
-        ];
+        const receiptVersion = receiptVersionOf(row.data);
+        const answer = await this.d.receiptAttachments
+          .receiptPdf(tenantId, row.propertyId, ref, ...(receiptVersion !== null ? [{ receiptVersion }] : []))
+          .catch(() => null);
+        const decision = receiptAttachmentDecision(answer, attempt, MAX_SEND_ATTEMPTS);
+        if (decision.kind === 'retry') return { kind: 'send', masked, send: async () => attachmentUnavailable };
+        if (decision.kind === 'link_only')
+          this.d.monitor.count('receipt_attachment_link_only', { reason: decision.reason });
+        else
+          attachments = [
+            { fileName: RECEIPT_ATTACHMENT_FILE_NAME, contentType: 'application/pdf', content: decision.content },
+          ];
       }
       return {
         kind: 'send',
@@ -336,9 +378,11 @@ export class DispatchService {
       if (!to) return { kind: 'fail', code: 'no_contact', masked: null };
       const masked = maskPhone(to);
       const ofKey = claimed.mappings.filter((m) => m.templateKey === row.templateKey);
-      const chosen = claimed.whatsappRow?.whatsappTemplateId
+      const named = claimed.whatsappRow?.whatsappTemplateId
         ? ofKey.find((m) => m.id === claimed.whatsappRow?.whatsappTemplateId)
         : (ofKey.find((m) => whatsAppSkipReason(m) === null) ?? ofKey[0]);
+      // OQ-388 (R32): an approved `_v<n+1>` mapping of the same key and language supersedes the named one (v1 until then).
+      const chosen = named ? supersedingWhatsAppMapping(named, ofKey) : named;
       // OQ-334: only an approved mapping is ever used; anything else fails `template_not_approved` and is alerted.
       if (!chosen || whatsAppSkipReason(chosen))
         return { kind: 'fail', code: 'template_not_approved', masked, alert: 'whatsapp_template_not_approved' };

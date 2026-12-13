@@ -116,6 +116,8 @@ describe('OQ-331 identity invitations through SecretMessageCommand', () => {
         secret: 'synthetic-token-value',
         expiresAt: EXPIRES.toISOString(),
         role: 'property_manager',
+        // R32 nit: the tenant name identity read is passed on (Communications reads tenancy only without it).
+        tenantName: 'Synthetic Estates',
       },
     ]);
     expect(w.inPerson.sent).toEqual([]);

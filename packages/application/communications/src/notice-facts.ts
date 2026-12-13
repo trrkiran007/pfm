@@ -118,7 +118,11 @@ export async function resolveNotices(
     const payment = pick(facts?.payments, 'paymentId');
     const booking = pick(facts?.bookings, 'bookingId');
     const unitId = s.unitId ?? invoice?.unitId ?? receipt?.unitId ?? payment?.unitId ?? booking?.unitId ?? null;
-    const accountMemberId = invoice?.accountMemberId ?? receipt?.accountMemberId ?? payment?.accountMemberId ?? null;
+    // OQ-387 (R32): a booking notice without a unit names its member's number (the member the notice is about).
+    const bookingMemberId =
+      isUuid(s.data.bookingId) && !unitId && isUuid(s.data.memberId) ? (s.data.memberId as string) : null;
+    const accountMemberId =
+      invoice?.accountMemberId ?? receipt?.accountMemberId ?? payment?.accountMemberId ?? bookingMemberId ?? null;
     const memberNumber = accountMemberId ? (facts?.members.get(accountMemberId)?.memberNo ?? null) : null;
     const recipientName = member ? member.name : (staffNames.get(s.recipient.id) ?? null);
     const contact =

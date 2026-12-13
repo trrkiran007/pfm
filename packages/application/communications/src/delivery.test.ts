@@ -2017,7 +2017,7 @@ describe('OQ-392 / OQ-393 (R32 m1, R35) a staff audience of several permissions,
         recipient: {
           kind: 'staff',
           permission: 'payment.reversal:approve',
-          alsoPermissions: ['payment.reversal:launch'],
+          alsoPermissions: ['notreal:read'],
         },
         data: {},
       }),

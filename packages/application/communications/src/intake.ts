@@ -10,6 +10,7 @@ import {
   effectiveTemplates,
   isExternalChannel,
   isRecipient,
+  staffAudiencePermissions,
   staffAudienceSkipReason,
   type ChannelDecision,
   type IntakeSkipReason,
@@ -156,10 +157,16 @@ export class IntakeService {
     if (!recipient) blocked = 'unsupported_recipient';
     else if (recipient.kind === 'staff') {
       audienceKey = `staff:${recipient.permission}`;
-      blocked = staffAudienceSkipReason(recipient.permission);
+      blocked = staffAudienceSkipReason(recipient.permission, recipient.alsoPermissions ?? []);
       if (!blocked) {
-        const userIds = await this.d.staff.withPermission(tenantId, propertyId, recipient.permission);
-        persons = [...new Set(userIds)].map((id) => ({ kind: 'user' as const, id }));
+        // OQ-392 (R32 m1): each person once across the audience's permissions. OQ-393 (R35): only the named roles' grants, and
+        // never the excluded users (the recorder of a payment awaiting confirmation).
+        const opts = recipient.roles?.length ? { roles: recipient.roles } : undefined;
+        const userIds: string[] = [];
+        for (const permission of staffAudiencePermissions(recipient))
+          userIds.push(...(await this.d.staff.withPermission(tenantId, propertyId, permission, opts)));
+        const except = new Set(recipient.exceptUserIds ?? []);
+        persons = [...new Set(userIds)].filter((id) => !except.has(id)).map((id) => ({ kind: 'user' as const, id }));
         if (persons.length === 0) blocked = 'no_recipients';
       }
     } else
@@ -339,6 +346,12 @@ export class IntakeService {
     this.waitAlerted.set(tenantId, now.getTime());
     if (this.waitAlerted.size > WAIT_ALERT_MAX_TENANTS)
       this.waitAlerted.delete(this.waitAlerted.keys().next().value as string);
+    // OQ-384 (R35): with a shared window, only the worker that claims it alerts (once per tenant per window across workers).
+    if (this.d.alertWindows) {
+      const until = new Date(now.getTime() + minutes * 60_000);
+      const claimed = await this.d.alertWindows.claim(BACKFILL_WAIT_ALERT, tenantId, until).catch(() => true);
+      if (!claimed) return;
+    }
     this.d.monitor.alert(BACKFILL_WAIT_ALERT, { tenantId });
   }
 

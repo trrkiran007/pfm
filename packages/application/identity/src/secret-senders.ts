@@ -1,5 +1,5 @@
 import type { Identifier, OtpPurpose } from '@propsquare/domain-identity';
-import type { InvitationSender, OtpIssuance, OtpSender, SecretMessageSender } from './ports';
+import type { InvitationDelivery, InvitationSender, OtpIssuance, OtpSender, SecretMessageSender } from './ports';
 
 /** NFR-13: a secret send that failed (purpose and a short code only; never the address, the secret or the tenant). */
 export const SECRET_SEND_FAILED_METRIC = 'identity_secret_send_failed';
@@ -29,7 +29,9 @@ export class SecretMessageOtpSender implements OtpSender {
   ) {}
 
   async send(to: Identifier, code: string, purpose: OtpPurpose, issuance?: OtpIssuance): Promise<void> {
-    if (to.kind !== 'email' || !issuance) return this.d.sms.send(to, code, purpose, issuance);
+    if (to.kind !== 'email') return this.d.sms.send(to, code, purpose, issuance);
+    // R32 m6: an email OTP is sent only with its issuance (the challenge); never falls to the SMS sender.
+    if (!issuance) throw new Error('an email OTP is sent through SecretMessageCommand only with its issuance (OQ-343)');
     try {
       await this.d.secrets.send({
         tenantId: null,
@@ -63,8 +65,13 @@ export class SecretMessageInvitationSender implements InvitationSender {
     },
   ) {}
 
-  async send(input: Parameters<InvitationSender['send']>[0]): Promise<void> {
-    if (input.to.kind !== 'email') return this.d.inPerson.send(input);
+  async send(input: Parameters<InvitationSender['send']>[0]): Promise<InvitationDelivery | void> {
+    // R34 (M5): a mobile invitation is not delivered (no WhatsApp before Q-08): `inPerson` sees it (development logs the token)
+    // and the invitation waits for staff to share it in person.
+    if (input.to.kind !== 'email') {
+      await this.d.inPerson.send(input);
+      return { delivery: 'awaiting_in_person' };
+    }
     if (!input.invitationId || !input.tenantId)
       throw new Error('an invitation is sent through SecretMessageCommand only with its issuance (OQ-343)');
     try {
@@ -78,6 +85,7 @@ export class SecretMessageInvitationSender implements InvitationSender {
         secret: input.token,
         expiresAt: input.expiresAt.toISOString(),
         role: input.role.toLowerCase(),
+        ...(input.tenantName ? { tenantName: input.tenantName } : {}),
       });
     } catch (e) {
       this.d.monitor.count(SECRET_SEND_FAILED_METRIC, { purpose: 'invitation', code: codeOf(e) });

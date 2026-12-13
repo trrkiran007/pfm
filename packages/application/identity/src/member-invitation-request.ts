@@ -1,5 +1,5 @@
 import type { RequestMeta } from '@propsquare/application-kernel';
-import { newInvitation, parseIdentifier, type Invitation } from '@propsquare/domain-identity';
+import { newInvitation, parseIdentifier, type Identifier, type Invitation } from '@propsquare/domain-identity';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { IdentityEvents } from './events';
 import { personSubjectOf } from './access-service';
@@ -33,8 +33,23 @@ export interface MemberInvitationRequestInput {
   readonly requestId: string;
 }
 
-/** `sent`: delivered now. `already-sent`: an earlier attempt delivered it. `duplicate`: the event was processed. `skipped`: no invitation can be made. */
-export type MemberInvitationOutcome = 'sent' | 'already-sent' | 'duplicate' | 'skipped';
+/**
+ * `sent`: delivered now. `already-sent`: an earlier attempt delivered it. `duplicate`: the event was processed. `skipped`: no
+ * invitation can be made. R34: `awaiting_in_person`: nothing could be sent (mobile only); staff share it in person.
+ */
+export type MemberInvitationOutcome = 'sent' | 'already-sent' | 'duplicate' | 'skipped' | 'awaiting_in_person';
+
+/**
+ * R34 (M5): the identifier a member is invited on: the email when the member has one (sent by email; the acceptance code goes to
+ * it too), else the mobile (awaiting in person). Null without a usable contact.
+ */
+export function memberInvitationIdentifier(target: MemberInvitationTarget | null): Identifier | null {
+  if (!target) return null;
+  const byEmail = target.email ? parseIdentifier({ mobile: null, email: target.email }) : null;
+  if (byEmail?.ok) return byEmail.value;
+  const byMobile = target.mobile ? parseIdentifier({ mobile: target.mobile, email: null }) : null;
+  return byMobile?.ok ? byMobile.value : null;
+}
 
 export interface MemberInvitationRequestDeps {
   readonly uow: IdentityUnitOfWork;
@@ -69,12 +84,10 @@ export class MemberInvitationRequest {
       return 'duplicate';
 
     const target = await this.d.targets.invitationTargetOfMember({ tenantId, propertyId, memberId });
-    const identifier = target
-      ? parseIdentifier(target.mobile ? { mobile: target.mobile, email: null } : { mobile: null, email: target.email })
-      : null;
+    const identifier = memberInvitationIdentifier(target);
     const settings = await this.d.tenancy.tenantSettings(tenantId);
     const active = await this.d.tenancy.existingPropertyIds(tenantId, [propertyId]);
-    if (!identifier || !identifier.ok || !settings || active.length === 0) {
+    if (!identifier || !settings || active.length === 0) {
       await this.d.uow.run(scope, (tx) => tx.inbox.record(MEMBER_INVITATION_REQUEST_CONSUMER, eventId, tenantId));
       return 'skipped';
     }
@@ -93,7 +106,7 @@ export class MemberInvitationRequest {
         const inv = newInvitation(
           this.d.ids.next(),
           tenantId,
-          identifier.value,
+          identifier,
           'CONSUMER',
           [propertyId],
           input.invitedByUserId,
@@ -131,7 +144,7 @@ export class MemberInvitationRequest {
     );
     if (prepared.kind === 'already-sent') return 'already-sent';
 
-    await this.d.sender.send({
+    const delivery = await this.d.sender.send({
       to: prepared.invitation.target,
       token,
       tenantName: (await this.d.tenancy.tenantName(tenantId)) ?? '',
@@ -142,10 +155,13 @@ export class MemberInvitationRequest {
       tenantId,
       propertyId,
     });
+    // R34 (M5): an invitation nobody could send waits for staff to share it in person (never marked sent).
+    const awaiting = delivery?.delivery === 'awaiting_in_person';
     await this.d.uow.run(scope, async (tx) => {
-      await tx.invitations.markSent(prepared.invitation.id, this.d.clock.now());
+      if (awaiting) await tx.invitations.markAwaitingInPerson(prepared.invitation.id, this.d.clock.now());
+      else await tx.invitations.markSent(prepared.invitation.id, this.d.clock.now());
       await tx.inbox.record(MEMBER_INVITATION_REQUEST_CONSUMER, eventId, tenantId);
     });
-    return 'sent';
+    return awaiting ? 'awaiting_in_person' : 'sent';
   }
 }

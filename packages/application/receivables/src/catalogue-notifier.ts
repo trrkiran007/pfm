@@ -1,4 +1,5 @@
 import type { NotificationRequest } from '@propsquare/application-kernel';
+import { approverRolesFor, type ApprovalKind } from '@propsquare/domain-receivables';
 import type { Clock, Permission } from '@propsquare/shared-kernel';
 import {
   CHEQUE_BOUNCED,
@@ -114,54 +115,71 @@ export class ReceivablesCatalogueNotifier {
           runId: run.id,
           periodStartDate: run.periodStart ?? null,
           periodEndDate: run.periodEnd ?? null,
+          // R32 M3: an ad-hoc run (no period) is labelled by its issue date.
+          issueDate: run.issueDate ?? null,
           invoiceCount,
         }),
       ];
     });
   }
 
-  /** OQ-332 / BR-PAY-06 / BR-PAY-07: a payment awaiting confirmation tells the staff who may confirm it. */
+  /**
+   * OQ-332 / OQ-393 (R35) / BR-PAY-06 / BR-PAY-07: a payment awaiting confirmation tells the staff who may give the approvals it
+   * needs (approverRolesFor: back-dated → property manager or tenant admin; cash limit → accountant; both → each), never the
+   * person who recorded it.
+   */
   async handleConfirmationRequested(
-    input: CatalogueEventInput<{ paymentId: string; accountId: string; amountMinor: string; paymentDate: string }>,
+    input: CatalogueEventInput<{
+      paymentId: string;
+      accountId: string;
+      amountMinor: string;
+      paymentDate: string;
+      approvals: readonly ApprovalKind[];
+    }>,
   ): Promise<CatalogueNotifyOutcome> {
     const party = await this.billTo(input, input.payload.accountId);
+    return this.once(input, async (tx) => {
+      const recorder = (await tx.payments.get(input.payload.paymentId))?.recordedBy ?? null;
+      return [
+        this.request(
+          input,
+          {
+            staffPermission: CONFIRMATION_NOTICE_PERMISSION,
+            staffRoles: approverRolesFor(input.payload.approvals),
+            ...(recorder ? { exceptUserIds: [recorder] } : {}),
+          },
+          'staff.payment.confirmation_needed',
+          {
+            paymentId: input.payload.paymentId,
+            amountMinor: input.payload.amountMinor,
+            paymentDate: input.payload.paymentDate,
+            payerMemberId: party.memberId,
+          },
+          party.unitId,
+        ),
+      ];
+    });
+  }
+
+  /** OQ-332 / OQ-392 (R32 m1) / PAY-07: a reversal request tells the staff who may decide it, each person once. */
+  async handleReversalRequested(
+    input: CatalogueEventInput<{ paymentId: string; requestId: string; accountId: string; amountMinor: string }>,
+  ): Promise<CatalogueNotifyOutcome> {
+    const party = await this.billTo(input, input.payload.accountId);
+    const [first, ...rest] = REVERSAL_NOTICE_PERMISSIONS as [Permission, ...Permission[]];
     return this.once(input, async () => [
       this.request(
         input,
-        { staffPermission: CONFIRMATION_NOTICE_PERMISSION },
-        'staff.payment.confirmation_needed',
+        { staffPermission: first, alsoPermissions: rest },
+        'staff.payment.reversal_requested',
         {
           paymentId: input.payload.paymentId,
           amountMinor: input.payload.amountMinor,
-          paymentDate: input.payload.paymentDate,
           payerMemberId: party.memberId,
         },
         party.unitId,
       ),
     ]);
-  }
-
-  /** OQ-332 / PAY-07: a reversal request tells the staff who may decide it, once per decision permission. */
-  async handleReversalRequested(
-    input: CatalogueEventInput<{ paymentId: string; requestId: string; accountId: string; amountMinor: string }>,
-  ): Promise<CatalogueNotifyOutcome> {
-    const party = await this.billTo(input, input.payload.accountId);
-    return this.once(input, async () =>
-      REVERSAL_NOTICE_PERMISSIONS.map((permission) => ({
-        ...this.request(
-          input,
-          { staffPermission: permission },
-          'staff.payment.reversal_requested',
-          {
-            paymentId: input.payload.paymentId,
-            amountMinor: input.payload.amountMinor,
-            payerMemberId: party.memberId,
-          },
-          party.unitId,
-        ),
-        idempotencyKey: `${input.eventId}:${permission}`,
-      })),
-    );
   }
 
   private async toBillTo(

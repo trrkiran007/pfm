@@ -117,6 +117,12 @@ export interface InvitationRepository {
   findBySourceEvent(eventId: string): Promise<{ invitation: Invitation; sentAt: Date | null } | null>;
   /** M6: records the delivery; a retry sends only invitations without this marker. */
   markSent(id: string, at: Date): Promise<void>;
+  /** R34: nothing was sent; staff share it in person (never `sent`). */
+  markAwaitingInPerson(id: string, at: Date): Promise<void>;
+  /** R34: the delivery state of an invitation (null: sent, or not recorded). */
+  deliveryOf(id: string): Promise<'awaiting_in_person' | 'shared_in_person' | null>;
+  /** R34: a fresh token replaces the invitation's token (the previous one stops resolving); the delivery becomes shared. */
+  replaceToken(invitationId: string, tokenHash: string, at: Date): Promise<boolean>;
   get(id: string): Promise<Invitation | null>;
   /** Global hash lookup → tenant (ADR-0004 narrow lookup for an unauthenticated entry point). */
   resolveToken(tokenHash: string): Promise<{ invitationId: string; tenantId: string } | null>;
@@ -217,7 +223,15 @@ export interface InvitationSender {
     invitationId?: string;
     tenantId?: string;
     propertyId?: string | null;
-  }): Promise<void>;
+  }): Promise<void | InvitationDelivery>;
+}
+
+/**
+ * R34 (M5): how an invitation reached its invitee. `awaiting_in_person`: nothing was sent (a mobile without any channel before
+ * Q-08 / LG-03); staff share it in person through the share action, which issues a fresh token. No answer means delivered.
+ */
+export interface InvitationDelivery {
+  readonly delivery: 'awaiting_in_person';
 }
 
 /**
@@ -234,6 +248,8 @@ export interface SecretMessageSenderRequest {
   readonly secret: string;
   readonly expiresAt: string;
   readonly role?: string | null;
+  /** R32 nit (additive): the tenant's name identity already read; Communications reads tenancy only without it. */
+  readonly tenantName?: string | null;
 }
 
 export interface SecretMessageSender {
@@ -276,6 +292,11 @@ export interface IdentityDeps {
    * tolerated: the acceptance stands and the link is retried by the consumer side.
    */
   readonly consumerLinker?: ConsumerLinker;
+  /**
+   * R32 M2: where the email OTP is sent after the commit, without the response waiting on the provider. Absent: a bounded
+   * executor of 8 concurrent sends and 500 waiting, its errors counted on `monitor` when bound.
+   */
+  readonly background?: { submit(task: () => Promise<void>): void };
 }
 
 export interface ConsumerLinker {

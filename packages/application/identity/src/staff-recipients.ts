@@ -7,14 +7,21 @@ import type { IdentityUnitOfWork } from './ports';
  * only; a permission no role holds reaches nobody. User ids only (contacts are read at send time through UserContactQueries). Pages through the tenant's staff under its RLS.
  */
 export interface StaffRecipientQueries {
-  withPermission(tenantId: string, propertyId: string | null, permission: string): Promise<string[]>;
+  /** OQ-393 (R35, additive): with `roles`, only grants of those roles count. */
+  withPermission(
+    tenantId: string,
+    propertyId: string | null,
+    permission: string,
+    opts?: { readonly roles?: readonly string[] },
+  ): Promise<string[]>;
 }
 
 const PAGE = 200;
 
 export function createStaffRecipientQueries(uow: IdentityUnitOfWork): StaffRecipientQueries {
   return {
-    async withPermission(tenantId, propertyId, permission) {
+    async withPermission(tenantId, propertyId, permission, opts) {
+      const roles = opts?.roles?.length ? new Set(opts.roles) : null;
       return uow.run({ tenantId }, async (tx) => {
         const holders: string[] = [];
         let cursor: string | undefined;
@@ -28,6 +35,7 @@ export function createStaffRecipientQueries(uow: IdentityUnitOfWork): StaffRecip
               assignments.some(
                 (a) =>
                   a.status === 'active' &&
+                  (roles === null || roles.has(a.role)) &&
                   (a.propertyId === null || (propertyId !== null && a.propertyId === propertyId)) &&
                   roleHasPermission(a.role, permission as Permission),
               )

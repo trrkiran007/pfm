@@ -67,6 +67,16 @@ export interface InvitationView {
   readonly propertyIds: readonly string[];
   readonly status: InvitationStatus;
   readonly expiresAt: string;
+  /** R34 (additive): `awaiting_in_person` when nothing could be sent; staff share it in person (absent: sent). */
+  readonly delivery?: 'awaiting_in_person';
+}
+
+/** R34: the fresh token of an invitation shared in person, returned once (never stored in clear, never logged). */
+export interface SharedInvitationView {
+  readonly invitationId: string;
+  readonly token: string;
+  readonly expiresAt: string;
+  readonly version: number;
 }
 
 const PLAN_LIMIT_REACHED = 'PLAN_LIMIT_REACHED';
@@ -232,7 +242,7 @@ export class AccessService {
       }),
     );
     if (!created.ok) return created;
-    await this.d.invitationSender.send({
+    const delivery = await this.d.invitationSender.send({
       to: target,
       token,
       tenantName: (await this.d.tenancy.tenantName(tenantId)) ?? '',
@@ -243,7 +253,76 @@ export class AccessService {
       tenantId,
       propertyId: propertyIds.length === 1 ? (propertyIds[0] ?? null) : null,
     });
+    // R34 (M5): nothing could be sent (a mobile invitee); it waits for staff to share it in person.
+    if (delivery?.delivery === 'awaiting_in_person') {
+      await this.d.uow.run({ tenantId, userId: invitedBy }, (tx) =>
+        tx.invitations.markAwaitingInPerson(created.value.id, this.now()),
+      );
+      return ok({ ...view(created.value, now), delivery: 'awaiting_in_person' });
+    }
     return ok(view(created.value, now));
+  }
+
+  /**
+   * R34 (M5): staff share a pending mobile invitation in person. A fresh token replaces the stored one (the previous link stops
+   * working) and is returned once; the audit row records the share, never the token. Same permission as revoking (staff:update),
+   * same scope rules; `version` guards a repeated request (a stale one is 409 VERSION_CONFLICT and issues nothing).
+   */
+  async shareInvitation(
+    actor: Actor,
+    invitationId: string,
+    input: { readonly version: number },
+    meta: RequestMeta,
+  ): R<SharedInvitationView> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const at = { tenantId: tid.value, entityType: 'invitation', entityId: invitationId };
+    const g = await guard(this.d.denials, actor, 'staff:update', at, meta);
+    if (!g.ok) return g;
+    if (!Number.isSafeInteger(input.version) || input.version < 1)
+      return err(
+        domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+          { field: 'version', message: 'must be a positive whole number' },
+        ]),
+      );
+    const now = this.now();
+    const token = this.d.random.token(32);
+    const result = await abortable(() =>
+      this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
+        const inv = await tx.invitations.get(invitationId);
+        if (!inv || !this.inScope(actor, tid.value, inv.propertyIds))
+          return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+        must(canGrant(actor.grants, tid.value, inv.role, inv.propertyIds));
+        if (inv.version !== input.version)
+          return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        const delivery = await tx.invitations.deliveryOf(inv.id);
+        if (effectiveStatus(inv, now) !== 'pending' || inv.target.kind !== 'mobile' || delivery === null)
+          return err(
+            domainError(
+              AppErrorCodes.INVALID_STATE,
+              'Only a pending invitation awaiting an in-person share can be shared',
+            ),
+          );
+        const next = { ...inv, version: inv.version + 1 };
+        if (!(await tx.invitations.update(next, inv.version)))
+          return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        if (!(await tx.invitations.replaceToken(inv.id, this.d.hasher.sha256(token), now)))
+          return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          action: 'identity.invitation.shared',
+          entityType: 'invitation',
+          entityId: inv.id,
+          tenantId: tid.value,
+          propertyId: inv.propertyIds.length === 1 ? (inv.propertyIds[0] ?? null) : null,
+          after: { delivery: 'shared_in_person', version: next.version },
+        });
+        return ok({ invitationId: inv.id, token, expiresAt: inv.expiresAt.toISOString(), version: next.version });
+      }),
+    );
+    if (!result.ok && result.error.code === 'NOT_FOUND')
+      return notFoundLogged(this.d.denials, actor, 'staff:update', at, meta);
+    return result;
   }
 
   async listInvitations(

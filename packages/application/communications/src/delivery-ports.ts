@@ -269,7 +269,21 @@ export interface PreferenceBackfillGate {
 }
 
 export interface StaffRecipientQuery {
-  withPermission(tenantId: string, propertyId: string | null, permission: string): Promise<readonly string[]>;
+  /** OQ-393 (R35, additive): with `roles`, only grants of those roles count. */
+  withPermission(
+    tenantId: string,
+    propertyId: string | null,
+    permission: string,
+    opts?: { readonly roles?: readonly string[] },
+  ): Promise<readonly string[]>;
+}
+
+/**
+ * OQ-384 (R35): a window shared by every worker (one database row per kind and tenant). `claim` is true for the one caller that
+ * takes the window until `until`; false while another holds it.
+ */
+export interface SharedAlertWindows {
+  claim(kind: string, tenantId: string, until: Date): Promise<boolean>;
 }
 
 /** The display facts of the records a notice names (Receivables, Bookings, Property-registry and Tenancy published queries). */
@@ -340,11 +354,16 @@ export interface NoticeDisplayQuery {
  * token stays the renderer's (ADR-0017 point 7).
  */
 export interface ReceiptAttachmentQuery {
+  /**
+   * OQ-394 (R35): with `receiptVersion`, the PDF of that version; `not_current` once the receipt moved on (link-only); null when
+   * it is not rendered yet (retried; link-only on the last attempt).
+   */
   receiptPdf(
     tenantId: string,
     propertyId: string,
     ref: { readonly receiptId: string; readonly reprintId: string | null },
-  ): Promise<{ readonly fileName: string; readonly content: Uint8Array } | null>;
+    opts?: { readonly receiptVersion?: number | null },
+  ): Promise<{ readonly fileName: string; readonly content: Uint8Array } | 'not_current' | null>;
 }
 
 /** The provider answer of one send attempt (`ChannelSendResult`), widened with the failure class names of the domain. */
@@ -387,6 +406,8 @@ export interface DeliveryDeps {
    * the defaults apply.
    */
   readonly opsSettings?: CommunicationsOpsSettings;
+  /** OQ-384 (R35): the backfill-wait alert window shared across workers. Absent: per process only (R29 m4). */
+  readonly alertWindows?: SharedAlertWindows;
 }
 
 /** The API's view of the in-app centre and the delivery log. */
