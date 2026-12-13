@@ -1,0 +1,75 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { inviteTokenFrom, noticeRedirect, NOTICE_ROUTES } from './notice-routes';
+
+/**
+ * R33 (M4, I7 slice 5 fix pass): every notice link the server builds (/me/... and /staff/..., ADR-0008: by UUID) lands on a real
+ * page: a thin route redirects it to the existing /app page. The notice paths are read from the domain source as text (clients
+ * never import the domain, API-04), so a new LINKS or STAFF_LINKS entry without a route fails here.
+ */
+const APP = resolve(__dirname, '../app');
+const ID = '01936f00-0000-7000-8000-0000000000e1';
+
+/** The page file a path resolves to under src/app (a `[x]` folder matches any segment; route groups are transparent). */
+function pageFor(path: string): string | null {
+  const walk = (dir: string, segs: readonly string[]): string | null => {
+    if (segs.length === 0) return existsSync(join(dir, 'page.tsx')) ? join(dir, 'page.tsx') : null;
+    const entries = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());
+    for (const e of entries) {
+      const group = /^\(.+\)$/.test(e.name);
+      if (group) {
+        const hit = walk(join(dir, e.name), segs);
+        if (hit) return hit;
+      } else if (e.name === segs[0] || /^\[[^.\]]+\]$/.test(e.name)) {
+        const hit = walk(join(dir, e.name), segs.slice(1));
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  return walk(APP, path.replace(/^\/+/, '').split('?')[0]!.split('/').filter(Boolean));
+}
+
+function domainPaths(): string[] {
+  const src = readFileSync(
+    resolve(__dirname, '../../../../packages/domain/communications/src/notice-values.ts'),
+    'utf8',
+  );
+  return [...src.matchAll(/\['\w+', '[\w.]+', '((?:me|staff)\/[\w-]+)'\]/g)].map((m) => m[1]!);
+}
+
+describe('R33 (M4) the notice links resolve to real pages', () => {
+  it('R33: every LINKS and STAFF_LINKS path of the domain has a redirect route', () => {
+    const paths = domainPaths();
+    expect(paths.length).toBe(9);
+    expect([...paths].sort()).toEqual(Object.keys(NOTICE_ROUTES).sort());
+  });
+
+  it.each(Object.keys(NOTICE_ROUTES))('R33: /%s/{id} is a page that redirects to an existing /app page', (path) => {
+    expect(pageFor(`/${path}/${ID}`), `route /${path}/[id]`).not.toBeNull();
+    const target = noticeRedirect(path, ID);
+    expect(target.startsWith('/app/')).toBe(true);
+    expect(pageFor(target), `target ${target}`).not.toBeNull();
+  });
+
+  it('ADR-0008: only a UUID is carried; anything else lands on the app home', () => {
+    expect(noticeRedirect('me/invoices', '2026-27/000007')).toBe('/app');
+    expect(noticeRedirect('nowhere', ID)).toBe('/app');
+  });
+});
+
+describe('R32 m9 the invitation token travels in the fragment', () => {
+  it('m9: #token= is read; a legacy ?token= is still accepted and is to be stripped from the address', () => {
+    expect(inviteTokenFrom({ hash: '#token=Abc_123-x', search: '' })).toEqual({ token: 'Abc_123-x', strip: false });
+    expect(inviteTokenFrom({ hash: '', search: '?token=Legacy_1' })).toEqual({ token: 'Legacy_1', strip: true });
+    expect(inviteTokenFrom({ hash: '#token=Frag', search: '?token=Old' })).toEqual({ token: 'Frag', strip: true });
+    expect(inviteTokenFrom({ hash: '', search: '' })).toEqual({ token: '', strip: false });
+  });
+
+  it('m9: the invite page uses it and replaces the address without the query', () => {
+    const page = readFileSync(join(APP, 'invite/page.tsx'), 'utf8');
+    expect(page).toContain('inviteTokenFrom(');
+    expect(page).toContain('history.replaceState');
+  });
+});
