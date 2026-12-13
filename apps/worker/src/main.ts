@@ -14,7 +14,7 @@ import {
   UuidV7Generator,
 } from '@propsquare/platform';
 import { parseKek } from '@propsquare/infrastructure-audit';
-import { messagingChannels } from '@propsquare/infrastructure-communications';
+import { messagingChannels, resolveDestinationHmacKey } from '@propsquare/infrastructure-communications';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import type { InvitationSender } from '@propsquare/application-identity';
 import {
@@ -33,6 +33,7 @@ import {
   secretMessageInvitationSender,
   type WorkerDeps,
 } from './composition/build';
+import { lateBoundInvitationSender, PRODUCTION_WORKER_FLAGS } from './composition/production-wiring';
 import { assertVerificationLinkFitsQr } from './render/qr';
 import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
 import { renderDeadLetterOnFailed, renderProcessor } from './render/processor';
@@ -101,13 +102,8 @@ async function main(): Promise<void> {
     if (dev) logger.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
     else logger.warn({ role: m.role }, 'Invitation to be shared in person (no channel for a mobile number)');
   });
-  let boundInvitationSender: InvitationSender | null = null;
-  const invitationSender: InvitationSender = {
-    send: (input) => {
-      if (!boundInvitationSender) throw new Error('the invitation sender is not bound yet');
-      return boundInvitationSender.send(input);
-    },
-  };
+  const lateInvitations = lateBoundInvitationSender();
+  const invitationSender: InvitationSender = lateInvitations.sender;
   const kek = auditKek(env.AUDIT_KEK, env.NODE_ENV);
   // I5 slice 4 fix (OQ-141, OQ-143, m14): the receivables key (gateway secrets, receipt tokens) and the explicit gateway choice.
   const receivablesKek = parseReceivablesKek(
@@ -193,6 +189,13 @@ async function main(): Promise<void> {
     ids: new UuidV7Generator(),
     clock: new SystemClock(),
     pepper: pepperOf(env.AUTH_OTP_PEPPER, env.NODE_ENV),
+    // R32 m7: the dedicated destination HMAC key outside development and test (refuses to start without it).
+    destinationKey: resolveDestinationHmacKey({
+      key: env.COMMUNICATIONS_DESTINATION_HMAC_KEY,
+      keyVersion: env.COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION,
+      pepper: pepperOf(env.AUTH_OTP_PEPPER, env.NODE_ENV),
+      nodeEnv: env.NODE_ENV,
+    }),
     invitationSender,
     // I7 slice 3 (ADR-0018): the notifiers write notice requests; Communications dispatches them through these adapters.
     messaging,
@@ -204,13 +207,12 @@ async function main(): Promise<void> {
     webBaseUrl: env.WEB_BASE_URL,
     // m4 / NFR-13: a first receipt render later than 60 seconds after issue alerts (receipt_render_slow).
     alerts,
-    // I6 slice 4 (ADR-0006 steps 4 to 6): the paid booking saga's consumers, with their counters and alerts (ids only).
-    paidBookingSaga: true,
     sagaMonitor: new LoggingGatewayMonitor(logger, alerts),
-    // I7 slice 5 (COM-02, OQ-91, OQ-261, OQ-321, OQ-332): the consumers of the completed catalogue.
-    catalogueNotices: true,
+    // I6 slice 4 (ADR-0006 steps 4 to 6): the paid booking saga's consumers; I7 slice 5 (COM-02, OQ-91, OQ-261, OQ-321, OQ-332):
+    // the consumers of the completed catalogue.
+    ...PRODUCTION_WORKER_FLAGS,
   };
-  boundInvitationSender = secretMessageInvitationSender(composition, { inPerson: inPersonInvitation });
+  lateInvitations.bind(secretMessageInvitationSender(composition, { inPerson: inPersonInvitation }));
   const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   // m4 / BR-COM-04 / slice 7 prep: the job of an event gets the largest retry budget of its consumers; each consumer keeps its own.
@@ -343,6 +345,8 @@ async function main(): Promise<void> {
           // I7 slice 4 (ADR-0018): callbacks still unmatched after the stored grace period are alerted (webhook_unmatched).
           // R28 M1: it re-matches first; R30 / OQ-381: the daily retention purge of callbacks.
           callbacks: { unmatched: ports.unmatchedCheck, purge: ports.callbackPurge },
+          // R32 m8: the daily 90-day purge of secret_message rows (ps_system).
+          secretMessages: { purge: ports.secretMessagePurge },
         });
       })(),
     ],

@@ -398,7 +398,8 @@ describe('OQ-322 a receipt store that cannot be read (mutation review)', () => {
 });
 
 describe('OQ-331 the worker invitation names the tenant from tenancy (mutation review)', () => {
-  it('OQ-331: without an override the worker reads the tenant’s legal name through tenancy’s published query (H12)', async () => {
+  // A15 (R32 nit): the caller's tenant name is used; tenancy's published query is read only when the caller has none.
+  it('OQ-331: without an override or a caller’s name the worker reads the tenant’s legal name through tenancy’s published query (H12)', async () => {
     const tenant = await seedTenant(db);
     const email = new FakeEmailChannel();
     const deps: WorkerDeps = {
@@ -409,7 +410,7 @@ describe('OQ-331 the worker invitation names the tenant from tenancy (mutation r
     await secretMessageInvitationSender(deps).send({
       to: { kind: 'email', value: 'member.legalname@example.test' },
       token: 'SynthWorkerInviteToken0002abcdefghijklmnop',
-      tenantName: 'ignored by the command',
+      tenantName: '',
       role: 'CONSUMER',
       expiresAt: new Date('2026-12-20T04:30:00.000Z'),
       invitationId: ids.next(),

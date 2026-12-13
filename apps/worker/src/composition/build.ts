@@ -24,6 +24,7 @@ import {
   PreferenceSeeder,
   RecordedWhatsAppConsent,
   CallbackPurge,
+  SecretMessagePurge,
   UnmatchedCallbackCheck,
   UsageAlertCheck,
   UsageService,
@@ -40,6 +41,9 @@ import {
   PgCommunicationsSettingsUnitOfWork,
   PgUnmatchedCallbackStore,
   HmacDestinationHasher,
+  PgSecretMessagePurgeStore,
+  PgSharedAlertWindows,
+  SECRET_DESTINATION_HMAC_LABEL,
   PgSecretMessageUnitOfWork,
 } from '@propsquare/infrastructure-communications';
 import { FakeInvitationSender, HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
@@ -126,6 +130,11 @@ export interface WorkerDeps {
    * the token of a retried request is derived again and must hash to the stored value (AUTH_OTP_PEPPER).
    */
   readonly pepper: string;
+  /**
+   * R32 m7: the secret-message destination HMAC key and its version (main resolves it: the dedicated key outside development and
+   * test). Omitted: version 1 derived from the pepper (development and test).
+   */
+  readonly destinationKey?: { readonly key: Buffer; readonly version: number };
   /** Delivery of invitation tokens. Production binds the messaging adapter. */
   readonly invitationSender: InvitationSender;
   /** Tenancy facts for invitations. Omitted in production (read from the tenancy context); tests may fake the port. */
@@ -462,6 +471,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   readonly unmatchedCheck: UnmatchedCallbackCheck;
   /** R30 / OQ-381: the retention purge of provider callbacks (a platform job). */
   readonly callbackPurge: CallbackPurge;
+  /** R32 m8: the 90-day retention purge of secret_message rows (a platform job on ps_system). */
+  readonly secretMessagePurge: SecretMessagePurge;
 } {
   const tenancy = createTenancyQueries(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -525,6 +536,10 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       monitor: settings.monitor,
     }),
     callbackPurge: new CallbackPurge({ unmatched: platformCallbacks, clock: deps.clock }),
+    secretMessagePurge: new SecretMessagePurge({
+      store: new PgSecretMessagePurgeStore(deps.systemPool ?? deps.pool),
+      clock: deps.clock,
+    }),
   };
 }
 
@@ -607,6 +622,8 @@ function deliveryDepsOf(
     webBaseUrl: deps.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
     // R26 (OQ-371): the stored backfill-wait alert threshold.
     opsSettings: c.opsSettings,
+    // OQ-384 (R35): the backfill-wait alert window shared across workers (one row per tenant and window).
+    alertWindows: new PgSharedAlertWindows(deps.pool),
   };
 }
 
@@ -627,12 +644,13 @@ export function secretMessageInvitationSender(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
   );
   const monitor = deps.sagaMonitor ?? { count: () => undefined, alert: () => undefined };
+  const key = deps.destinationKey ?? { key: destinationHmacKey(deps.pepper), version: 1 };
   const secrets = new SecretMessageService({
-    uow: new PgSecretMessageUnitOfWork(deps.pool),
+    uow: new PgSecretMessageUnitOfWork(deps.pool, { hmacKeyVersion: key.version }),
     ids: deps.ids,
     clock: deps.clock,
     email: deps.messaging?.email ?? new NotConfiguredEmailChannel(),
-    hasher: new HmacDestinationHasher(destinationHmacKey(deps.pepper)),
+    hasher: new HmacDestinationHasher(key.key),
     monitor,
     webBaseUrl: deps.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
     tenantNames: {
@@ -647,7 +665,10 @@ export function secretMessageInvitationSender(
   });
 }
 
-/** OQ-343: the destination HMAC key, derived from the OTP pepper under its own label (the API derives the same key). */
+/**
+ * OQ-343: the development and test destination HMAC key (version 1), derived from the OTP pepper under the label
+ * infrastructure-communications defines once (R32 m7); production binds the dedicated key (resolveDestinationHmacKey in main).
+ */
 export function destinationHmacKey(pepper: string): Buffer {
-  return createHmac('sha256', pepper).update('propsquare/communications/secret-destination/v1').digest();
+  return createHmac('sha256', pepper).update(SECRET_DESTINATION_HMAC_LABEL).digest();
 }

@@ -3,7 +3,7 @@ import {
   BookingEvents,
   type BookingStaffNotifier,
 } from '@propsquare/application-bookings';
-import { BOOKINGS_EVENT_SCHEMAS, type EventEnvelope } from '@propsquare/contracts';
+import { BOOKINGS_EVENT_SCHEMAS, parseEventPayloadLeniently, type EventEnvelope } from '@propsquare/contracts';
 import type { EventHandler } from '../dispatcher';
 import { NOTIFICATION_ATTEMPTS } from './notification-attempts';
 
@@ -22,7 +22,9 @@ class BookingStaffHandler implements EventHandler {
   ) {}
 
   async handle(event: EventEnvelope): Promise<void> {
-    const parsed = BOOKINGS_EVENT_SCHEMAS[this.eventType]?.safeParse(event.payload);
+    // R32 m4 (OQ-128): parsed leniently, like the other notifier consumers (an additive producer field never dead-letters).
+    const schema = BOOKINGS_EVENT_SCHEMAS[this.eventType];
+    const parsed = schema ? parseEventPayloadLeniently(schema, event.payload) : null;
     if (!parsed?.success) throw new Error(`malformed ${this.eventType} payload for event ${event.id}`);
     const base = { eventId: event.id, tenantId: event.tenantId, propertyId: event.propertyId };
     if (this.eventType === BookingEvents.paymentReversed) {

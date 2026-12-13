@@ -32,6 +32,9 @@ const WEBHOOK_UNMATCHED_CHECK_EVERY_MS = 5 * 60_000;
 /** R30 / OQ-381: the daily purge of provider callbacks past their retention (unmatched 30 days after the alert, matched 90). */
 export const CALLBACK_PURGE_JOB = 'communications.callback-purge';
 const CALLBACK_PURGE_EVERY_MS = 24 * 3_600_000;
+/** R32 m8: the daily purge of secret_message rows past their retention (90 days, ADR-0018 addendum D). */
+export const SECRET_MESSAGE_PURGE_JOB = 'communications.secret-message-purge';
+const SECRET_MESSAGE_PURGE_EVERY_MS = 24 * 3_600_000;
 
 export interface CommunicationsJobsConfig {
   readonly backfill: Pick<PreferenceBackfill, 'run'>;
@@ -47,6 +50,8 @@ export interface CommunicationsJobsConfig {
     /** R30 / OQ-381: the daily retention purge (omitted by compositions that keep callbacks). */
     readonly purge?: Pick<CallbackPurge, 'run'>;
   };
+  /** R32 m8: the secret_message retention purge (a system job on ps_system; omitted by compositions without it). */
+  readonly secretMessages?: { readonly purge: { run(): Promise<unknown> } };
 }
 
 /**
@@ -93,6 +98,16 @@ export function communicationsScheduledJobs(cfg: CommunicationsJobsConfig): Sche
         },
       ]
     : [];
+  const secretPurge = cfg.secretMessages?.purge;
+  if (secretPurge)
+    callbackJobs.push({
+      kind: 'system',
+      name: SECRET_MESSAGE_PURGE_JOB,
+      everyMs: SECRET_MESSAGE_PURGE_EVERY_MS,
+      run: async () => {
+        await secretPurge.run();
+      },
+    });
   if (!cfg.delivery) return [backfill, ...callbackJobs];
   const delivery = cfg.delivery;
   // Tenant jobs without a scheduler transaction: each send attempt opens its own transactions, and none is open at the provider.

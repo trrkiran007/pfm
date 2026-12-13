@@ -2,6 +2,7 @@ import {
   RECEIVABLES_CATALOGUE_NOTIFIER_CONSUMER,
   type ReceivablesCatalogueNotifier,
 } from '@propsquare/application-receivables';
+import type { z } from '@propsquare/contracts';
 import {
   CHEQUE_BOUNCED_V1,
   ChequeBouncedPayloadSchema,
@@ -26,83 +27,74 @@ import { NOTIFICATION_ATTEMPTS } from '../bookings/notification-attempts';
 import type { EventHandler } from '../dispatcher';
 
 type Base = { readonly eventId: string; readonly tenantId: string; readonly propertyId: string };
-/** The parsed payload fields the routes forward (each schema requires the ones its route reads). */
-type Fields = Readonly<
-  Record<'paymentId' | 'accountId' | 'amountMinor' | 'failedOn' | 'runId' | 'requestId' | 'paymentDate', string>
->;
+/** R32 m5: a route is typed against its own contract schema; nothing is cast through a shared field bag. */
 type Route = {
   readonly type: string;
-  readonly schema: Parameters<typeof parseEventPayloadLeniently>[0];
-  readonly call: (n: ReceivablesCatalogueNotifier, base: Base, p: Fields) => Promise<unknown>;
+  /** The parsed call, or null when the payload does not match the route's schema. */
+  readonly prepare: (payload: unknown) => ((n: ReceivablesCatalogueNotifier, base: Base) => Promise<unknown>) | null;
 };
+function route<S extends z.ZodTypeAny>(
+  type: string,
+  schema: S,
+  call: (n: ReceivablesCatalogueNotifier, b: Base, p: z.infer<S>) => Promise<unknown>,
+): Route {
+  return {
+    type,
+    prepare: (payload) => {
+      const parsed = parseEventPayloadLeniently(schema, payload);
+      return parsed.success ? (n, b) => call(n, b, parsed.data) : null;
+    },
+  };
+}
 
 /** The routes in the notifier's order (ReceivablesCatalogueNotifier.eventTypes); each forwards ids, dates and paise only. */
 const ROUTES: readonly Route[] = [
-  {
-    type: PAYMENT_FAILED_V1,
-    schema: PaymentFailedPayloadSchema,
-    call: (n, b, p) =>
-      n.handlePaymentFailed({
-        ...b,
-        payload: { paymentId: p.paymentId, amountMinor: p.amountMinor, failedOn: p.failedOn },
-      }),
-  },
-  {
-    type: CHEQUE_BOUNCED_V1,
-    schema: ChequeBouncedPayloadSchema,
-    call: (n, b, p) =>
-      n.handleChequeBounced({
-        ...b,
-        payload: { paymentId: p.paymentId, accountId: p.accountId, amountMinor: p.amountMinor },
-      }),
-  },
-  {
-    type: PAYMENT_REVERSED_V1,
-    schema: PaymentReversedPayloadSchema,
-    call: (n, b, p) =>
-      n.handlePaymentReversed({
-        ...b,
-        payload: { paymentId: p.paymentId, accountId: p.accountId, amountMinor: p.amountMinor },
-      }),
-  },
-  {
-    type: RUN_AWAITING_APPROVAL_V1,
-    schema: RunAwaitingApprovalPayloadSchema,
-    call: (n, b, p) => n.handleRunEvent('awaiting_approval', { ...b, payload: { runId: p.runId } }),
-  },
-  {
-    type: RUN_POSTED_V1,
-    schema: RunPostedPayloadSchema,
-    call: (n, b, p) => n.handleRunEvent('posted', { ...b, payload: { runId: p.runId } }),
-  },
-  {
-    type: RUN_FAILED_V1,
-    schema: RunFailedPayloadSchema,
-    call: (n, b, p) => n.handleRunEvent('failed', { ...b, payload: { runId: p.runId } }),
-  },
-  {
-    type: PAYMENT_CONFIRMATION_REQUESTED_V1,
-    schema: PaymentConfirmationRequestedPayloadSchema,
-    call: (n, b, p) =>
-      n.handleConfirmationRequested({
-        ...b,
-        payload: {
-          paymentId: p.paymentId,
-          accountId: p.accountId,
-          amountMinor: p.amountMinor,
-          paymentDate: p.paymentDate,
-        },
-      }),
-  },
-  {
-    type: PAYMENT_REVERSAL_REQUESTED_V1,
-    schema: PaymentReversalRequestedPayloadSchema,
-    call: (n, b, p) =>
-      n.handleReversalRequested({
-        ...b,
-        payload: { paymentId: p.paymentId, requestId: p.requestId, accountId: p.accountId, amountMinor: p.amountMinor },
-      }),
-  },
+  route(PAYMENT_FAILED_V1, PaymentFailedPayloadSchema, (n, b, p) =>
+    n.handlePaymentFailed({
+      ...b,
+      payload: { paymentId: p.paymentId, amountMinor: p.amountMinor, failedOn: p.failedOn },
+    }),
+  ),
+  route(CHEQUE_BOUNCED_V1, ChequeBouncedPayloadSchema, (n, b, p) =>
+    n.handleChequeBounced({
+      ...b,
+      payload: { paymentId: p.paymentId, accountId: p.accountId, amountMinor: p.amountMinor },
+    }),
+  ),
+  route(PAYMENT_REVERSED_V1, PaymentReversedPayloadSchema, (n, b, p) =>
+    n.handlePaymentReversed({
+      ...b,
+      payload: { paymentId: p.paymentId, accountId: p.accountId, amountMinor: p.amountMinor },
+    }),
+  ),
+  route(RUN_AWAITING_APPROVAL_V1, RunAwaitingApprovalPayloadSchema, (n, b, p) =>
+    n.handleRunEvent('awaiting_approval', { ...b, payload: { runId: p.runId } }),
+  ),
+  route(RUN_POSTED_V1, RunPostedPayloadSchema, (n, b, p) =>
+    n.handleRunEvent('posted', { ...b, payload: { runId: p.runId } }),
+  ),
+  route(RUN_FAILED_V1, RunFailedPayloadSchema, (n, b, p) =>
+    n.handleRunEvent('failed', { ...b, payload: { runId: p.runId } }),
+  ),
+  // OQ-393 (R35): the approvals the payment needs choose the audience (approverRolesFor).
+  route(PAYMENT_CONFIRMATION_REQUESTED_V1, PaymentConfirmationRequestedPayloadSchema, (n, b, p) =>
+    n.handleConfirmationRequested({
+      ...b,
+      payload: {
+        paymentId: p.paymentId,
+        accountId: p.accountId,
+        amountMinor: p.amountMinor,
+        paymentDate: p.paymentDate,
+        approvals: p.approvals,
+      },
+    }),
+  ),
+  route(PAYMENT_REVERSAL_REQUESTED_V1, PaymentReversalRequestedPayloadSchema, (n, b, p) =>
+    n.handleReversalRequested({
+      ...b,
+      payload: { paymentId: p.paymentId, requestId: p.requestId, accountId: p.accountId, amountMinor: p.amountMinor },
+    }),
+  ),
 ];
 
 /**
@@ -123,14 +115,10 @@ class ReceivablesCatalogueHandler implements EventHandler {
   }
 
   async handle(event: EventEnvelope): Promise<void> {
-    const parsed = parseEventPayloadLeniently(this.route.schema, event.payload);
-    if (!parsed.success) throw new Error(`malformed ${this.eventType} payload for event ${event.id}`);
+    const run = this.route.prepare(event.payload);
+    if (!run) throw new Error(`malformed ${this.eventType} payload for event ${event.id}`);
     if (event.propertyId === null) throw new Error(`a ${this.eventType} event must name its property`);
-    await this.route.call(
-      this.notifier,
-      { eventId: event.id, tenantId: event.tenantId, propertyId: event.propertyId },
-      parsed.data as Fields,
-    );
+    await run(this.notifier, { eventId: event.id, tenantId: event.tenantId, propertyId: event.propertyId });
   }
 }
 
