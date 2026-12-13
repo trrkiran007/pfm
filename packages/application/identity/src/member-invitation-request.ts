@@ -51,6 +51,16 @@ export function memberInvitationIdentifier(target: MemberInvitationTarget | null
   return byMobile?.ok ? byMobile.value : null;
 }
 
+/**
+ * OQ-398 (R36): the member mobile an email invitation keeps, so acceptance can attach it as a login identifier (the member
+ * then signs in by mobile OTP too). Null when the invitation is not sent by email or the mobile is missing or malformed.
+ */
+export function memberInvitationMobile(target: MemberInvitationTarget | null): string | null {
+  if (memberInvitationIdentifier(target)?.kind !== 'email' || !target?.mobile) return null;
+  const m = parseIdentifier({ mobile: target.mobile, email: null });
+  return m.ok ? m.value.value : null;
+}
+
 export interface MemberInvitationRequestDeps {
   readonly uow: IdentityUnitOfWork;
   readonly ids: IdGenerator;
@@ -113,7 +123,7 @@ export class MemberInvitationRequest {
           now,
           settings.invitationExpiryDays,
         );
-        await tx.invitations.insert(inv, this.d.hasher.sha256(token), eventId);
+        await tx.invitations.insert(inv, this.d.hasher.sha256(token), eventId, memberInvitationMobile(target));
         const meta: RequestMeta = { requestId: input.requestId, ip: null, userAgent: null };
         await tx.audit.record({
           actorUserId: input.invitedByUserId,

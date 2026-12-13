@@ -12,6 +12,7 @@ import {
 } from '@propsquare/application-kernel';
 import {
   acceptInvitation,
+  attachInvitedMobile,
   canDeactivate,
   canGrant,
   effectiveStatus,
@@ -498,6 +499,7 @@ export class AccessService {
       }),
     );
     if (!user.ok) return user;
+    let memberMobile: string | null = null;
     const accepted = await abortable(() =>
       this.d.uow.run({ tenantId: inv.tenantId, userId: user.value.id }, async (tx) => {
         const fresh = await tx.invitations.get(inv.id);
@@ -536,6 +538,7 @@ export class AccessService {
           aggregateId: inv.id,
           payload: { userId: user.value.id, role: fresh.role },
         });
+        if (inv.target.kind === 'email') memberMobile = await tx.invitations.memberMobileOf(inv.id);
         return ok(true);
       }),
     );
@@ -551,11 +554,44 @@ export class AccessService {
         })
         .catch(() => undefined);
     }
+    const signedIn = memberMobile ? await this.attachMemberMobile(user.value, memberMobile, inv, meta) : user.value;
     return ok(
       await this.d.uow.run({ tenantId: null }, (tx) =>
-        this.auth.startSession(tx, user.value, input.device, 'invitation', meta),
+        this.auth.startSession(tx, signedIn, input.device, 'invitation', meta),
       ),
     );
+  }
+
+  /**
+   * OQ-398 (R36): after an email invitation is accepted, the member's recorded mobile becomes a login identifier of the user
+   * (unverified: a mobile OTP proves it at each sign-in). Nothing is attached when the user has a mobile or another user holds
+   * it, and a failure here never fails the acceptance (its own transaction). Audited without the number (no PII).
+   */
+  private async attachMemberMobile(user: User, mobile: string, inv: Invitation, meta: RequestMeta): Promise<User> {
+    try {
+      return await this.d.uow.run({ tenantId: null }, async (tx) => {
+        const current = await tx.users.get(user.id);
+        if (!current) return user;
+        const holder = await tx.users.findByIdentifier({ kind: 'mobile', value: mobile });
+        const next = attachInvitedMobile(current, mobile, !!holder && holder.id !== current.id);
+        if (!next) return current;
+        if (!(await tx.users.update(next, current.version))) return current;
+        await tx.audit.record({
+          action: 'identity.user.mobile_attached',
+          entityType: 'user',
+          entityId: current.id,
+          tenantId: inv.tenantId,
+          propertyId: null,
+          actorUserId: current.id,
+          actorKind: 'user',
+          meta,
+          after: { via: 'invitation', invitationId: inv.id },
+        });
+        return next;
+      });
+    } catch {
+      return user;
+    }
   }
 
   /** OQ-27: a 2FA user accepting an invitation must give a current code; lockout applies as at password sign-in. */

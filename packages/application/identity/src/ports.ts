@@ -112,7 +112,9 @@ export interface RoleAssignmentRepository {
 
 export interface InvitationRepository {
   /** M6: `sourceEventId` is the residency request this invitation answers (unique when set). */
-  insert(inv: Invitation, tokenHash: string, sourceEventId?: string): Promise<void>;
+  insert(inv: Invitation, tokenHash: string, sourceEventId?: string, memberMobile?: string | null): Promise<void>;
+  /** OQ-398 (R36): the member mobile kept with an email invitation (attached to the accepting user); null otherwise. */
+  memberMobileOf(id: string): Promise<string | null>;
   /** M6: the invitation created for a request event, with its send marker (null until delivered). */
   findBySourceEvent(eventId: string): Promise<{ invitation: Invitation; sentAt: Date | null } | null>;
   /** M6: records the delivery; a retry sends only invitations without this marker. */
