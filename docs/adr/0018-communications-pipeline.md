@@ -433,4 +433,7 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   or partially paid: it is sent. No answer, or no query bound: transient failure `invoice_unavailable` (retried, then failed
   under BR-COM-04), never sent unchecked. No escalation (OQ-323).
 - **Receivables index.** Migration 0134 adds the partial index on open invoices by tenant, property and due date. Opening
-  invoices are included (OQ-337).
+  invoices are included (OQ-337). Migration 0136 re-creates it with `number IS NOT NULL` added to the predicate. 0134's
+  predicate equalled 0106's, so the planner could answer the BR-BKG-06 account standing read from it. Every open invoice has
+  its number (0031 `invoice_number_iff_posted`), so no invoice is left out; the reminder read names the predicate. This is a
+  presence test, never a lookup by number (ADR-0008).
