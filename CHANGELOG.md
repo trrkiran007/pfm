@@ -33,6 +33,12 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Callbacks that arrive before their message is known are matched later or alerted after a grace period, and purged after 30 days (unmatched) or 90 days (processed) (NFR-13, OQ-381).
 - Ops alert when a tenant's notices wait on the preference backfill for more than 30 minutes (OQ-371).
 
+### Added (I7 slice 6: dues reminders)
+- Dues reminders go out on the BRD schedule (3 days before, on, and 3, 7 and 15 days after the due date) at each property's send time, by in-app, email and WhatsApp (COM-03).
+- Staff can view a property's reminder schedule, set its own, and reset it to the default (COM-03, OQ-400).
+- No reminder is sent for an invoice that is paid or cancelled, or after the schedule is disabled (BR-COM-03, OQ-406, OQ-407).
+- A day missed by an outage is caught up the next day; anything older is alerted, never sent late (OQ-405).
+
 ### Added (I7 slice 5: notice catalogue and secret messages)
 - Notices for payment failed, cheque bounced, payment reversed, invoice runs, payment confirmation and reversal requests, booking staff actions and deposit applied; each staff member gets one notice per event, and confirmation requests go only to those who may approve them (COM-02, OQ-392, OQ-393).
 - Email OTPs and invitations are sent without storing the secret; the destination is kept only as a keyed hash (ADR-0005 A1, OQ-391).
