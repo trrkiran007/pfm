@@ -181,7 +181,16 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['VERSION_CONFLICT'],
+    409: ['VERSION_CONFLICT', 'NOTIFICATION_RULE_OVERRIDDEN'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  // I7 slice 6 fix (R42 / OQ-400).
+  listNotificationRules: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  resetNotificationRule: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
     422: ['PROPERTY_ARCHIVED'],
   },
 } as const;
@@ -339,4 +348,12 @@ export const examples = {
       channels: ['in_app', 'email'],
     },
   },
+  listNotificationRules: {
+    response: {
+      items: [DEFAULT_RULE],
+      defaultId: DEFAULT_RULE.id,
+      pageInfo: { nextCursor: null, hasNextPage: false },
+    },
+  },
+  resetNotificationRule: { request: { version: 1 }, response: DEFAULT_RULE },
 } as const;

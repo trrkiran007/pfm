@@ -148,7 +148,7 @@ describe('COM-03 / ADR-0018 communications.dues-reminder.due.v1 (written with ea
 
 describe('COM-03 contract probes: examples and the event key', () => {
   it('COM-03 / API-03: the documented examples parse with their schemas (request strict, response NotificationRule)', () => {
-    const doc = generateOpenApiDocument() as {
+    const doc = generateOpenApiDocument('0.0.0-test') as unknown as {
       paths: Record<string, Record<string, Record<string, unknown>>>;
     };
     const p = doc.paths['/api/v1/properties/{propertyId}/notification-rules/{ruleId}']!;

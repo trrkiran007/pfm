@@ -435,7 +435,10 @@ export const NotificationRuleSchema = z
     offsetsDays: z.array(z.number().int()).openapi({
       description: 'Days relative to the due date (negative: before), e.g. -3, 0, 3, 7, 15.',
     }),
-    sendTime: z.string().openapi({ description: 'Local time in the property timezone, HH:mm.', example: '10:00' }),
+    sendTime: z.string().openapi({
+      description: 'Local time in the property timezone, HH:mm on the 5-minute grid of the scheduler (00:00 to 23:55).',
+      example: '10:00',
+    }),
     channels: z.array(TemplateChannelSchema),
     enabled: z.boolean(),
     version: z.number().int().min(1),
@@ -448,9 +451,32 @@ export const UpdateNotificationRuleBody = z
   .object({
     version: z.number().int().min(1).max(2_147_483_647),
     offsetsDays: z.array(z.number().int().min(-30).max(90)).min(1).max(10),
-    sendTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:mm'),
+    // R40 / OQ-405: the scheduler ticks every 5 minutes; a time no tick reaches is refused (00:00..23:55).
+    sendTime: z.string().regex(/^([01]\d|2[0-3]):[0-5][05]$/, 'must be HH:mm on a 5-minute step, from 00:00 to 23:55'),
     channels: z.array(TemplateChannelSchema).min(1).max(3),
     enabled: z.boolean(),
   })
   .strict()
   .openapi('UpdateNotificationRule');
+
+/** R42 / OQ-400 (API-08): the rule list is bounded (one effective rule per kind); `limit` and `cursor` page it. */
+export const NotificationRuleListQuery = ReadParamsSchema.extend({
+  limit: PageLimit,
+  cursor: PageCursor,
+})
+  .strict()
+  .openapi('NotificationRuleListQuery');
+
+/** R42 / OQ-400: the effective rule of each kind for the property, and the platform default's id (for a reset or a first PUT). */
+export const NotificationRulesResponse = z
+  .object({
+    items: z.array(NotificationRuleSchema),
+    defaultId: UuidV7Schema.nullable().openapi({
+      description: 'The stored platform default of the dues reminder schedule (the rule a reset falls back to).',
+    }),
+    pageInfo: PageInfoSchema,
+  })
+  .openapi('NotificationRules');
+
+/** R42 / OQ-400: the reset of the property's own rule, at the version read. */
+export const ResetNotificationRuleBody = z.object({ version: VersionSchema }).strict().openapi('ResetNotificationRule');

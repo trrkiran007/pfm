@@ -4725,12 +4725,56 @@ export interface paths {
     get: operations['getNotificationRule'];
     /**
      * Change a property's dues reminder schedule
-     * @description COM-03 (I7 slice 6). Changing the platform default stores the property's own rule at version 1 (the default is untouched); changing the property's own rule updates it in place. `version` is the version read: a stale one, or the default once the property has its own, is 409 VERSION_CONFLICT. Offsets are unique, within -30..90, at most ten; the send time is HH:mm; channels are in_app, email and whatsapp (400 VALIDATION_FAILED). An archived property is 422 PROPERTY_ARCHIVED. Tenant admin, property manager and accountant. Audited.
+     * @description COM-03 (I7 slice 6). Changing the platform default stores the property's own rule at version 1 (the default is untouched); changing the property's own rule updates it in place. `version` is the version read: a stale one is 409 VERSION_CONFLICT; the default once the property has its own is 409 NOTIFICATION_RULE_OVERRIDDEN, whose `details` name the override (`[{ ruleId }]`, R42). Offsets are unique, within -30..90, at most ten; the send time is HH:mm on the scheduler's 5-minute grid, 00:00 to 23:55 (R40); channels are in_app, email and whatsapp (400 VALIDATION_FAILED). An archived property is 422 PROPERTY_ARCHIVED. Tenant admin, property manager and accountant. Audited.
      *
      *     Requirements: COM-03, BR-COM-03, BR-ACC-01
      */
     put: operations['updateNotificationRule'];
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/notification-rules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A property's effective dues reminder schedule and the default's id
+     * @description COM-03 / OQ-400 (I7 slice 6 fix). The effective rule of each kind for the property: its own rule once it has one (`scope: property`), else the stored platform default (`scope: platform`); `defaultId` names the default (the rule a reset falls back to, and the one a first PUT changes). Ordered by kind; `limit` (default and at most 200) and `cursor` page it, a cursor not from this list is 400 VALIDATION_FAILED; `fields` narrows each item. Tenant admin, property manager and accountant (notification_rule read, OQ-408); others are 403 FORBIDDEN; another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
+     *
+     *     Requirements: COM-03, OQ-400, OQ-408, BR-ACC-01, API-08
+     */
+    get: operations['listNotificationRules'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/notification-rules/{ruleId}/reset': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Remove a property's own dues reminder schedule (the default applies again)
+     * @description COM-03 / OQ-400 (I7 slice 6 fix). Removes the property's own rule at the `version` read (soft delete) and answers the platform default, which applies again from the next scheduler tick; a later PUT on the default stores a new own rule. The default has nothing to reset (409 INVALID_STATE); a stale version is 409 VERSION_CONFLICT; a rule already reset is 404. Not a money or booking write, so no Idempotency-Key; a repeat is 404. An archived property is 422 PROPERTY_ARCHIVED. Tenant admin, property manager and accountant (notification_rule update, OQ-408); others are 403 FORBIDDEN; another tenant's or property's rule is 404 (logged); the communications module disabled is 403 MODULE_DISABLED. Audited.
+     *
+     *     Requirements: COM-03, OQ-400, OQ-408, BR-ACC-01
+     */
+    post: operations['resetNotificationRule'];
     delete?: never;
     options?: never;
     head?: never;
@@ -10011,7 +10055,7 @@ export interface components {
       /** @description Days relative to the due date (negative: before), e.g. -3, 0, 3, 7, 15. */
       offsetsDays: number[];
       /**
-       * @description Local time in the property timezone, HH:mm.
+       * @description Local time in the property timezone, HH:mm on the 5-minute grid of the scheduler (00:00 to 23:55).
        * @example 10:00
        */
       sendTime: string;
@@ -10027,6 +10071,23 @@ export interface components {
       sendTime: string;
       channels: components['schemas']['TemplateChannel'][];
       enabled: boolean;
+    };
+    NotificationRules: {
+      items: components['schemas']['NotificationRule'][];
+      /**
+       * Format: uuid
+       * @description The stored platform default of the dues reminder schedule (the rule a reset falls back to).
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      defaultId: string | null;
+      pageInfo: {
+        nextCursor: string | null;
+        hasNextPage: boolean;
+      };
+    };
+    ResetNotificationRule: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
     };
   };
   responses: never;
@@ -42344,7 +42405,324 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, NOTIFICATION_RULE_OVERRIDDEN. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listNotificationRules: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+        limit?: number;
+        cursor?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A property's effective dues reminder schedule and the default's id */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "01936f00-0135-7000-8001-000000000001",
+           *           "kind": "dues_reminder",
+           *           "scope": "platform",
+           *           "propertyId": null,
+           *           "offsetsDays": [
+           *             -3,
+           *             0,
+           *             3,
+           *             7,
+           *             15
+           *           ],
+           *           "sendTime": "10:00",
+           *           "channels": [
+           *             "in_app",
+           *             "email",
+           *             "whatsapp"
+           *           ],
+           *           "enabled": true,
+           *           "version": 1,
+           *           "updatedAt": "2026-12-10T04:30:00.000Z"
+           *         }
+           *       ],
+           *       "defaultId": "01936f00-0135-7000-8001-000000000001",
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['NotificationRules'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  resetNotificationRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1
+         *     }
+         */
+        'application/json': components['schemas']['ResetNotificationRule'];
+      };
+    };
+    responses: {
+      /** @description Remove a property's own dues reminder schedule (the default applies again) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "01936f00-0135-7000-8001-000000000001",
+           *       "kind": "dues_reminder",
+           *       "scope": "platform",
+           *       "propertyId": null,
+           *       "offsetsDays": [
+           *         -3,
+           *         0,
+           *         3,
+           *         7,
+           *         15
+           *       ],
+           *       "sendTime": "10:00",
+           *       "channels": [
+           *         "in_app",
+           *         "email",
+           *         "whatsapp"
+           *       ],
+           *       "enabled": true,
+           *       "version": 1,
+           *       "updatedAt": "2026-12-10T04:30:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['NotificationRule'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
       409: {
         headers: {
           [name: string]: unknown;

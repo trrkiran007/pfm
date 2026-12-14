@@ -5,7 +5,9 @@ import {
   MessageListQuery,
   NotificationUsageQuery,
   NotificationTemplateListQuery,
+  NotificationRuleListQuery,
   ReadParamsSchema,
+  ResetNotificationRuleBody,
   UpdateCommunicationSettingsBody,
   UpdateNotificationRuleBody,
   UpdateNotificationPreferencesBody,
@@ -325,6 +327,42 @@ export class DeliveryLogController {
 @Controller({ path: 'properties', version: '1' })
 export class NotificationRulesController {
   constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  /** R42 / OQ-400: the effective rule(s) and the default's id. */
+  @Get(':propertyId/notification-rules')
+  async list(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const q = parse(NotificationRuleListQuery, query);
+    const page = unwrap(
+      await this.s.communications.notificationRules.list(actor, propertyId, { limit: q.limit, cursor: q.cursor }, meta),
+    );
+    const fields = parseList(q.fields);
+    return {
+      items: page.items.map((i) => shape({ ...i }, fields)),
+      defaultId: page.defaultId,
+      pageInfo: pageInfo(page.nextCursor),
+    };
+  }
+
+  /** R42 / OQ-400: removes the property's own rule (the default applies again). */
+  @Post(':propertyId/notification-rules/:ruleId/reset')
+  @HttpCode(200)
+  async reset(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('ruleId', ParseUuidV7Pipe) ruleId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(ResetNotificationRuleBody, body);
+    return unwrap(
+      await this.s.communications.notificationRules.reset(actor, propertyId, ruleId, { version: b.version }, meta),
+    );
+  }
 
   @Get(':propertyId/notification-rules/:ruleId')
   async get(
