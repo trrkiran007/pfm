@@ -344,7 +344,8 @@ describe('BR-BKG-06 / migration 0106 the partial index on open invoices by accou
     expect(def).toMatch(/deleted_at IS NULL/);
   });
 
-  it('0106: with sequential scans off the planner can answer the overdue read from the index', async () => {
+  it('0106 / OQ-404 (R44): after ANALYZE, with sequential scans off, the overdue read is answered by an index (no Seq Scan), whichever partial index the planner picks', async () => {
+    await db.superPool.query('ANALYZE receivables.invoice');
     const client = await db.superPool.connect();
     try {
       await client.query('BEGIN');
@@ -356,7 +357,9 @@ describe('BR-BKG-06 / migration 0106 the partial index on open invoices by accou
         [ids.next(), ids.next(), [ids.next()], '2026-12-03'],
       );
       await client.query('ROLLBACK');
-      expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toContain('invoice_open_by_account_due');
+      const plan = rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(plan).toMatch(/Index (Only )?Scan|Bitmap Index Scan/);
+      expect(plan).not.toMatch(/Seq Scan/);
     } finally {
       client.release();
     }

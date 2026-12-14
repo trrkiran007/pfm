@@ -130,6 +130,8 @@ function deps(): DeliveryDeps {
     whatsapp,
     // R25 M4: the tenants here count as backfilled (the marker is read only).
     backfill: { isDone: async () => true, schedule: async () => undefined },
+    // R44 m3: required; no dues reminder is sent in this suite (every invoice reads as posted).
+    invoiceStatus: { forInvoices: async (_t, _p, list) => list.map((invoiceId) => ({ invoiceId, state: 'posted' })) },
     monitor: { count: () => undefined, alert: (name) => void alerts.push(name) },
     webBaseUrl: 'https://app.propsquare.test',
   };
@@ -866,5 +868,29 @@ describe('R25 m1 batched preference reads', () => {
     const got = await uow.run(scope, (tx) => tx.preferences.entriesOf([stored, none]));
     expect(got.get(`member:${stored.id}`)).toEqual([{ type: 'invoice_posted', channel: 'email', enabled: false }]);
     expect(got.get(`user:${none.id}`)).toEqual([]);
+  });
+});
+
+describe('COM-03 / OQ-407 the delivery unit of work reads the dues reminder rule at send time', () => {
+  it('OQ-407 (R43): the claim transaction sees the platform default and the property’s own rule only, never another property’s', async () => {
+    const uow = new PgCommunicationsDeliveryUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock });
+    const before = await uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, (tx) =>
+      tx.reminderRules.listVisible('dues_reminder'),
+    );
+    expect(before.map((r) => [r.tenantId, r.offsetsDays])).toEqual([[null, [-3, 0, 3, 7, 15]]]);
+    const own = ids.next();
+    await db.superPool.query(
+      `INSERT INTO communications.notification_rule (id, tenant_id, property_id, kind, offsets_days, send_time_minutes, channels)
+       VALUES ($1, $2, $3, 'dues_reminder', ARRAY[1], 600, ARRAY['email'])`,
+      [own, TENANT_B, PROPERTY_B],
+    );
+    const mine = await uow.run({ tenantId: TENANT_B, propertyId: PROPERTY_B, userId: null }, (tx) =>
+      tx.reminderRules.listVisible('dues_reminder'),
+    );
+    expect(mine.map((r) => r.id)).toContain(own);
+    const other = await uow.run({ tenantId: TENANT_A, propertyId: PROPERTY_A, userId: null }, (tx) =>
+      tx.reminderRules.listVisible('dues_reminder'),
+    );
+    expect(other.map((r) => r.id)).not.toContain(own);
   });
 });

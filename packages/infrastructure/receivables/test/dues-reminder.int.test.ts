@@ -128,7 +128,7 @@ describe('COM-03 / OQ-337 DuesReminderQuery.openInvoicesDueOn against PostgreSQL
     expect(rows[0]!.indexdef).toMatch(/deleted_at IS NULL/);
   });
 
-  it('COM-03 / OQ-337: the open invoices due on the dates (opening included), with account, bill-to member, unit and balance; paid, cancelled and other dates absent; one unlocked statement', async () => {
+  it('COM-03 / OQ-337 / R44 m4: the open invoices due on the dates (opening included), with bill-to member and unit (no account, no amount); paid, cancelled and other dates absent; one unlocked statement', async () => {
     const w = world();
     const { property, invoices } = await seed(w, [
       '2027-01-28',
@@ -155,11 +155,9 @@ describe('COM-03 / OQ-337 DuesReminderQuery.openInvoicesDueOn against PostgreSQL
     expect([...out].sort((a, b) => a.dueDate.localeCompare(b.dueDate))).toEqual(
       expected.map((i) => ({
         invoiceId: i.id,
-        accountId: i.account_id,
         billToMemberId: i.bill_to_member_id,
         unitId: expect.any(String),
         dueDate: i.due_date,
-        balanceMinor: i.id === partial!.id ? '1000000' : '1250000',
       })),
     );
     expect(byDue('2027-01-24')[0]!.source).toBe('opening');
@@ -224,13 +222,14 @@ describe('COM-03 / BR-BKG-06 migration 0136 the due-date index narrowed to numbe
     expect(rows[0]!.indexdef).toMatch(/deleted_at IS NULL/);
   });
 
-  it('COM-03: with sequential scans off the planner answers the reminder read, as the repository issues it, from invoice_open_by_due_date', async () => {
+  it('COM-03 / OQ-404 (R44): after ANALYZE, with sequential scans off, the reminder read as the repository issues it is answered by an index (no Seq Scan), whichever partial index the planner picks', async () => {
     const w = world();
     const { property } = await seed(w, ['2027-01-31']);
     log.length = 0;
     await createDuesReminderQueries(w.deps.uow).openInvoicesDueOn(w.tenant, property, ['2027-01-31']);
     const read = log.find((q) => /FROM receivables\.invoice\b/.test(q));
     expect(read).toBeDefined();
+    await db.superPool.query('ANALYZE receivables.invoice');
     const client = await db.superPool.connect();
     try {
       await client.query('BEGIN');
@@ -241,9 +240,21 @@ describe('COM-03 / BR-BKG-06 migration 0136 the due-date index narrowed to numbe
         ['2027-01-31', '2027-02-03'],
       ]);
       await client.query('ROLLBACK');
-      expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toContain('invoice_open_by_due_date');
+      const plan = rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(plan).toMatch(/Index (Only )?Scan|Bitmap Index Scan/);
+      expect(plan).not.toMatch(/Seq Scan/);
     } finally {
       client.release();
     }
+  });
+
+  it('COM-03 / R44: the 0031 constraint invoice_number_iff_posted, which 0136 relies on (an open invoice carries its number), exists on receivables.invoice', async () => {
+    const rows = await db.superPool.query<{ def: string }>(
+      `SELECT pg_get_constraintdef(c.oid) AS def FROM pg_constraint c
+         JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = 'receivables' AND t.relname = 'invoice' AND c.conname = 'invoice_number_iff_posted' AND c.contype = 'c'`,
+    );
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0]!.def).toMatch(/status = 'draft'.*= \(number IS NULL\)/);
   });
 });

@@ -110,6 +110,8 @@ function deps(): DeliveryDeps {
     email,
     whatsapp: new FakeWhatsAppChannel(),
     backfill: { isDone: async () => true, schedule: async () => undefined },
+    // R44 m3: required; no dues reminder is sent in this suite (every invoice reads as posted).
+    invoiceStatus: { forInvoices: async (_t, _p, list) => list.map((invoiceId) => ({ invoiceId, state: 'posted' })) },
     monitor: { count: () => undefined, alert: (name, attrs) => void alerts.push({ name, attrs }) },
     webBaseUrl: 'https://app.propsquare.test',
   };
