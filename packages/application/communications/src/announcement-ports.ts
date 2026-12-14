@@ -39,6 +39,8 @@ import type {
   NotificationPreferenceRepository,
   PlanFactsQuery,
   PropertyChannelSettingRepository,
+  QuietHoursBypassReader,
+  QuietHoursFlagQuery,
 } from './settings-ports';
 
 /**
@@ -235,6 +237,8 @@ export interface CommunicationsAnnouncementTx {
   readonly channelSettings: Pick<PropertyChannelSettingRepository, 'get'>;
   /** R46: the WhatsApp mappings visible to the tenant (platform and its own), to know whether the linked one is approved. */
   readonly whatsappMappings: Pick<WhatsAppMappingRepository, 'list'>;
+  /** I7 slice 8 (OQ-325): the stored quiet-hours bypass list. Absent in a composition that binds none: nothing is held. */
+  readonly quietHoursBypass?: QuietHoursBypassReader;
   readonly inbox: CommunicationsInbox;
   readonly outbox: EventOutbox;
   readonly audit: AuditRecorder;
@@ -391,6 +395,8 @@ export interface AnnouncementFanOutDeps extends AudienceDeps {
   readonly monitor: CommunicationsMonitor;
   /** Recipients written, and notified, per transaction (default ANNOUNCEMENT_CHUNK_SIZE). */
   readonly chunkSize?: number;
+  /** I7 slice 8 (COM-09, Q-12): the flag `com.quiet_hours`. Absent: off, nothing is held. */
+  readonly quietHoursFlag?: QuietHoursFlagQuery;
 }
 
 export interface AnnouncementSchedulerDeps extends AudienceDeps {

@@ -11,6 +11,7 @@ import {
 } from '@propsquare/application-kernel';
 import {
   DEFAULT_PROPERTY_CHANNELS,
+  DEFAULT_QUIET_HOURS,
   applyPreferenceChanges,
   categoryOf,
   currentConsent,
@@ -25,6 +26,7 @@ import {
   usagePercent,
   USAGE_TIME_ZONE,
   validatePropertyChannels,
+  validateQuietHours,
   type ChannelKind,
   type ConsentAction,
   type ConsentRecord,
@@ -33,11 +35,13 @@ import {
   type NotificationType,
   type PreferenceChange,
   type PreferenceEntry,
+  type QuietHoursSetting,
   type RecipientKind,
 } from '@propsquare/domain-communications';
 import {
   domainError,
   err,
+  isValidTimeZone,
   ok,
   type Actor,
   type DomainError,
@@ -46,6 +50,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { CommunicationsEvents, PREFERENCE_BACKFILL_CONSUMER } from './events';
 import type { PropertyMessagingFacts, R, WhatsAppConsentQuery } from './ports';
+import { quietHoursOn, sameQuietHours } from './quiet-hours';
 import type {
   CommunicationsSettingsDeps,
   CommunicationsSettingsTx,
@@ -296,11 +301,18 @@ export interface ChannelSettingsView {
   /** 0 while the default applies. */
   readonly version: number;
   readonly updatedAt: string | null;
+  /**
+   * I7 slice 8 (COM-09): the property's quiet hours, present only while the flag `com.quiet_hours` is on for the tenant (the
+   * default 22:00 to 07:00, off, until set). With the flag off the field is omitted, so the answer is exactly as before.
+   */
+  readonly quietHours?: QuietHoursSetting;
 }
 
 export interface ChannelSettingsUpdate {
   readonly version: number;
   readonly enabledChannels: readonly string[];
+  /** I7 slice 8 (COM-09): replaces the quiet hours (flag on only; 404 FEATURE_DISABLED otherwise). Omitted: kept. */
+  readonly quietHours?: { readonly enabled: unknown; readonly start: unknown; readonly end: unknown };
 }
 
 // The property's own configuration: the tenant admin and the property manager hold property update (see the slice report).
@@ -311,6 +323,7 @@ function settingsView(
   propertyId: string,
   row: StoredChannelSetting | null,
   plan: readonly string[],
+  quietOn = false,
 ): ChannelSettingsView {
   return {
     propertyId,
@@ -318,8 +331,18 @@ function settingsView(
     planChannels: [...plan],
     version: row?.version ?? 0,
     updatedAt: row ? row.updatedAt.toISOString() : null,
+    ...(quietOn ? { quietHours: { ...(row?.quietHours ?? DEFAULT_QUIET_HOURS) } } : {}),
   };
 }
+
+const featureDisabled = (): DomainError =>
+  appError(AppErrorCodes.FEATURE_DISABLED, 'Quiet hours are not enabled for this tenant', [{ field: 'quietHours' }]);
+const timezoneInvalid = (): DomainError =>
+  appError(
+    AppErrorCodes.PROPERTY_TIMEZONE_INVALID,
+    "The property's timezone is not valid; correct it in the property",
+    [{ field: 'timezone' }],
+  );
 
 /**
  * COM-08 (I7.md "Endpoints": `GET/PUT .../communication-settings`): the channels a property enables, within its plan. Tenant
@@ -358,15 +381,31 @@ export class ChannelSettingsService {
     const e = await this.enter(actor, propertyId, meta, false);
     if (!e.ok) return e;
     const plan = await this.d.plans.enabledChannels(e.value.tenantId);
+    const quietOn = await quietHoursOn(this.d.quietHoursFlag, e.value.tenantId);
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) =>
-      ok(settingsView(propertyId, await tx.channelSettings.get(), plan)),
+      ok(settingsView(propertyId, await tx.channelSettings.get(), plan, quietOn)),
     );
   }
 
+  /**
+   * COM-08, COM-09 (I7 slice 8): the channels, and with the flag on the quiet hours (version-checked together: one row, one
+   * version). With the flag off a body that sets quiet hours is 404 FEATURE_DISABLED. Enabling them on a property whose timezone
+   * is not valid is 422 PROPERTY_TIMEZONE_INVALID. A change of the quiet hours releases the property's held messages in the same
+   * transaction; dispatch holds again whatever the new window still covers (OQ-452). Audited before and after.
+   */
   async put(actor: Actor, propertyId: string, input: ChannelSettingsUpdate, meta: RequestMeta): R<ChannelSettingsView> {
     const e = await this.enter(actor, propertyId, meta, true);
     if (!e.ok) return e;
     const tenantId = e.value.tenantId;
+    const quietOn = await quietHoursOn(this.d.quietHoursFlag, tenantId);
+    let quiet: QuietHoursSetting | undefined;
+    if (input.quietHours !== undefined) {
+      if (!quietOn) return err(featureDisabled());
+      const checked = validateQuietHours(input.quietHours);
+      if (!checked.ok) return checked;
+      if (checked.value.enabled && !isValidTimeZone(e.value.facts.timezone)) return err(timezoneInvalid());
+      quiet = checked.value;
+    }
     const plan = await this.d.plans.enabledChannels(tenantId);
     const channels = validatePropertyChannels(input.enabledChannels, plan);
     if (!channels.ok) return channels;
@@ -375,9 +414,11 @@ export class ChannelSettingsService {
         const row = await tx.channelSettings.get({ forUpdate: true });
         if ((row?.version ?? 0) !== input.version) return err(versionConflict('communication settings'));
         const saved = row
-          ? await tx.channelSettings.update(row.id, channels.value, row.version)
-          : await tx.channelSettings.insert(this.d.ids.next(), channels.value);
+          ? await tx.channelSettings.update(row.id, channels.value, row.version, ...(quiet ? [quiet] : []))
+          : await tx.channelSettings.insert(this.d.ids.next(), channels.value, ...(quiet ? [quiet] : []));
         if (!saved) return err(versionConflict('communication settings'));
+        const beforeQuiet = row?.quietHours ?? DEFAULT_QUIET_HOURS;
+        const afterQuiet = saved.quietHours ?? quiet ?? beforeQuiet;
         await tx.audit.record({
           action: 'communications.channel-settings.updated',
           entityType: SETTINGS_ENTITY,
@@ -385,10 +426,19 @@ export class ChannelSettingsService {
           tenantId,
           propertyId,
           ...auditBy(actor, meta),
-          before: { enabledChannels: [...(row?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS)] },
-          after: { enabledChannels: [...saved.enabledChannels] },
+          before: {
+            enabledChannels: [...(row?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS)],
+            ...(quietOn ? { quietHours: { ...beforeQuiet } } : {}),
+          },
+          after: {
+            enabledChannels: [...saved.enabledChannels],
+            ...(quietOn ? { quietHours: { ...afterQuiet } } : {}),
+          },
         });
-        return ok(settingsView(propertyId, saved, plan));
+        // OQ-452: a changed window frees the property's held messages now; dispatch re-checks each against the new one.
+        if (quiet && !sameQuietHours(beforeQuiet, quiet) && tx.quietHolds)
+          await tx.quietHolds.release(this.d.clock.now(), { kind: 'property', propertyId });
+        return ok(settingsView(propertyId, { ...saved, quietHours: afterQuiet }, plan, quietOn));
       }),
     );
   }

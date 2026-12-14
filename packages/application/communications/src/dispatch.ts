@@ -15,6 +15,7 @@ import {
   maskPhone,
   messageMachine,
   noticeMergeValues,
+  quietHoursHoldFor,
   renderTemplate,
   renderWhatsApp,
   sendDeadline,
@@ -32,6 +33,7 @@ import { resolveNotices } from './notice-facts';
 import type { StoredWhatsAppMapping } from './ports';
 import { meterAcceptedSend, type MeteringOutcome } from './settings-services';
 import { DUES_REMINDER_TEMPLATE_KEY, effectiveRule } from './reminders';
+import { QUIET_HOURS_HELD_METRIC, QUIET_HOURS_RELEASED_METRIC, quietHoursInputOf, quietHoursOn } from './quiet-hours';
 
 /** I7 slice 5 (OQ-322): the receipt notices whose email attaches the receipt PDF (the copy's for a duplicate). */
 export const RECEIPT_ATTACHMENT_KEYS: ReadonlySet<string> = new Set([
@@ -96,6 +98,8 @@ export type DispatchOutcome =
   | { readonly status: 'retry'; readonly notBefore: Date; readonly code: string }
   | { readonly status: 'failed'; readonly code: string }
   | { readonly status: 'cancelled'; readonly reason: MessageCancelReason }
+  /** I7 slice 8 (COM-09): the send-time re-check found the property's quiet hours open: held until `notBefore`, no attempt spent. */
+  | { readonly status: 'held'; readonly notBefore: Date }
   /** Not claimable now: sent or failed already, held, or leased by another dispatcher (BR-COM-02: sends once). */
   | { readonly status: 'skipped' }
   /** Our lease expired and another dispatcher took the message over; our answer was not recorded. */
@@ -149,9 +153,12 @@ export class DispatchService {
     readonly messageId: string;
   }): Promise<DispatchOutcome> {
     const { tenantId, propertyId, messageId } = input;
-    const property = propertyId
-      ? ((await this.d.properties.facts(tenantId, [propertyId])).find((p) => p.id === propertyId) ?? null)
-      : null;
+    // I7 slice 8 (COM-09): the flag `com.quiet_hours` is read with the property facts, before any transaction opens.
+    const [facts, quietOn] = await Promise.all([
+      propertyId ? this.d.properties.facts(tenantId, [propertyId]) : Promise.resolve([]),
+      propertyId ? quietHoursOn(this.d.quietHoursFlag, tenantId) : Promise.resolve(false),
+    ]);
+    const property = propertyId ? (facts.find((p) => p.id === propertyId) ?? null) : null;
     const now = this.d.clock.now();
     const scope = { tenantId, propertyId, userId: null };
 
@@ -184,6 +191,29 @@ export class DispatchService {
         const prefs = (await tx.preferences.get({ kind: row.recipientKind, id: row.recipientId }))?.entries ?? [];
         if (!effectivePreference(prefs, row.notificationType, row.channel)) return cancel('opted_out');
       }
+      // I7 slice 8 (COM-09, OQ-451): the send-time re-check. A message claimed while the property's window is open (a retry that
+      // fell due in it, a message queued just before it, or one a settings change released) is held again until the window
+      // ends: no attempt is spent and it is never dropped. Only under the message's own property scope.
+      if (quietOn && tx.quietHolds && propertyId && row.propertyId === propertyId) {
+        const quietHours = await quietHoursInputOf({
+          on: quietOn,
+          setting: (await tx.channelSettings.get())?.quietHours,
+          timeZone: property?.timezone,
+          bypass: tx.quietHoursBypass,
+          monitor: this.d.monitor,
+          tenantId,
+          stage: 'dispatch',
+        });
+        const until = quietHoursHoldFor({
+          type: row.notificationType,
+          templateKey: row.templateKey,
+          channel: row.channel,
+          quietHours,
+          now,
+        });
+        if (until)
+          return (await tx.quietHolds.hold(row.id, until)) ? ({ held: until, channel: row.channel } as const) : null;
+      }
       const attempts = row.attempts + 1;
       await tx.messages.recordAttempt(row.id, attempts, leaseUntil(now));
       const templates =
@@ -213,6 +243,10 @@ export class DispatchService {
       };
     });
     if (!claimed) return { status: 'skipped' };
+    if ('held' in claimed && claimed.held) {
+      this.d.monitor.count(QUIET_HOURS_HELD_METRIC, { tenantId, channel: claimed.channel as string });
+      return { status: 'held', notBefore: claimed.held };
+    }
     if ('cancelled' in claimed) {
       // R25 m7: counted under the message's real channel.
       this.d.monitor.count('notification_message', { tenantId, channel: claimed.channel, status: 'cancelled' });
@@ -363,13 +397,23 @@ export class DispatchService {
    */
   async sweep(tenantId: string, opts: { readonly limit?: number } = {}): Promise<{ readonly dispatched: number }> {
     const now = this.d.clock.now();
+    // I7 slice 8 (COM-09, OQ-452): held messages are released (due now) when the flag is off for the tenant, or the quiet hours
+    // of their property are not enabled any more; the due read below then dispatches them. Dispatch re-checks every claim.
+    if (this.d.quietHoursFlag) {
+      const on = await this.d.quietHoursFlag.isOn(tenantId);
+      const released = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, async (tx) =>
+        tx.quietHolds ? tx.quietHolds.release(now, on ? { kind: 'not_enabled' } : { kind: 'all' }) : 0,
+      );
+      if (released > 0)
+        this.d.monitor.count(QUIET_HOURS_RELEASED_METRIC, { tenantId, reason: on ? 'not_enabled' : 'flag_off' });
+    }
     const due = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, (tx) =>
       tx.messages.claimableIds(now, new Date(now.getTime() - STRANDED_AFTER_MS), opts.limit ?? SWEEP_BATCH),
     );
     let dispatched = 0;
     for (const m of due) {
       const r = await this.dispatch({ tenantId, propertyId: m.propertyId, messageId: m.id });
-      if (r.status !== 'skipped') dispatched += 1;
+      if (r.status !== 'skipped' && r.status !== 'held') dispatched += 1;
     }
     return { dispatched };
   }

@@ -14,6 +14,7 @@ import {
   staffAudiencePermissions,
   staffAudienceSkipReason,
   duesReminderSendDecision,
+  QUIET_HOURS_HELD_FOR,
   type ChannelDecision,
   type IntakeSkipReason,
   type NoticeData,
@@ -26,6 +27,7 @@ import type { AnnouncementAutoCancelledPayload } from './announcement-ports';
 import type { DuesReminderDuePayload } from './reminder-ports';
 import { DUES_REMINDER_TEMPLATE_KEY } from './reminders';
 import type { PropertyMessagingFacts } from './ports';
+import { quietHoursInputOf, quietHoursOn } from './quiet-hours';
 
 /** R26 (OQ-371): the ops alert of notices that waited on the tenant's preference backfill past the stored threshold. */
 export const BACKFILL_WAIT_ALERT = 'notification_backfill_wait';
@@ -308,6 +310,8 @@ export class IntakeService {
       deciding && candidates.channels.includes('whatsapp') && userIds.length
         ? await this.d.consent.consentedUsers(tenantId, userIds, propertyId)
         : new Set<string>();
+    // I7 slice 8 (COM-09, Q-12): the flag, read before our transaction, only for a property's notice that is decided.
+    const quietOn = deciding && propertyId ? await quietHoursOn(this.d.quietHoursFlag, tenantId) : false;
 
     const now = this.d.clock.now();
     const sourceType = input.eventType;
@@ -335,9 +339,18 @@ export class IntakeService {
         await tx.inbox.record(consumer, input.eventId, tenantId);
         return out;
       }
-      const propertyChannels = propertyId
-        ? ((await tx.channelSettings.get())?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS)
-        : DEFAULT_PROPERTY_CHANNELS;
+      const setting = propertyId ? await tx.channelSettings.get() : null;
+      const propertyChannels = setting?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS;
+      // COM-09 / BR-COM-05: the property's window and the stored bypass list, with the flag on only (otherwise null).
+      const quietHours = await quietHoursInputOf({
+        on: quietOn,
+        setting: setting?.quietHours,
+        timeZone: property?.timezone,
+        bypass: tx.quietHoursBypass,
+        monitor: this.d.monitor,
+        tenantId,
+        stage: 'intake',
+      });
       const notificationTypes = property ? property.notificationTypes : NotificationTypes;
       const inAppRevision = candidates.channels.includes('in_app')
         ? await this.inAppRevision(tx, req.templateKey)
@@ -362,7 +375,7 @@ export class IntakeService {
           preferences: prefs,
           consent: { whatsapp },
           contacts: { email: Boolean(contact?.email), whatsapp: Boolean(contact?.mobile) },
-          quietHours: null,
+          quietHours,
           now,
         });
         const notificationId = this.d.ids.next();
@@ -408,6 +421,7 @@ export class IntakeService {
             unitId: req.unitId,
             data: req.data,
             notBefore,
+            ...(notBefore ? { heldFor: QUIET_HOURS_HELD_FOR } : {}),
           });
           if (!added) continue;
           out.messages += 1;

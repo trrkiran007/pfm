@@ -30,6 +30,9 @@ import {
   isAnnouncementEditable,
   isAnnouncementWhatsAppReady,
   isExternalChannel,
+  QUIET_HOURS_HELD_FOR,
+  type QuietHoursInput,
+  type QuietHoursSetting,
   parseAudienceSpec,
   scheduledFireDecision,
   validateAnnouncementChannels,
@@ -75,6 +78,7 @@ import type { AnnouncementTitleQuery, ChannelDecisionRecord, PersonRef } from '.
 import { CommunicationsEvents } from './events';
 import { NoticeDeferred } from './intake';
 import type { PropertyMessagingFacts, R } from './ports';
+import { quietHoursInputOf, quietHoursOn } from './quiet-hours';
 
 /**
  * I7 slice 7 (COM-04, BR-COM-02, BR-COM-05, OQ-326, OQ-327, OQ-335, OQ-336, OQ-338; I7.md "Announcements (COM-04)"): the staff
@@ -954,6 +958,8 @@ async function contactsOf(
 
 interface ChannelFacts {
   readonly propertyChannels: readonly string[];
+  /** I7 slice 8 (COM-09): the property's stored quiet hours (read with its channels; used only with the flag on). */
+  readonly quietHours: QuietHoursSetting | null;
   readonly prefs: ReadonlyMap<string, readonly PreferenceEntry[]>;
   readonly consented: ReadonlySet<string>;
   /** R46: an approved WhatsApp mapping of the announcement carries the link (read once per chunk). */
@@ -967,8 +973,10 @@ async function channelFacts(
   memberIds: readonly string[],
 ): Promise<ChannelFacts> {
   const persons: PersonRef[] = memberIds.map((id) => ({ kind: 'member', id }));
+  const setting = await tx.channelSettings.get();
   return {
-    propertyChannels: (await tx.channelSettings.get())?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS,
+    propertyChannels: setting?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS,
+    quietHours: setting?.quietHours ?? null,
     prefs: await tx.preferences.entriesOf(persons),
     consented: channels.includes('whatsapp') ? await tx.consent.consented(persons, 'whatsapp') : new Set<string>(),
     whatsappReady: channels.includes('whatsapp') && isAnnouncementWhatsAppReady(await tx.whatsappMappings.list()),
@@ -983,6 +991,7 @@ function decideFor(
   memberId: string,
   contact: Contact | null,
   now: Date,
+  quietHours: QuietHoursInput | null = null,
 ): ChannelDecision[] {
   return decideChannels({
     type: 'announcement',
@@ -993,7 +1002,8 @@ function decideFor(
     preferences: facts.prefs.get(`member:${memberId}`) ?? [],
     consent: { whatsapp: facts.consented.has(memberId) },
     contacts: { email: Boolean(contact?.email), whatsapp: Boolean(contact?.mobile) },
-    quietHours: null,
+    // COM-09: the fan-out passes the property's window with the flag on; the audience preview never does (it counts reach).
+    quietHours,
     now,
   });
 }
@@ -1093,6 +1103,8 @@ export class AnnouncementFanOut {
     // ---- stage 2: the notices, chunk by chunk ----
     const blocked: IntakeSkipReason | null = !property || property.status === 'archived' ? 'property_archived' : null;
     const plan = blocked ? [] : await this.d.plans.enabledChannels(tenantId);
+    // I7 slice 8 (COM-09, Q-12): the flag, read once per run before the chunk transactions.
+    const quietOn = blocked ? false : await quietHoursOn(this.d.quietHoursFlag, tenantId);
     let notified = 0;
     for (;;) {
       const peek = await this.d.uow.run(scope, (tx) => tx.announcementRecipients.pendingPeek(id, chunk));
@@ -1103,7 +1115,7 @@ export class AnnouncementFanOut {
       const done = await this.d.uow.run(scope, async (tx) => {
         const locked = await tx.announcementRecipients.lockPending(id, peek);
         if (locked.length === 0) return 0;
-        await this.notify(tx, row, property ?? null, blocked, plan, locked, contacts, now);
+        await this.notify(tx, row, property ?? null, blocked, plan, locked, contacts, now, quietOn);
         await tx.announcementRecipients.markNotified(id, locked, now);
         await tx.announcements.touch(id);
         return locked.length;
@@ -1147,6 +1159,7 @@ export class AnnouncementFanOut {
     memberIds: readonly string[],
     contacts: ReadonlyMap<string, Contact>,
     now: Date,
+    quietOn = false,
   ): Promise<void> {
     const sourceEventId = announcementSourceKey(a.id);
     const data = { announcementId: a.id };
@@ -1171,10 +1184,20 @@ export class AnnouncementFanOut {
     }
     const facts = await channelFacts(tx, a.channels, memberIds);
     const inAppRevision = a.channels.includes('in_app') ? await inAppRevisionOf(tx) : null;
+    // COM-09 / BR-COM-05: announcements respect quiet hours: external channels are held until the window ends.
+    const quietHours = await quietHoursInputOf({
+      on: quietOn,
+      setting: facts.quietHours,
+      timeZone: property.timezone,
+      bypass: tx.quietHoursBypass,
+      monitor: this.d.monitor,
+      tenantId: a.tenantId,
+      stage: 'fan_out',
+    });
     for (const memberId of memberIds) {
       // R46: WhatsApp is recorded skipped `template_not_approved` (no message, no alert) until the linked mapping is approved.
       const decisions = gateAnnouncementWhatsApp(
-        decideFor(a.channels, property, plan, facts, memberId, contacts.get(memberId) ?? null, now),
+        decideFor(a.channels, property, plan, facts, memberId, contacts.get(memberId) ?? null, now, quietHours),
         facts.whatsappReady,
       );
       const notificationId = this.d.ids.next();
@@ -1218,6 +1241,7 @@ export class AnnouncementFanOut {
           unitId: null,
           data,
           notBefore,
+          ...(notBefore ? { heldFor: QUIET_HOURS_HELD_FOR } : {}),
         });
         if (!added) continue;
         await tx.messages.appendEvent({

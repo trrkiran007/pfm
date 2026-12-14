@@ -4,6 +4,7 @@ import type {
   MessageStatus,
   NoticeData,
   NotificationType,
+  QUIET_HOURS_HELD_FOR,
   SendFailureClass,
 } from '@propsquare/domain-communications';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
@@ -25,6 +26,7 @@ import type {
   CommunicationsSettingsTx,
   MemberPreferenceSourceQuery,
   PlanFactsQuery,
+  QuietHoursFlagQuery,
 } from './settings-ports';
 
 /**
@@ -110,7 +112,10 @@ export type NewMessage = Pick<
   | 'unitId'
   | 'data'
   | 'notBefore'
->;
+> & {
+  /** I7 slice 8 (COM-09): `quiet_hours` when `notBefore` is a quiet-hours hold (released when the flag or the window go). */
+  readonly heldFor?: typeof QUIET_HOURS_HELD_FOR | null;
+};
 
 /** One append-only status change (`message_event`). */
 export interface MessageEventRow {
@@ -427,6 +432,11 @@ export interface DeliveryDeps {
   readonly invoiceStatus: InvoiceReminderStatusQuery;
   /** I7 slice 7 (COM-04): the announcement titles a notice renders (`announcement.title`). Absent: the title renders empty. */
   readonly announcementTitles?: AnnouncementTitleQuery;
+  /**
+   * I7 slice 8 (COM-09, Q-12): Tenancy's flag `com.quiet_hours`, read before a transaction opens. Absent: off, nothing is held
+   * (compositions that bind none behave as before the slice).
+   */
+  readonly quietHoursFlag?: QuietHoursFlagQuery;
 }
 
 /** The API's view of the in-app centre and the delivery log. */

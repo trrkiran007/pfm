@@ -1,5 +1,12 @@
 import type { AccessDenialLog, AuditRecorder, EventOutbox } from '@propsquare/application-kernel';
-import type { ChannelKind, ConsentRecord, PreferenceEntry, RecipientKind } from '@propsquare/domain-communications';
+import type {
+  ChannelKind,
+  ConsentRecord,
+  PreferenceEntry,
+  QuietHoursBypass,
+  QuietHoursSetting,
+  RecipientKind,
+} from '@propsquare/domain-communications';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import type { CommunicationsModuleGate, CommunicationsScope, PropertyMessagingFactsQuery } from './ports';
 
@@ -82,17 +89,52 @@ export interface StoredChannelSetting {
   readonly enabledChannels: readonly ChannelKind[];
   readonly version: number;
   readonly updatedAt: Date;
+  /** I7 slice 8 (COM-09): the property's quiet hours (columns of the same row, migration 0143); absent: the default (off). */
+  readonly quietHours?: QuietHoursSetting;
 }
 
 export interface PropertyChannelSettingRepository {
   get(opts?: { readonly forUpdate?: boolean }): Promise<StoredChannelSetting | null>;
-  /** False when the property already has its row. */
-  insert(id: string, enabledChannels: readonly ChannelKind[]): Promise<StoredChannelSetting | null>;
+  /** False when the property already has its row. COM-09: `quietHours` given are stored; otherwise the column defaults. */
+  insert(
+    id: string,
+    enabledChannels: readonly ChannelKind[],
+    quietHours?: QuietHoursSetting,
+  ): Promise<StoredChannelSetting | null>;
+  /** COM-09: `quietHours` given replace the stored ones; otherwise they are kept. */
   update(
     id: string,
     enabledChannels: readonly ChannelKind[],
     expectedVersion: number,
+    quietHours?: QuietHoursSetting,
   ): Promise<StoredChannelSetting | null>;
+}
+
+/** I7 slice 8 (COM-09, Q-12): Tenancy's published flag read: whether `com.quiet_hours` is on for the tenant. */
+export interface QuietHoursFlagQuery {
+  isOn(tenantId: string): Promise<boolean>;
+}
+
+/** OQ-325: the stored bypass list visible to the tenant (the platform rows of migration 0143, and any of its own). */
+export interface QuietHoursBypassReader {
+  get(): Promise<QuietHoursBypass>;
+}
+
+/**
+ * COM-09 (ADR-0018 Addendum G): which held messages a release frees: those of one property (its quiet hours were changed), all
+ * of the tenant (the flag is off) or those of the properties whose quiet hours are not enabled.
+ */
+export type QuietHoldRelease =
+  | { readonly kind: 'property'; readonly propertyId: string }
+  | { readonly kind: 'all' }
+  | { readonly kind: 'not_enabled' };
+
+/** COM-09: the quiet-hours holds of queued messages (`message.not_before` with `held_for = 'quiet_hours'`). */
+export interface QuietHoldRepository {
+  /** Holds a queued message until `until` (lease cleared, no attempt spent). False when it is no longer queued. */
+  hold(messageId: string, until: Date): Promise<boolean>;
+  /** Frees the queued messages still held past `now` (due at `now`, hold mark cleared); the count freed. */
+  release(now: Date, which: QuietHoldRelease): Promise<number>;
 }
 
 /** BR-COM-06: the alert marker of a tenant and month (one at most). */
@@ -129,6 +171,10 @@ export interface CommunicationsSettingsTx {
   readonly inbox: CommunicationsInbox;
   readonly outbox: EventOutbox;
   readonly audit: AuditRecorder;
+  /** I7 slice 8 (OQ-325): the stored bypass list. Absent in a composition that binds none: nothing is held. */
+  readonly quietHoursBypass?: QuietHoursBypassReader;
+  /** I7 slice 8 (COM-09): the holds of queued messages. Absent in a composition that binds none: nothing is held. */
+  readonly quietHolds?: QuietHoldRepository;
 }
 
 export interface CommunicationsSettingsUnitOfWork {
@@ -190,4 +236,6 @@ export interface CommunicationsSettingsDeps {
   readonly plans: PlanFactsQuery;
   readonly members: MemberOfUserQuery;
   readonly monitor: CommunicationsMonitor;
+  /** I7 slice 8 (COM-09, Q-12): the flag `com.quiet_hours`. Absent: off (the quiet-hours fields are not offered). */
+  readonly quietHoursFlag?: QuietHoursFlagQuery;
 }

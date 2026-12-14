@@ -17,3 +17,4 @@ export * from './reminder-ports';
 export * from './reminders';
 export * from './announcement-ports';
 export * from './announcements';
+export * from './quiet-hours';
