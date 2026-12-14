@@ -30,3 +30,14 @@ describe('R42 / OQ-400 the notification rule override code', () => {
     expect(httpStatusFor('NOTIFICATION_RULE_OVERRIDDEN')).toBe(409);
   });
 });
+
+/**
+ * I7 slice 7 (COM-04; I7.md "Endpoints"): an announcement whose audience resolves to nobody (after the property's members are
+ * read) cannot be previewed or sent: a business rule violation (422, the default), never a validation error.
+ */
+describe('COM-04 the empty audience code', () => {
+  it('COM-04: AUDIENCE_EMPTY is a documented code answered 422', () => {
+    expect(AppErrorCodes.AUDIENCE_EMPTY).toBe('AUDIENCE_EMPTY');
+    expect(httpStatusFor('AUDIENCE_EMPTY')).toBe(422);
+  });
+});
