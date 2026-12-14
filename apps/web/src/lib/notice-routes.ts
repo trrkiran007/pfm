@@ -13,6 +13,8 @@ export const NOTICE_ROUTES: Readonly<Record<string, (id: string) => string>> = {
   'staff/payments': (id) => `/app/payments/${id}`,
   'staff/bookings': (id) => `/app/bookings/${id}`,
   'staff/invoice-runs': (id) => `/app/billing/runs/${id}`,
+  // R50 B1 (COM-04): the MVP web has no consumer announcement page yet; the link lands on the app home.
+  'me/announcements': () => '/app',
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
