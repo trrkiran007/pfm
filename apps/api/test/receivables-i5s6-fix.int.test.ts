@@ -359,7 +359,8 @@ describe('RCT-08 / OQ-159 / OQ-160 the public verification over HTTP and Postgre
     const linesBefore = logLines.length;
     try {
       expect((await verify({ token })).status).toBe(200);
-      expect((await verify({ token: `${token.slice(0, 43)}B` })).status).toBe(404);
+      // A15 (R50, OQ-431): the tampered last character always differs from the original (a token ending in B was not tampered).
+      expect((await verify({ token: `${token.slice(0, 43)}${token.endsWith('B') ? 'C' : 'B'}` })).status).toBe(404);
     } finally {
       (process.stdout as unknown as { write: unknown }).write = ow;
       (process.stderr as unknown as { write: unknown }).write = ew;

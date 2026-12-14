@@ -8,9 +8,23 @@ import {
   MyAnnouncementSchema,
   MyAnnouncementsResponse,
 } from '@propsquare/contracts';
+import { loadEnv as ctLoadEnv } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildServices as ctBuildServices } from '../src/composition/build';
 import { startHarness, type Harness } from './support/harness';
-import { auditRows, buildWorld, type World } from './support/world';
+import {
+  LINE as CT_LINE,
+  makeProperty as ctMakeProperty,
+  postInvoice as ctPostInvoice,
+} from './support/receivables-s2';
+import { todayIst as ctTodayIst } from './support/receivables-invariants';
+import {
+  auditRows,
+  buildWorld,
+  createProperty as ctCreateProperty,
+  freshToken as ctFreshToken,
+  type World,
+} from './support/world';
 
 /**
  * I7 slice 7 (COM-04, BR-COM-05, OQ-326, OQ-327, OQ-335, OQ-336, OQ-338, BR-ACC-01, NFR-08; I7.md "Endpoints"): the staff
@@ -459,7 +473,10 @@ describe('OQ-326 / API-07 attachments: signed upload and magic-byte confirm', ()
     const res = await upload();
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(AnnouncementAttachmentUploadView.strict().safeParse(res.body).success).toBe(true);
-    expect(res.body.key).toBe(`announcements/${w.alpha.tenantId}/${w.alpha.p1}/${a.id}/${res.body.attachmentId}`);
+    // A15 (R50 M1, OQ-422): the upload goes to the pending key; the confirm copies the checked object to `announcements/...`.
+    expect(res.body.key).toBe(
+      `announcements-pending/${w.alpha.tenantId}/${w.alpha.p1}/${a.id}/${res.body.attachmentId}`,
+    );
     const confirmUrl = (attachmentId: string) => `${one(w.alpha.p1, a.id)}/attachments/${attachmentId}/confirm`;
     const missing = await h.post(confirmUrl(res.body.attachmentId), w.alpha.frontDesk.accessToken, {});
     expect([missing.status, missing.body.error?.code]).toEqual([404, 'NOT_FOUND']);
@@ -649,5 +666,316 @@ describe('ORG-04 the communications module disabled: every announcement endpoint
       expect(res.status).toBe(401);
       expect(ErrorEnvelopeSchema.safeParse(res.body).success).toBe(true);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Contract-test proposals (I7 slice 7, CT). Target: apps/api/test/communications-announcements.int.test.ts (append at the end).
+// Its imports are at the top of the file.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+describe('CT COM-04 / OQ-327 each audience kind resolves exactly the right members through the real published queries', () => {
+  it('COM-04: structure node (with descendants), unit type, occupancy type, member list and whole property, counted by the preview on PostgreSQL', async () => {
+    const tok = w.alpha.admin.accessToken;
+    const P = await ctCreateProperty(h, tok, 'CT Audience Meadows');
+    const ok = async (res: { status: number; body: Record<string, unknown> }, status = 201) => {
+      expect(res.status, JSON.stringify(res.body)).toBe(status);
+      return res.body as { id: string };
+    };
+    await ok(
+      await h.put(`/properties/${P}/structure-levels`, tok, {
+        levels: [
+          { level: 1, name: 'Tower' },
+          { level: 2, name: 'Floor' },
+        ],
+      }),
+      200,
+    );
+    const tower = await ok(await h.post(`/properties/${P}/structure-nodes`, tok, { name: 'Tower Q', parentId: null }));
+    const floor = await ok(
+      await h.post(`/properties/${P}/structure-nodes`, tok, {
+        name: 'Floor Q1',
+        parentId: tower.id,
+        kind: 'residential_floor',
+      }),
+    );
+    const tower2 = await ok(await h.post(`/properties/${P}/structure-nodes`, tok, { name: 'Tower R', parentId: null }));
+    const flat2 = await ok(await h.post(`/properties/${P}/unit-types`, tok, { name: 'CT Flat 2BHK', kind: 'flat' }));
+    const flat3 = await ok(await h.post(`/properties/${P}/unit-types`, tok, { name: 'CT Flat 3BHK', kind: 'flat' }));
+    const unit = async (code: string, unitTypeId: string, structureNodeId: string | null) =>
+      (await ok(await h.post(`/properties/${P}/units`, tok, { code, unitTypeId, structureNodeId }))).id;
+    const uFloor = await unit('Q-101', flat2.id, floor.id); // under Tower Q through Floor Q1 (a descendant)
+    const uTower = await unit('Q-G01', flat3.id, tower.id); // directly under Tower Q
+    const uOther = await unit('R-101', flat2.id, tower2.id); // Tower R
+    const m = async (n: number) => member(tok, P, 40 + n);
+    const [m1, m2, m3, m4, m5] = [await m(1), await m(2), await m(3), await m(4), await m(5)];
+    const occupy = async (unitId: string, memberId: string, type: string) =>
+      ok(
+        await h.post(`/properties/${P}/units/${unitId}/occupancies`, tok, {
+          memberId,
+          type,
+          startDate: '2026-01-01',
+          isPrimary: type === 'owner',
+        }),
+      );
+    await occupy(uFloor, m1, 'owner');
+    await occupy(uTower, m2, 'tenant_occupant');
+    await occupy(uOther, m3, 'owner');
+    await occupy(uOther, m4, 'family');
+    // m5 has no occupancy at all.
+    const recipients = async (audience: Record<string, unknown>) => {
+      const a = await create(tok, P, { audience });
+      const res = await h.post(`${one(P, a.id)}/audience-preview`, tok, {});
+      return res.status === 200 ? (res.body.recipients as number) : `${res.status} ${res.body.error?.code}`;
+    };
+    expect(await recipients({ kind: 'structure_nodes', structureNodeIds: [tower.id] }), 'tower with descendants').toBe(
+      2,
+    );
+    expect(await recipients({ kind: 'structure_nodes', structureNodeIds: [floor.id] }), 'floor only').toBe(1);
+    expect(await recipients({ kind: 'unit_types', unitTypeIds: [flat3.id] }), 'one unit type').toBe(1);
+    expect(await recipients({ kind: 'unit_types', unitTypeIds: [flat2.id] }), 'flat2: m1, m3, m4').toBe(3);
+    expect(await recipients({ kind: 'occupancy_types', occupancyTypes: ['owner'] }), 'owners').toBe(2);
+    expect(await recipients({ kind: 'occupancy_types', occupancyTypes: ['family', 'tenant_occupant'] })).toBe(2);
+    expect(
+      await recipients({ kind: 'members', memberIds: [m1, m5, residentMember, betaMember] }),
+      "another property's and another tenant's members are out",
+    ).toBe(2);
+    expect(await recipients({ kind: 'property' }), 'every member not archived').toBe(5);
+    await h.db.superPool.query(`UPDATE residency.member SET status = 'archived' WHERE id = $1`, [m5]);
+    expect(await recipients({ kind: 'property' }), 'archived never').toBe(4);
+  });
+});
+
+describe('CT OQ-327 / BR-BIL-06 the defaulters audience through the API composition (real Receivables read)', () => {
+  it('OQ-327: the bill-to member of an open invoice due exactly N days ago is a defaulter at N, not at N + 1; paid is never', async () => {
+    const tok = w.alpha.admin.accessToken;
+    const fx = await ctMakeProperty(h, tok, 'CT Defaulters');
+    const debtor = await member(tok, fx.id, 61);
+    const payer = await member(tok, fx.id, 62);
+    const posted = async (memberId: string) => {
+      const res = await ctPostInvoice(h, tok, fx.id, { target: { memberId }, lines: [CT_LINE] });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      return res.body as { id: string; dueDate: string };
+    };
+    const owed = await posted(debtor);
+    const settled = await posted(payer);
+    await h.db.superPool.query(
+      `UPDATE receivables.invoice SET status = 'paid', amount_paid_minor = total_minor WHERE id = $1`,
+      [settled.id],
+    );
+    // The simulated clock moves to 3 property days after the due date (and back afterwards).
+    const DAY = 86_400_000;
+    const shift = Date.parse(`${owed.dueDate}T00:00:00Z`) - Date.parse(`${ctTodayIst(h)}T00:00:00Z`) + 3 * DAY;
+    h.clock.advanceMs(shift);
+    try {
+      expect(ctTodayIst(h)).toBe(
+        new Date(Date.parse(`${owed.dueDate}T00:00:00Z`) + 3 * DAY).toISOString().slice(0, 10),
+      );
+      const later = await ctFreshToken(h, w.alpha.admin);
+      const preview = async (minDaysOverdue: number) => {
+        const a = await create(later, fx.id, { audience: { kind: 'defaulters', minDaysOverdue } });
+        const res = await h.post(`${one(fx.id, a.id)}/audience-preview`, later, {});
+        return res.status === 200 ? res.body.recipients : res.body.error?.code;
+      };
+      expect(await preview(1)).toBe(1);
+      expect(await preview(3), 'due exactly 3 days ago is 3 days overdue').toBe(1);
+      expect(await preview(4)).toBe('AUDIENCE_EMPTY');
+    } finally {
+      h.clock.advanceMs(-shift);
+    }
+  });
+});
+
+describe('CT COM-04 error envelopes of the announcement routes', () => {
+  it('API-01: 400, 401, 403, 404, 409 and 422 answers are the documented envelope with a requestId', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1, {
+      audience: { kind: 'members', memberIds: [residentMember] },
+    });
+    const empty = await create(w.alpha.admin.accessToken, w.alpha.p1, {
+      audience: { kind: 'occupancy_types', occupancyTypes: ['lessee'] },
+    });
+    const answers = [
+      await h.post(list(w.alpha.p1), w.alpha.admin.accessToken, draft({ title: '' })),
+      await h.req('get', list(w.alpha.p1), {}),
+      await h.post(list(w.alpha.p1), w.alpha.auditor.accessToken, draft()),
+      await h.get(one(w.alpha.p1, h.ids.next()), w.alpha.admin.accessToken),
+      await h.patch(one(w.alpha.p1, a.id), w.alpha.admin.accessToken, { version: 99, title: 'Stale' }),
+      await send(w.alpha.p1, empty.id, w.alpha.admin.accessToken, { version: 1 }),
+    ];
+    expect(answers.map((r) => r.status)).toEqual([400, 401, 403, 404, 409, 422]);
+    for (const r of answers) {
+      expect(ErrorEnvelopeSchema.safeParse(r.body).success, JSON.stringify(r.body)).toBe(true);
+      expect(typeof r.body.error.requestId).toBe('string');
+      expect(Array.isArray(r.body.error.details)).toBe(true);
+    }
+    expect(answers[5]!.body.error.code).toBe('AUDIENCE_EMPTY');
+  });
+});
+
+// B04 (OQ-326): the composition refuses a signer that cannot read the stored object back (imports at the top).
+
+describe('CT OQ-326 the API refuses to start without a signer that can inspect stored objects', () => {
+  it('OQ-326: a signer without inspectObject or readPrefix makes buildServices throw (never unchecked files)', async () => {
+    for (const drop of ['inspectObject', 'readPrefix']) {
+      const partial: Record<string, unknown> = {};
+      for (const k of Object.getOwnPropertyNames(Object.getPrototypeOf(h.uploads)))
+        if (k !== 'constructor' && k !== drop)
+          partial[k] = (h.uploads as unknown as Record<string, (...a: unknown[]) => unknown>)[k]!.bind(h.uploads);
+      let built: { pool?: { end(): Promise<void> } } | null = null;
+      try {
+        built = (await ctBuildServices({
+          env: ctLoadEnv({ NODE_ENV: 'test', DATABASE_URL: h.db.url('ps_app'), REDIS_URL: 'redis://127.0.0.1:6399' }),
+          clock: h.clock,
+          uploads: partial as never,
+        })) as never;
+      } catch (e) {
+        expect(String(e), drop).toMatch(/cannot inspect stored objects/);
+        continue;
+      } finally {
+        await built?.pool?.end().catch(() => undefined);
+      }
+      expect.fail(`buildServices started with a signer lacking ${drop}`);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// PROBE F1 (I7 slice 7 CT). Target: apps/api/test/communications-announcements.int.test.ts (append at the end).
+// FAILS on c113a2c4: POST .../send without scheduledAt on a scheduled announcement, at its current version, is 409
+// VERSION_CONFLICT (the use case moves `from: 'draft'` whatever the state), and a reload cannot fix it.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT probe F1 OQ-335 send now on a scheduled announcement (PostgreSQL)', () => {
+  it('OQ-335: at the version just read the answer is a start (200 sending) or 409 INVALID_STATE, never VERSION_CONFLICT', async () => {
+    const tok = w.alpha.admin.accessToken;
+    const a = await create(tok, w.alpha.p1, { audience: { kind: 'members', memberIds: [residentMember] } });
+    const at = new Date(h.clock.now().getTime() + 3_600_000).toISOString();
+    expect((await send(w.alpha.p1, a.id, tok, { version: 1, scheduledAt: at })).status).toBe(200);
+    const read = await h.get(one(w.alpha.p1, a.id), tok);
+    expect(read.body).toMatchObject({ status: 'scheduled', version: 2 });
+    const now = await send(w.alpha.p1, a.id, tok, { version: read.body.version });
+    expect(now.status === 200 ? now.body.status : now.body.error?.code).toMatch(/^(sending|INVALID_STATE)$/);
+    // Adapted (owner ruling R49, OQ-432): send-now on a scheduled announcement is allowed: 200 sending, never INVALID_STATE.
+    expect([now.status, now.body.status, now.body.version], JSON.stringify(now.body)).toEqual([200, 'sending', 3]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 7 fix pass (owner rulings R47, R49, R50; 2026-12-14) through HTTP on PostgreSQL.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe("R49 / OQ-423 own-or-update: composing someone else's announcement needs announcement:update", () => {
+  it("OQ-423: the accountant edits, attaches to and confirms on its own draft; on the admin's draft it is 403 FORBIDDEN", async () => {
+    const acc = w.alpha.accountant.accessToken;
+    const mine = await create(acc, w.alpha.p1);
+    const theirs = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const edit = await h.patch(one(w.alpha.p1, mine.id), acc, { version: 1, title: 'Edited by its author' });
+    expect([edit.status, edit.body.title], JSON.stringify(edit.body)).toEqual([200, 'Edited by its author']);
+    const up = await h.post(`${one(w.alpha.p1, mine.id)}/attachments/upload-url`, acc, {
+      fileName: 'a.png',
+      contentType: 'image/png',
+      sizeBytes: 8,
+    });
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    h.uploads.stored(up.body.key, { contentType: 'image/png', sizeBytes: 8, head: PNG });
+    const ok = await h.post(`${one(w.alpha.p1, mine.id)}/attachments/${up.body.attachmentId}/confirm`, acc, {});
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const refused = [
+      await h.patch(one(w.alpha.p1, theirs.id), acc, { version: 1, title: 'Not mine' }),
+      await h.post(`${one(w.alpha.p1, theirs.id)}/attachments/upload-url`, acc, {
+        fileName: 'a.png',
+        contentType: 'image/png',
+        sizeBytes: 8,
+      }),
+    ];
+    for (const r of refused) expect([r.status, r.body.error?.code], JSON.stringify(r.body)).toEqual([403, 'FORBIDDEN']);
+    const pmUp = await h.post(`${one(w.alpha.p1, theirs.id)}/attachments/upload-url`, w.alpha.pm.accessToken, {
+      fileName: 'b.png',
+      contentType: 'image/png',
+      sizeBytes: 8,
+    });
+    expect(pmUp.status).toBe(200);
+    h.uploads.stored(pmUp.body.key, { contentType: 'image/png', sizeBytes: 8, head: PNG });
+    const foreignConfirm = await h.post(
+      `${one(w.alpha.p1, theirs.id)}/attachments/${pmUp.body.attachmentId}/confirm`,
+      acc,
+      {},
+    );
+    expect([foreignConfirm.status, foreignConfirm.body.error?.code]).toEqual([403, 'FORBIDDEN']);
+  });
+});
+
+describe('R49 / OQ-437 PATCH a scheduled announcement', () => {
+  it('OQ-437: a scheduled one is edited and moved at its version and stays scheduled; a time on a draft is 400', async () => {
+    const tok = w.alpha.admin.accessToken;
+    const a = await create(tok, w.alpha.p1, { audience: { kind: 'members', memberIds: [residentMember] } });
+    const draftTime = await h.patch(one(w.alpha.p1, a.id), tok, {
+      version: 1,
+      scheduledAt: new Date(h.clock.now().getTime() + 3_600_000).toISOString(),
+    });
+    expect([draftTime.status, draftTime.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+    const at = new Date(h.clock.now().getTime() + 3_600_000).toISOString();
+    expect((await send(w.alpha.p1, a.id, tok, { version: 1, scheduledAt: at })).status).toBe(200);
+    const later = new Date(h.clock.now().getTime() + 7_200_000).toISOString();
+    const moved = await h.patch(one(w.alpha.p1, a.id), tok, { version: 2, title: 'Moved', scheduledAt: later });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(AnnouncementSchema.strict().safeParse(moved.body).success, JSON.stringify(moved.body)).toBe(true);
+    expect(moved.body).toMatchObject({ status: 'scheduled', title: 'Moved', scheduledAt: later, version: 3 });
+    const stale = await h.patch(one(w.alpha.p1, a.id), tok, { version: 2, title: 'Stale' });
+    expect([stale.status, stale.body.error?.code]).toEqual([409, 'VERSION_CONFLICT']);
+    const past = await h.patch(one(w.alpha.p1, a.id), tok, {
+      version: 3,
+      scheduledAt: new Date(h.clock.now().getTime() - 60_000).toISOString(),
+    });
+    expect([past.status, past.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+  });
+});
+
+describe('R47 / R50 the view, the time zone and the uploads through HTTP', () => {
+  it('R47: every view carries cancelReason (null unless the system cancelled it)', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    expect(a).toMatchObject({ cancelReason: null });
+    const c = await h.post(`${one(w.alpha.p1, a.id)}/cancel`, w.alpha.admin.accessToken, { version: 1 });
+    expect(c.body).toMatchObject({ status: 'cancelled', cancelReason: null });
+  });
+
+  it('R50 M3: a property whose stored time zone is not a valid zone is 422 PROPERTY_TIMEZONE_INVALID at preview and send', async () => {
+    const tok = w.alpha.admin.accessToken;
+    const P = await ctCreateProperty(h, tok, 'CT Zone Meadows');
+    const m = await member(tok, P, 71);
+    const a = await create(tok, P, { audience: { kind: 'members', memberIds: [m] } });
+    await h.db.superPool.query(`UPDATE tenancy.property SET timezone = 'Mars/Olympus_Mons' WHERE id = $1`, [P]);
+    const preview = await h.post(`${one(P, a.id)}/audience-preview`, tok, {});
+    const sent = await send(P, a.id, tok, { version: 1 });
+    for (const r of [preview, sent]) {
+      expect([r.status, r.body.error?.code], JSON.stringify(r.body)).toEqual([422, 'PROPERTY_TIMEZONE_INVALID']);
+      expect(ErrorEnvelopeSchema.safeParse(r.body).success).toBe(true);
+    }
+    expect((await h.get(one(P, a.id), tok)).body).toMatchObject({ status: 'draft', version: 1 });
+  });
+
+  it('R50 M1 / m5: the confirm copies to the final key and bumps the version; a re-post to the upload key changes nothing; at most 3 wait', async () => {
+    const tok = w.alpha.admin.accessToken;
+    const a = await create(tok, w.alpha.p1);
+    const upload = () =>
+      h.post(`${one(w.alpha.p1, a.id)}/attachments/upload-url`, tok, {
+        fileName: 'map.png',
+        contentType: 'image/png',
+        sizeBytes: 8,
+      });
+    const u = await upload();
+    expect(u.status).toBe(200);
+    h.uploads.stored(u.body.key, { contentType: 'image/png', sizeBytes: 8, head: PNG });
+    const ok = await h.post(`${one(w.alpha.p1, a.id)}/attachments/${u.body.attachmentId}/confirm`, tok, {});
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const finalKey = `announcements/${w.alpha.tenantId}/${w.alpha.p1}/${a.id}/${u.body.attachmentId}`;
+    expect(await h.uploads.inspectObject(finalKey)).toEqual({ contentType: 'image/png', sizeBytes: 8 });
+    // A re-post under the (still signed) upload policy lands on the pending key only: the checked copy is unchanged.
+    h.uploads.stored(u.body.key, { contentType: 'image/png', sizeBytes: 8, head: EXE });
+    expect(Array.from((await h.uploads.readPrefix(finalKey, 8))!)).toEqual(Array.from(PNG));
+    const read = await h.get(one(w.alpha.p1, a.id), tok);
+    expect(read.body.version).toBe(2);
+    expect(read.body.attachments[0].downloadUrl).toContain(finalKey);
+    for (let i = 0; i < 3; i += 1) expect((await upload()).status).toBe(200);
+    const fourth = await upload();
+    expect([fourth.status, fourth.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
   });
 });

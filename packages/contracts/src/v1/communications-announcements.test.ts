@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ANNOUNCEMENT_AUTO_CANCELLED_V1,
   ANNOUNCEMENT_SEND_REQUESTED_V1,
+  AnnouncementAutoCancelledPayloadSchema,
   AnnouncementSendRequestedPayloadSchema,
 } from '../events/communications-announcements';
 import { EVENT_TYPE_RE } from '../events/envelope';
@@ -100,14 +102,17 @@ describe('COM-04 announcement routes', () => {
     expect(codesOf(OP('sendAnnouncement'))[400]).toEqual(
       expect.arrayContaining(['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED']),
     );
+    // A15 (R50 M3): an invalid property time zone is 422 PROPERTY_TIMEZONE_INVALID at send and preview (appended, R12).
     expect(OP('sendAnnouncement').codes).toEqual({
       400: ['VALIDATION_FAILED'],
       403: ['FORBIDDEN', 'MODULE_DISABLED'],
       404: ['NOT_FOUND'],
       409: ['VERSION_CONFLICT', 'INVALID_STATE'],
-      422: ['PLAN_LIMIT_REACHED', 'AUDIENCE_EMPTY', 'PROPERTY_ARCHIVED'],
+      422: ['PLAN_LIMIT_REACHED', 'AUDIENCE_EMPTY', 'PROPERTY_ARCHIVED', 'PROPERTY_TIMEZONE_INVALID'],
     });
-    expect(codesOf(OP('previewAnnouncementAudience'))).toMatchObject({ 422: ['AUDIENCE_EMPTY'] });
+    expect(codesOf(OP('previewAnnouncementAudience'))).toMatchObject({
+      422: ['AUDIENCE_EMPTY', 'PROPERTY_TIMEZONE_INVALID'],
+    });
     expect(codesOf(OP('cancelAnnouncement'))).toMatchObject({ 409: ['VERSION_CONFLICT', 'INVALID_STATE'] });
     expect(codesOf(OP('getMyAnnouncement'))).toMatchObject({ 404: ['NOT_FOUND'] });
     for (const id of OPS) expect(OP(id).requirements, id).toEqual(expect.arrayContaining(['COM-04']));
@@ -223,5 +228,122 @@ describe('COM-04 / ADR-0018 communications.announcement.send-requested.v1 (the f
     expect(AnnouncementSendRequestedPayloadSchema.safeParse({ announcementId: ID }).success).toBe(true);
     for (const bad of [{}, { announcementId: 'GM-1' }, { announcementId: ID, title: 'x' }])
       expect(AnnouncementSendRequestedPayloadSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Contract-test proposals (I7 slice 7, CT). Target: packages/contracts/src/v1/communications-announcements.test.ts (append).
+// Request examples, the upload key shape, and strictness the suite leaves open (mutants listed in mutants.md).
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT COM-04 announcement contract additions', () => {
+  it('COM-04: every request example parses its body schema strictly', () => {
+    expect(UpdateAnnouncementBody.safeParse(OP('updateAnnouncement').examples?.request).success).toBe(true);
+    expect(SendAnnouncementBody.safeParse(OP('sendAnnouncement').examples?.request).success).toBe(true);
+    expect(CancelAnnouncementBody.safeParse(OP('cancelAnnouncement').examples?.request).success).toBe(true);
+    expect(
+      AnnouncementAttachmentUploadBody.safeParse(OP('requestAnnouncementAttachmentUpload').examples?.request).success,
+    ).toBe(true);
+  });
+
+  // Adapted (owner ruling R50 M1, OQ-422): the upload goes to the pending key; the confirm copies it to `announcements/...`.
+  it('OQ-326 / ADR-0008: the upload example key is four UUIDs under announcements-pending/, the attachment id last, never a number', () => {
+    const r = OP('requestAnnouncementAttachmentUpload').examples?.response as {
+      attachmentId: string;
+      key: string;
+      fields: Record<string, string>;
+    };
+    const U = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+    expect(r.key).toMatch(new RegExp(`^announcements-pending/${U}/${U}/${U}/${U}$`));
+    expect(r.key.endsWith(`/${r.attachmentId}`)).toBe(true);
+    expect(r.fields.key).toBe(r.key);
+  });
+
+  it('COM-04: the audience is strict for every kind, and the bounds are the domain bounds', () => {
+    const ok = (audience: unknown) => CreateAnnouncementBody.safeParse({ ...valid, audience }).success;
+    expect(ok({ kind: 'property', extra: 1 })).toBe(false);
+    expect(ok({ kind: 'defaulters', minDaysOverdue: 365 })).toBe(true);
+    expect(ok({ kind: 'defaulters', minDaysOverdue: 366 })).toBe(false);
+    const ids = (n: number) =>
+      Array.from({ length: n }, (_, i) => `0196f3e4-5555-7aaa-8bbb-${String(i).padStart(12, '0')}`);
+    expect(ok({ kind: 'members', memberIds: ids(1000) })).toBe(true);
+    expect(ok({ kind: 'members', memberIds: ids(1001) })).toBe(false);
+    expect(ok({ kind: 'structure_nodes', structureNodeIds: ids(101) })).toBe(false);
+    expect(ok({ kind: 'unit_types', unitTypeIds: ids(51) })).toBe(false);
+    expect(ok({ kind: 'occupancy_types', occupancyTypes: [] })).toBe(false);
+    expect(CreateAnnouncementBody.safeParse({ ...valid, title: 'line\rbreak' }).success).toBe(false);
+  });
+
+  it('API-08: the list queries are strict (an unknown parameter is refused)', () => {
+    expect(AnnouncementListQuery.safeParse({ page: '2' }).success).toBe(false);
+    expect(MyAnnouncementListQuery.safeParse({ offset: '10' }).success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 7 fix pass (owner rulings R47, R49, R50; 2026-12-14): the contract changes.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('R47 / R49 / R50 announcement contract changes', () => {
+  it('R47 / OQ-434: an announcement shows why the system cancelled it (one of three reasons, else null)', () => {
+    const ex = OP('getAnnouncement').examples?.response as Record<string, unknown>;
+    expect(ex.cancelReason).toBeNull();
+    for (const cancelReason of ['plan_limit_reached', 'audience_empty', 'too_late', null])
+      expect(AnnouncementSchema.safeParse({ ...ex, cancelReason }).success, String(cancelReason)).toBe(true);
+    expect(AnnouncementSchema.safeParse({ ...ex, cancelReason: 'cancelled_by_user' }).success).toBe(false);
+    const { cancelReason: _omitted, ...without } = ex;
+    expect(AnnouncementSchema.safeParse(without).success).toBe(false);
+  });
+
+  it('R49 / OQ-437: PATCH may move a scheduled announcement (a future instant, never null) and that alone is a change', () => {
+    expect(UpdateAnnouncementBody.safeParse({ version: 2, scheduledAt: '2026-12-21T04:30:00.000Z' }).success).toBe(
+      true,
+    );
+    for (const bad of [
+      { version: 2, scheduledAt: null },
+      { version: 2, scheduledAt: '21-12-2026' },
+    ])
+      expect(UpdateAnnouncementBody.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    expect(OP('updateAnnouncement').codes).toEqual({
+      400: ['VALIDATION_FAILED'],
+      403: ['FORBIDDEN', 'MODULE_DISABLED'],
+      404: ['NOT_FOUND'],
+      409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+      422: ['PROPERTY_ARCHIVED', 'PLAN_LIMIT_REACHED', 'AUDIENCE_EMPTY', 'PROPERTY_TIMEZONE_INVALID'],
+    });
+    expect(OP('updateAnnouncement').description).toMatch(/scheduled/);
+    expect(OP('updateAnnouncement').requirements).toEqual(expect.arrayContaining(['OQ-437', 'OQ-423']));
+  });
+
+  it('R49 / R50: the send documents send-now on a scheduled announcement, the 5-minute tick and the 24-hour catch-up', () => {
+    const d = OP('sendAnnouncement').description ?? '';
+    expect(d).toMatch(/up to 5 minutes/);
+    expect(d).toMatch(/24 hours/);
+    expect(d).toMatch(/scheduled announcement/);
+    expect(OP('sendAnnouncement').requirements).toEqual(expect.arrayContaining(['OQ-432', 'OQ-435']));
+  });
+
+  it('R50 M1 / OQ-422: the upload documents the pending key, the copy on confirm, the cap of 3 waiting and the 24-hour expiry', () => {
+    const d = OP('requestAnnouncementAttachmentUpload').description ?? '';
+    expect(d).toMatch(/announcements-pending\//);
+    expect(d).toMatch(/at most 3/);
+    expect(d).toMatch(/24 hours/);
+    expect(OP('confirmAnnouncementAttachment').description).toMatch(/cop(y|ies)/);
+    expect(OP('requestAnnouncementAttachmentUpload').requirements).toEqual(expect.arrayContaining(['OQ-422']));
+  });
+});
+
+describe('R47 / ADR-0018 communications.announcement.auto-cancelled.v1 (the author is told)', () => {
+  it('R47: a versioned type; the payload is the announcement id, the reason and the author id (or null), strict', () => {
+    expect(ANNOUNCEMENT_AUTO_CANCELLED_V1).toBe('communications.announcement.auto-cancelled.v1');
+    expect(EVENT_TYPE_RE.test(ANNOUNCEMENT_AUTO_CANCELLED_V1)).toBe(true);
+    const ok = { announcementId: ID, cancelReason: 'too_late', authorUserId: ID };
+    expect(AnnouncementAutoCancelledPayloadSchema.safeParse(ok).success).toBe(true);
+    expect(AnnouncementAutoCancelledPayloadSchema.safeParse({ ...ok, authorUserId: null }).success).toBe(true);
+    for (const bad of [
+      { ...ok, cancelReason: 'cancelled' },
+      { announcementId: ID, cancelReason: 'too_late' },
+      { ...ok, title: 'x' },
+      { ...ok, announcementId: 'GM-1' },
+    ])
+      expect(AnnouncementAutoCancelledPayloadSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
   });
 });
