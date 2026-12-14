@@ -808,6 +808,12 @@ export interface InvoiceRepository {
    * these dates, in one read on the open-invoice due-date index (migrations 0134 and 0136), no row lock. Opening invoices included.
    */
   openDueOn(dueDates: readonly LocalDate[]): Promise<InvoiceRow[]>;
+  /**
+   * I7 slice 7 (COM-04, OQ-327, BR-BIL-06): the distinct bill-to members of the property's open invoices (posted or partially paid,
+   * not deleted) due on or before `cutoff`, ascending by member id after `after`, at most `limit`; no row lock. Optional on the
+   * port so the stores of earlier slices' tests still compile; the published query fails loudly without it (R44 m3 pattern).
+   */
+  overdueBillToMembers?(cutoff: LocalDate, after: string | null, limit: number): Promise<string[]>;
 }
 
 /** One append-only ledger row (BR-MNY-03). `businessDate` is the property-local day of the change, given by the writer. */

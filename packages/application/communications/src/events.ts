@@ -22,6 +22,11 @@ export const CommunicationsEvents = {
    * and a channel code only.
    */
   DuesReminderDue: 'communications.dues-reminder.due.v1',
+  /**
+   * I7 slice 7 (COM-04, I7.md "Announcements"): an announcement started sending (sent now, a scheduled one fired, or a stopped
+   * fan-out resumed); the fan-out's trigger, written with the state change in one transaction. Payload: the announcement id only.
+   */
+  AnnouncementSendRequested: 'communications.announcement.send-requested.v1',
 } as const;
 
 /** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */

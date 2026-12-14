@@ -227,7 +227,7 @@ function txOf(scope: CommunicationsScope): CommunicationsAnnouncementTx {
       confirm: async (id, at) => {
         const x = w.attachments.find((a) => inScope(a) && a.id === id);
         if (!x || x.confirmedAt) return false;
-        x.confirmedAt = at;
+        w.attachments = w.attachments.map((a) => (a === x ? { ...a, confirmedAt: at } : a));
         return true;
       },
     },
@@ -875,6 +875,8 @@ describe('BR-COM-05 / COM-06 audience preview (counts only)', () => {
   it('BR-COM-05: counts per channel after opt-outs, consent and contacts; never a name', async () => {
     const a = await draft();
     w.prefs.set(`member:${MEMBER(1)}`, [{ type: 'announcement', channel: 'email', enabled: false }]);
+    // WhatsApp is opt-in (OQ-330): member 2 chose it and consented; the others keep the default (off).
+    w.prefs.set(`member:${MEMBER(2)}`, [{ type: 'announcement', channel: 'whatsapp', enabled: true }]);
     w.consent.add(MEMBER(2));
     w.members = w.members.map((m) => (m.id === MEMBER(3) ? { ...m, email: null } : m));
     const r = await new AnnouncementService(serviceDeps()).preview(admin, PROPERTY, a.id, meta);
@@ -1092,7 +1094,10 @@ describe('COM-04 / BR-COM-02 / BR-COM-05 the fan-out', () => {
   it('BR-COM-02: a crash between chunks resumes from the last finished chunk with no duplicates', async () => {
     w.members = Array.from({ length: 23 }, (_, i) => member(100 + i));
     const a = await sending({ channels: ['email', 'whatsapp'] });
-    for (const m of w.members) w.consent.add(m.id);
+    for (const m of w.members) {
+      w.consent.add(m.id);
+      w.prefs.set(`member:${m.id}`, [{ type: 'announcement', channel: 'whatsapp', enabled: true }]);
+    }
     w.txSeq = 0;
     // Transactions: 1 read, 2..4 recipients (chunks of 10), 5 resolved, then notify chunks; die at the second notify chunk.
     w.failAtTx = 8;

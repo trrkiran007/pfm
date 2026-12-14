@@ -1,0 +1,1236 @@
+import {
+  abort,
+  abortable,
+  activeTenant,
+  AppErrorCodes,
+  appError,
+  auditBy,
+  guard,
+  idempotentWrite,
+  notFoundLogged,
+  type IdempotentResponse,
+  type Page,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
+import {
+  ANNOUNCEMENT_ATTACHMENTS_MAX,
+  ANNOUNCEMENT_TEMPLATE_KEY,
+  ATTACHMENT_SNIFF_BYTES,
+  DEFAULT_PROPERTY_CHANNELS,
+  announcementMachine,
+  announcementSourceKey,
+  checkStoredAttachment,
+  countAudienceChannels,
+  decideChannels,
+  effectiveTemplates,
+  isExternalChannel,
+  parseAudienceSpec,
+  validateAnnouncementChannels,
+  validateAnnouncementContent,
+  validateAttachmentRequest,
+  validateScheduledAt,
+  type AnnouncementStatus,
+  type AudienceChannelCounts,
+  type AudienceSpec,
+  type ChannelDecision,
+  type ChannelKind,
+  type IntakeSkipReason,
+  type PreferenceEntry,
+} from '@propsquare/domain-communications';
+import {
+  authorize,
+  err,
+  localDateInZone,
+  ok,
+  type Actor,
+  type DomainError,
+  type Permission,
+} from '@propsquare/shared-kernel';
+import type {
+  AnnouncementFanOutDeps,
+  AnnouncementSchedulerDeps,
+  AnnouncementServiceDeps,
+  AudienceDeps,
+  CommunicationsAnnouncementTx,
+  CommunicationsAnnouncementUnitOfWork,
+  ResidencyAudienceFilter,
+  StoredAnnouncement,
+  StoredAttachment,
+} from './announcement-ports';
+import type { AnnouncementTitleQuery, ChannelDecisionRecord, PersonRef } from './delivery-ports';
+import { CommunicationsEvents } from './events';
+import { NoticeDeferred } from './intake';
+import type { PropertyMessagingFacts, R } from './ports';
+
+/**
+ * I7 slice 7 (COM-04, BR-COM-02, BR-COM-05, OQ-326, OQ-327, OQ-335, OQ-336, OQ-338; I7.md "Announcements (COM-04)"): the staff
+ * use cases of announcements, the consumer's /me read, the audience resolution, the fan-out and the scheduled-send tenant job.
+ */
+
+export const ANNOUNCEMENT_CREATE: Permission = 'announcement:create';
+export const ANNOUNCEMENT_READ: Permission = 'announcement:read';
+export const ANNOUNCEMENT_UPDATE: Permission = 'announcement:update';
+export const ANNOUNCEMENT_DELETE: Permission = 'announcement:delete';
+
+/** ADR-0006: the inbox consumer of the fan-out (stable: part of the dedupe key). */
+export const ANNOUNCEMENT_FANOUT_CONSUMER = 'communications.announcement-fanout';
+/** COM-04: recipients written, and notified, per transaction of the fan-out. */
+export const ANNOUNCEMENT_CHUNK_SIZE = 500;
+/** COM-04: a fan-out without progress for this long is resumed by the tenant job (a worker died mid-batch). */
+export const ANNOUNCEMENT_SEND_RESUME_AFTER_MINUTES = 5;
+/** API-07: how long an upload link and a download link stay valid. */
+export const ANNOUNCEMENT_UPLOAD_EXPIRES_SECONDS = 600;
+export const ANNOUNCEMENT_DOWNLOAD_EXPIRES_SECONDS = 300;
+/** COM-04: the most due (or stopped) announcements one tick handles per property; the rest wait for the next tick. */
+export const ANNOUNCEMENT_TICK_LIMIT = 100;
+/** NFR-13 style: a stopped fan-out the tenant job resumed. */
+export const ANNOUNCEMENT_FANOUT_RESUMED = 'announcement_fanout_resumed';
+
+const ENTITY = 'announcement';
+const AUDIENCE_PAGE = 1000;
+const CONTACT_BATCH = 1000;
+const SYSTEM_META: RequestMeta = { requestId: 'communications.worker', ip: null, userAgent: null };
+const systemAudit = { actorUserId: null, actorKind: 'system' as const, meta: SYSTEM_META };
+
+// ---------------------------------------------------------------- views ----------------------------------------------------
+
+export interface AnnouncementAttachmentView {
+  readonly id: string;
+  readonly fileName: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+  /** API-07: a short-lived signed link, on reads of one announcement only; null in lists and write answers. */
+  readonly downloadUrl: string | null;
+}
+
+export interface AnnouncementView {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly title: string;
+  readonly body: string;
+  readonly audience: AudienceSpec;
+  readonly channels: readonly ChannelKind[];
+  readonly status: AnnouncementStatus;
+  readonly scheduledAt: string | null;
+  readonly sendStartedAt: string | null;
+  readonly sentAt: string | null;
+  readonly cancelledAt: string | null;
+  readonly recipientCount: number | null;
+  readonly attachments: readonly AnnouncementAttachmentView[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly version: number;
+}
+
+/** COM-04 /me: what a recipient sees (never the audience, the channels or the counts). */
+export interface MyAnnouncementView {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly title: string;
+  readonly body: string;
+  readonly publishedAt: string | null;
+  readonly attachments: readonly AnnouncementAttachmentView[];
+}
+
+export interface AttachmentUploadView {
+  readonly attachmentId: string;
+  readonly key: string;
+  readonly url: string;
+  readonly fields: Record<string, string>;
+  readonly expiresAt: string;
+  readonly maxBytes: number;
+}
+
+export interface AnnouncementInput {
+  readonly title: string;
+  readonly body: string;
+  readonly audience: unknown;
+  readonly channels: readonly string[];
+}
+
+export interface AnnouncementUpdateInput {
+  readonly version: number;
+  readonly title?: string | undefined;
+  readonly body?: string | undefined;
+  readonly audience?: unknown;
+  readonly channels?: readonly string[] | undefined;
+}
+
+export interface AnnouncementSendInput {
+  readonly version: number;
+  /** Null to send now; an instant in the future (at most 90 days) to schedule. */
+  readonly scheduledAt: Date | null;
+  readonly idempotency: { readonly key: string; readonly requestHash: string };
+}
+
+export interface AnnouncementListQuery {
+  readonly limit: number;
+  readonly cursor?: string | undefined;
+  readonly status?: AnnouncementStatus | undefined;
+}
+
+const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
+
+const attachmentView = (a: StoredAttachment, downloadUrl: string | null = null): AnnouncementAttachmentView => ({
+  id: a.id,
+  fileName: a.fileName,
+  contentType: a.contentType,
+  sizeBytes: a.sizeBytes,
+  downloadUrl,
+});
+
+function announcementView(a: StoredAnnouncement, attachments: readonly AnnouncementAttachmentView[]): AnnouncementView {
+  return {
+    id: a.id,
+    propertyId: a.propertyId,
+    title: a.title,
+    body: a.body,
+    audience: a.audience,
+    channels: a.channels,
+    status: a.status,
+    scheduledAt: iso(a.scheduledAt),
+    sendStartedAt: iso(a.sendStartedAt),
+    sentAt: iso(a.sentAt),
+    cancelledAt: iso(a.cancelledAt),
+    recipientCount: a.recipientCount,
+    attachments,
+    createdAt: a.createdAt.toISOString(),
+    updatedAt: a.updatedAt.toISOString(),
+    version: a.version,
+  };
+}
+
+/** What an audit row keeps of an announcement: never a person (the audience is ids and codes). */
+const auditValue = (a: StoredAnnouncement) => ({
+  title: a.title,
+  audience: a.audience,
+  channels: a.channels,
+  status: a.status,
+  scheduledAt: iso(a.scheduledAt),
+  version: a.version,
+});
+
+const forbidden = (permission: Permission): DomainError =>
+  appError(AppErrorCodes.FORBIDDEN, 'You do not have permission for this action', [{ permission }]);
+const versionConflict = (): DomainError =>
+  appError(AppErrorCodes.VERSION_CONFLICT, 'The announcement was changed by someone else; reload it');
+const invalidState = (from: AnnouncementStatus, to: string): DomainError =>
+  appError(AppErrorCodes.INVALID_STATE, `An announcement cannot move from ${from} to ${to}`, [{ status: from }]);
+const audienceEmpty = (): DomainError =>
+  appError(AppErrorCodes.AUDIENCE_EMPTY, 'The audience of this announcement has no members');
+const planLimit = (): DomainError =>
+  appError(AppErrorCodes.PLAN_LIMIT_REACHED, "The month's notification volume of the plan is used up", [
+    { limit: 'monthlyNotifications' },
+  ]);
+const moduleDisabled = (): DomainError =>
+  appError(AppErrorCodes.MODULE_DISABLED, 'The communications module is not enabled for this property', [
+    { module: 'communications' },
+  ]);
+
+/** `announcements/<tenant>/<property>/<announcement>/<attachment>`: UUIDs only (CLAUDE.md section 7). */
+export const announcementAttachmentKey = (
+  tenantId: string,
+  propertyId: string,
+  announcementId: string,
+  attachmentId: string,
+): string => `announcements/${tenantId}/${propertyId}/${announcementId}/${attachmentId}`;
+
+// ---------------------------------------------------------------- audience ----------------------------------------------------
+
+async function pagedIds(
+  read: (after: string | null) => Promise<{ readonly items: readonly string[]; readonly next: string | null }>,
+): Promise<string[]> {
+  const out: string[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const page = await read(after);
+    out.push(...page.items);
+    if (page.next === null || page.items.length === 0) return out;
+    after = page.next;
+  }
+}
+
+/**
+ * COM-04 / OQ-327: the member ids an audience resolves to now, through the published queries of property-registry, Residency and
+ * Receivables, never inside one of our transactions. De-duplicated and ascending; archived members never; a member of another
+ * property never. A structure node includes its descendants: a unit belongs to it when the node is in the unit's ancestry.
+ * Defaulters are at least `minDaysOverdue` days overdue on the property's day (BR-BIL-06), the bill-to members of those invoices.
+ */
+export async function resolveAudience(
+  d: AudienceDeps,
+  tenantId: string,
+  property: { readonly id: string; readonly timezone: string },
+  spec: AudienceSpec,
+  now: Date,
+): Promise<string[]> {
+  const propertyId = property.id;
+  const members = (filter: ResidencyAudienceFilter) =>
+    pagedIds((after) =>
+      d.audience.members.audienceMemberIds({ tenantId, propertyId, asOf: now, filter, after, limit: AUDIENCE_PAGE }),
+    );
+  const active = async (ids: readonly string[]): Promise<string[]> => {
+    const out: string[] = [];
+    for (let i = 0; i < ids.length; i += AUDIENCE_PAGE)
+      out.push(
+        ...(await d.audience.members.activeMemberIds({
+          tenantId,
+          propertyId,
+          memberIds: ids.slice(i, i + AUDIENCE_PAGE),
+        })),
+      );
+    return out;
+  };
+  let ids: string[];
+  switch (spec.kind) {
+    case 'property':
+      ids = await members({ kind: 'property' });
+      break;
+    case 'structure_nodes':
+    case 'unit_types': {
+      const units = await d.audience.units.getUnitFacts(tenantId, propertyId, null);
+      const wanted = new Set(spec.kind === 'structure_nodes' ? spec.structureNodeIds : spec.unitTypeIds);
+      const unitIds = units
+        .filter((u) =>
+          spec.kind === 'structure_nodes' ? u.ancestry.some((n) => wanted.has(n)) : wanted.has(u.unitTypeId),
+        )
+        .map((u) => u.id);
+      ids = unitIds.length ? await members({ kind: 'units', unitIds }) : [];
+      break;
+    }
+    case 'occupancy_types':
+      ids = await members({ kind: 'occupancy_types', occupancyTypes: spec.occupancyTypes });
+      break;
+    case 'defaulters': {
+      const today = localDateInZone(now, property.timezone);
+      const billTo = await pagedIds((after) =>
+        d.audience.defaulters.defaulterMemberIds({
+          tenantId,
+          propertyId,
+          today,
+          minDaysOverdue: spec.minDaysOverdue,
+          after,
+          limit: AUDIENCE_PAGE,
+        }),
+      );
+      ids = await active(billTo);
+      break;
+    }
+    case 'members':
+      ids = await active(spec.memberIds);
+      break;
+  }
+  return [...new Set(ids)].sort();
+}
+
+// ---------------------------------------------------------------- staff use cases ----------------------------------------------
+
+interface Entered {
+  readonly tenantId: string;
+  readonly property: PropertyMessagingFacts;
+  readonly permission: Permission;
+  readonly target: { tenantId: string; propertyId: string; entityType: string; entityId: string | null };
+}
+
+/**
+ * COM-04 staff use cases (I7.md "Endpoints"). OQ-338: the tenant admin and the property manager create, read, edit, send and
+ * cancel; the accountant and front desk create, read and send (CR); the auditor reads; a consumer's `announcement:read` is the /me
+ * read only, so a staff route needs a staff grant holding the permission. Another tenant's or property's announcement is 404 and
+ * the attempt is logged (BR-ACC-01). Every write is audited.
+ */
+export class AnnouncementService {
+  constructor(private readonly d: AnnouncementServiceDeps) {}
+
+  private async enter(
+    actor: Actor,
+    propertyId: string,
+    permission: Permission,
+    entityId: string | null,
+    meta: RequestMeta,
+    write: boolean,
+  ): R<Entered> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const target = { tenantId: tid.value, propertyId, entityType: ENTITY, entityId };
+    const g = await guard(this.d.denials, actor, permission, target, meta);
+    if (!g.ok) return g;
+    if (!g.value.unrestricted) return err(forbidden(permission));
+    // OQ-338: a consumer's grant reads its own announcements under /me only, never the staff routes.
+    const staff = authorize(
+      { ...actor, grants: actor.grants.filter((x) => x.role !== 'CONSUMER') },
+      permission,
+      target,
+    );
+    if (!staff.ok || !staff.value.unrestricted) return err(forbidden(permission));
+    const [property] = await this.d.properties.facts(tid.value, [propertyId]);
+    if (!property || property.id !== propertyId) return notFoundLogged(this.d.denials, actor, permission, target, meta);
+    if (!(await this.d.modules.isEnabled(tid.value, propertyId))) return err(moduleDisabled());
+    if (write && property.status === 'archived')
+      return err(appError(AppErrorCodes.PROPERTY_ARCHIVED, 'The property is archived'));
+    return ok({ tenantId: tid.value, property, permission, target });
+  }
+
+  private scope(e: Entered, actor: Actor) {
+    return { tenantId: e.tenantId, propertyId: e.property.id, userId: actor.userId };
+  }
+
+  private audit(e: Entered, actor: Actor, meta: RequestMeta) {
+    return { entityType: ENTITY, tenantId: e.tenantId, propertyId: e.property.id, ...auditBy(actor, meta) };
+  }
+
+  private async signed(attachments: readonly StoredAttachment[]): Promise<AnnouncementAttachmentView[]> {
+    return Promise.all(
+      attachments.map(async (a) =>
+        attachmentView(a, await this.d.storage.presignDownload(a.storageKey, ANNOUNCEMENT_DOWNLOAD_EXPIRES_SECONDS)),
+      ),
+    );
+  }
+
+  async create(actor: Actor, propertyId: string, input: AnnouncementInput, meta: RequestMeta): R<AnnouncementView> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_CREATE, null, meta, true);
+    if (!e.ok) return e;
+    const content = validateAnnouncementContent(input);
+    if (!content.ok) return content;
+    const audience = parseAudienceSpec(input.audience);
+    if (!audience.ok) return audience;
+    const channels = validateAnnouncementChannels(input.channels);
+    if (!channels.ok) return channels;
+    return this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+      const saved = await tx.announcements.insert({
+        id: this.d.ids.next(),
+        ...content.value,
+        audience: audience.value,
+        channels: channels.value,
+      });
+      await tx.audit.record({
+        ...this.audit(e.value, actor, meta),
+        action: 'communications.announcement.created',
+        entityId: saved.id,
+        before: null,
+        after: auditValue(saved),
+      });
+      return ok(announcementView(saved, []));
+    });
+  }
+
+  async update(
+    actor: Actor,
+    propertyId: string,
+    id: string,
+    input: AnnouncementUpdateInput,
+    meta: RequestMeta,
+  ): R<AnnouncementView> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_UPDATE, id, meta, true);
+    if (!e.ok) return e;
+    return abortable(() =>
+      this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+        const row = await tx.announcements.get(id, { forUpdate: true });
+        if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+        if (row.status !== 'draft') return err(invalidState(row.status, 'draft'));
+        if (row.version !== input.version) return err(versionConflict());
+        const content = validateAnnouncementContent({ title: input.title ?? row.title, body: input.body ?? row.body });
+        if (!content.ok) return content;
+        const audience = input.audience === undefined ? ok(row.audience) : parseAudienceSpec(input.audience);
+        if (!audience.ok) return audience;
+        const channels =
+          input.channels === undefined ? ok([...row.channels]) : validateAnnouncementChannels(input.channels);
+        if (!channels.ok) return channels;
+        const saved = await tx.announcements.updateContent(
+          id,
+          { ...content.value, audience: audience.value, channels: channels.value },
+          input.version,
+        );
+        if (!saved) return err(versionConflict());
+        await tx.audit.record({
+          ...this.audit(e.value, actor, meta),
+          action: 'communications.announcement.updated',
+          entityId: id,
+          before: auditValue(row),
+          after: auditValue(saved),
+        });
+        const files = (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [];
+        return ok(
+          announcementView(
+            saved,
+            files.map((f) => attachmentView(f)),
+          ),
+        );
+      }),
+    );
+  }
+
+  async get(actor: Actor, propertyId: string, id: string, meta: RequestMeta): R<AnnouncementView> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_READ, id, meta, false);
+    if (!e.ok) return e;
+    const read = await this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+      const row = await tx.announcements.get(id);
+      if (!row) return null;
+      return { row, files: (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [] };
+    });
+    if (!read) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+    return ok(announcementView(read.row, await this.signed(read.files)));
+  }
+
+  async list(
+    actor: Actor,
+    propertyId: string,
+    query: AnnouncementListQuery,
+    meta: RequestMeta,
+  ): R<Page<AnnouncementView>> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_READ, null, meta, false);
+    if (!e.ok) return e;
+    return this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+      const page = await tx.announcements.page({ status: query.status }, { limit: query.limit, cursor: query.cursor });
+      const files = page.items.length
+        ? await tx.announcementAttachments.confirmedOf(page.items.map((a) => a.id))
+        : new Map<string, StoredAttachment[]>();
+      return ok({
+        items: page.items.map((a) =>
+          announcementView(
+            a,
+            (files.get(a.id) ?? []).map((f) => attachmentView(f)),
+          ),
+        ),
+        nextCursor: page.nextCursor,
+      });
+    });
+  }
+
+  /**
+   * BR-COM-05 / COM-06 (I7.md "audience preview"): how many members the audience reaches now and, per channel, how many would get
+   * it after the property's channels, the plan, their preferences, WhatsApp consent and contact points. Counts only, never a
+   * person. An empty audience is 422 AUDIENCE_EMPTY.
+   */
+  async preview(actor: Actor, propertyId: string, id: string, meta: RequestMeta): R<AudienceChannelCounts> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_READ, id, meta, false);
+    if (!e.ok) return e;
+    const { tenantId, property } = e.value;
+    const row = await this.d.uow.run(this.scope(e.value, actor), (tx) => tx.announcements.get(id));
+    if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+    const now = this.d.clock.now();
+    const memberIds = await resolveAudience(this.d, tenantId, property, row.audience, now);
+    if (memberIds.length === 0) return err(audienceEmpty());
+    const plan = await this.d.plans.enabledChannels(tenantId);
+    const contacts = await contactsOf(this.d.directory, tenantId, property.id, memberIds);
+    const decisions = await this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+      const facts = await channelFacts(tx, row.channels, memberIds);
+      return memberIds.map((m) => decideFor(row.channels, property, plan, facts, m, contacts.get(m) ?? null, now));
+    });
+    return ok(countAudienceChannels(decisions));
+  }
+
+  /**
+   * COM-04 / OQ-335 / OQ-336 (`POST .../send` with Idempotency-Key): send now (draft -> sending, with the fan-out's
+   * `communications.announcement.send-requested.v1` in the same transaction) or at `scheduledAt` (draft -> scheduled; the tenant
+   * job fires it). At 100% of the plan's monthly volume the send is 422 PLAN_LIMIT_REACHED (OQ-336; transactional notices are never
+   * blocked). An empty audience is 422 AUDIENCE_EMPTY. The same key replays the first answer; another key once sending started is
+   * 409 INVALID_STATE (the row lock serialises a parallel second send).
+   */
+  async send(
+    actor: Actor,
+    propertyId: string,
+    id: string,
+    input: AnnouncementSendInput,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<AnnouncementView>> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_CREATE, id, meta, true);
+    if (!e.ok) return e;
+    const { tenantId, property } = e.value;
+    const now = this.d.clock.now();
+    if (input.scheduledAt !== null) {
+      const at = validateScheduledAt(input.scheduledAt, now);
+      if (!at.ok) return at;
+    }
+    // Published reads before our transaction (CLAUDE.md section 5); decided under the row lock after the key is claimed.
+    const row = await this.d.uow.run(this.scope(e.value, actor), (tx) => tx.announcements.get(id));
+    if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+    const empty =
+      row.status === 'draft' && (await resolveAudience(this.d, tenantId, property, row.audience, now)).length === 0;
+    const exhausted = row.status === 'draft' && (await this.d.quota.isAnnouncementQuotaExhausted(tenantId, now));
+    const to: AnnouncementStatus = input.scheduledAt === null ? 'sending' : 'scheduled';
+    return abortable(() =>
+      this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+        const claim = {
+          key: input.idempotency.key,
+          requestHash: input.idempotency.requestHash,
+          tenantId,
+          actorId: actor.userId,
+          now,
+        };
+        const response = await idempotentWrite(tx.idempotency, claim, async () => {
+          const current = await tx.announcements.get(id, { forUpdate: true });
+          if (!current) return abort({ code: 'NOT_FOUND', message: 'Not found' });
+          if (!announcementMachine.canTransition(current.status, to)) return abort(invalidState(current.status, to));
+          if (current.version !== input.version) return abort(versionConflict());
+          if (exhausted) return abort(planLimit());
+          if (empty) return abort(audienceEmpty());
+          const saved = await tx.announcements.transition(
+            id,
+            { from: 'draft', to },
+            to === 'sending' ? { sendStartedAt: now } : { scheduledAt: input.scheduledAt },
+            input.version,
+          );
+          if (!saved) return abort(versionConflict());
+          if (to === 'sending') await requestFanOut(tx, saved);
+          await tx.audit.record({
+            ...this.audit(e.value, actor, meta),
+            action:
+              to === 'sending' ? 'communications.announcement.send_requested' : 'communications.announcement.scheduled',
+            entityId: id,
+            before: auditValue(current),
+            after: auditValue(saved),
+          });
+          const files = (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [];
+          return {
+            status: 200,
+            body: announcementView(
+              saved,
+              files.map((f) => attachmentView(f)),
+            ),
+          };
+        });
+        return ok(response);
+      }),
+    );
+  }
+
+  /** OQ-335: a draft or a scheduled announcement is cancelled (version checked); once sending started it cannot be (409). */
+  async cancel(
+    actor: Actor,
+    propertyId: string,
+    id: string,
+    input: { readonly version: number },
+    meta: RequestMeta,
+  ): R<AnnouncementView> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_DELETE, id, meta, true);
+    if (!e.ok) return e;
+    const now = this.d.clock.now();
+    return this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+      const row = await tx.announcements.get(id, { forUpdate: true });
+      if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+      if (!announcementMachine.canTransition(row.status, 'cancelled'))
+        return err(invalidState(row.status, 'cancelled'));
+      if (row.version !== input.version) return err(versionConflict());
+      const saved = await tx.announcements.transition(
+        id,
+        { from: row.status, to: 'cancelled' },
+        { cancelledAt: now },
+        input.version,
+      );
+      if (!saved) return err(versionConflict());
+      await tx.audit.record({
+        ...this.audit(e.value, actor, meta),
+        action: 'communications.announcement.cancelled',
+        entityId: id,
+        before: auditValue(row),
+        after: auditValue(saved),
+      });
+      const files = (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [];
+      return ok(
+        announcementView(
+          saved,
+          files.map((f) => attachmentView(f)),
+        ),
+      );
+    });
+  }
+
+  /**
+   * OQ-326 / API-07: a signed upload link for one file of a draft (PDF, PNG or JPEG, at most 5 MB, at most 3 confirmed files) under
+   * a UUID key. The file counts once confirmed. Composing a draft is part of creating it (OQ-338: `announcement:create`).
+   */
+  async requestAttachmentUpload(
+    actor: Actor,
+    propertyId: string,
+    id: string,
+    input: { readonly contentType: string; readonly sizeBytes: number; readonly fileName: string },
+    meta: RequestMeta,
+  ): R<AttachmentUploadView> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_CREATE, id, meta, true);
+    if (!e.ok) return e;
+    const { tenantId } = e.value;
+    const attachmentId = this.d.ids.next();
+    const key = announcementAttachmentKey(tenantId, propertyId, id, attachmentId);
+    const written = await this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+      const row = await tx.announcements.get(id, { forUpdate: true });
+      if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+      if (row.status !== 'draft') return err(invalidState(row.status, 'draft'));
+      const confirmed = (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [];
+      const checked = validateAttachmentRequest({ ...input, confirmedCount: confirmed.length });
+      if (!checked.ok) return checked;
+      await tx.announcementAttachments.insert({
+        id: attachmentId,
+        announcementId: id,
+        storageKey: key,
+        ...checked.value,
+      });
+      await tx.audit.record({
+        ...this.audit(e.value, actor, meta),
+        action: 'communications.announcement.attachment_requested',
+        entityId: id,
+        before: null,
+        after: { attachmentId, contentType: checked.value.contentType, sizeBytes: checked.value.sizeBytes },
+      });
+      return ok(checked.value);
+    });
+    if (!written.ok) return written;
+    const signed = await this.d.storage.presignUpload({
+      key,
+      contentType: written.value.contentType,
+      maxBytes: written.value.sizeBytes,
+      expiresInSeconds: ANNOUNCEMENT_UPLOAD_EXPIRES_SECONDS,
+    });
+    return ok({ attachmentId, key, ...signed, maxBytes: written.value.sizeBytes });
+  }
+
+  /**
+   * OQ-326 (confirm): the stored object must exist (404 otherwise), carry the declared type, be within the limit, and its leading
+   * bytes must show that type (400 VALIDATION_FAILED, field `file`, otherwise). Confirming twice answers the same file.
+   */
+  async confirmAttachment(
+    actor: Actor,
+    propertyId: string,
+    id: string,
+    attachmentId: string,
+    meta: RequestMeta,
+  ): R<AnnouncementAttachmentView> {
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_CREATE, id, meta, true);
+    if (!e.ok) return e;
+    const target = { ...e.value.target, entityType: 'announcement_attachment', entityId: attachmentId };
+    const read = await this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+      const row = await tx.announcements.get(id);
+      const file = row ? await tx.announcementAttachments.get(attachmentId, id) : null;
+      return row && file ? { row, file } : null;
+    });
+    if (!read) return notFoundLogged(this.d.denials, actor, e.value.permission, target, meta);
+    if (read.file.confirmedAt) return ok(attachmentView(read.file));
+    if (read.row.status !== 'draft') return err(invalidState(read.row.status, 'draft'));
+    const stored = await this.d.storage.inspectObject(read.file.storageKey);
+    const prefix = stored ? await this.d.storage.readPrefix(read.file.storageKey, ATTACHMENT_SNIFF_BYTES) : null;
+    const check = checkStoredAttachment(read.file, stored, prefix);
+    if (check.kind === 'missing')
+      return err({ code: 'NOT_FOUND', message: 'No file was uploaded for this attachment' });
+    if (check.kind === 'invalid')
+      return err(
+        appError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+          { field: 'file', message: `the uploaded file does not match its declared ${check.reason}` },
+        ]),
+      );
+    const now = this.d.clock.now();
+    return this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+      const row = await tx.announcements.get(id, { forUpdate: true });
+      if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, target, meta);
+      if (row.status !== 'draft') return err(invalidState(row.status, 'draft'));
+      const confirmed = (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [];
+      if (confirmed.some((f) => f.id === attachmentId)) return ok(attachmentView(read.file));
+      if (confirmed.length >= ANNOUNCEMENT_ATTACHMENTS_MAX)
+        return err(
+          appError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+            { field: 'attachments', message: `an announcement carries at most ${ANNOUNCEMENT_ATTACHMENTS_MAX} files` },
+          ]),
+        );
+      if (await tx.announcementAttachments.confirm(attachmentId, now))
+        await tx.audit.record({
+          ...this.audit(e.value, actor, meta),
+          action: 'communications.announcement.attachment_confirmed',
+          entityId: id,
+          before: null,
+          after: { attachmentId, contentType: read.file.contentType, sizeBytes: read.file.sizeBytes },
+        });
+      return ok(attachmentView(read.file));
+    });
+  }
+}
+
+/** The fan-out's trigger, in the transaction that moved the announcement to `sending` (or resumed it). */
+async function requestFanOut(tx: CommunicationsAnnouncementTx, a: StoredAnnouncement): Promise<void> {
+  await tx.outbox.append({
+    type: CommunicationsEvents.AnnouncementSendRequested,
+    tenantId: a.tenantId,
+    propertyId: a.propertyId,
+    aggregateId: a.id,
+    payload: { announcementId: a.id },
+  });
+}
+
+// ---------------------------------------------------------------- channel decisions --------------------------------------------
+
+type Contact = { readonly email: string | null; readonly mobile: string | null };
+
+async function contactsOf(
+  directory: AnnouncementServiceDeps['directory'],
+  tenantId: string,
+  propertyId: string,
+  memberIds: readonly string[],
+): Promise<Map<string, Contact>> {
+  const out = new Map<string, Contact>();
+  for (let i = 0; i < memberIds.length; i += CONTACT_BATCH)
+    for (const m of await directory.getMembers(tenantId, propertyId, memberIds.slice(i, i + CONTACT_BATCH)))
+      out.set(m.id, { email: m.email, mobile: m.mobile });
+  return out;
+}
+
+interface ChannelFacts {
+  readonly propertyChannels: readonly string[];
+  readonly prefs: ReadonlyMap<string, readonly PreferenceEntry[]>;
+  readonly consented: ReadonlySet<string>;
+}
+
+/** R25 m1: one preference read and one consent read for the whole chunk, with the property's channels. */
+async function channelFacts(
+  tx: CommunicationsAnnouncementTx,
+  channels: readonly ChannelKind[],
+  memberIds: readonly string[],
+): Promise<ChannelFacts> {
+  const persons: PersonRef[] = memberIds.map((id) => ({ kind: 'member', id }));
+  return {
+    propertyChannels: (await tx.channelSettings.get())?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS,
+    prefs: await tx.preferences.entriesOf(persons),
+    consented: channels.includes('whatsapp') ? await tx.consent.consented(persons, 'whatsapp') : new Set<string>(),
+  };
+}
+
+function decideFor(
+  channels: readonly ChannelKind[],
+  property: PropertyMessagingFacts,
+  plan: readonly string[],
+  facts: ChannelFacts,
+  memberId: string,
+  contact: Contact | null,
+  now: Date,
+): ChannelDecision[] {
+  return decideChannels({
+    type: 'announcement',
+    templateKey: ANNOUNCEMENT_TEMPLATE_KEY,
+    channels,
+    property: { enabledChannels: facts.propertyChannels, notificationTypes: property.notificationTypes },
+    plan: { enabledChannels: plan },
+    preferences: facts.prefs.get(`member:${memberId}`) ?? [],
+    consent: { whatsapp: facts.consented.has(memberId) },
+    contacts: { email: Boolean(contact?.email), whatsapp: Boolean(contact?.mobile) },
+    quietHours: null,
+    now,
+  });
+}
+
+const recordOf = (d: ChannelDecision): ChannelDecisionRecord =>
+  d.outcome === 'skipped'
+    ? { channel: d.channel, outcome: 'skipped', reason: d.reason, heldUntil: null }
+    : d.outcome === 'held'
+      ? { channel: d.channel, outcome: 'held', reason: null, heldUntil: d.heldUntil.toISOString() }
+      : { channel: d.channel, outcome: 'allowed', reason: null, heldUntil: null };
+
+// ---------------------------------------------------------------- the fan-out ----------------------------------------------
+
+export type AnnouncementFanOutOutcome =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'not_sending'; readonly status: AnnouncementStatus }
+  /** Another worker holds the remaining recipients; it finishes, or the tenant job resumes a stopped fan-out. */
+  | { readonly kind: 'in_progress'; readonly notified: number }
+  | { readonly kind: 'sent'; readonly recipients: number; readonly notified: number };
+
+/**
+ * COM-04 / BR-COM-02 (I7.md "Announcements"): the fan-out of one sending announcement, run by the worker on
+ * `communications.announcement.send-requested.v1`. Resumable at every step; a duplicate trigger of a sent announcement does
+ * nothing (the announcement's state is the dedupe; the inbox records the trigger that finished it).
+ *
+ * 1. R15 / OQ-360: before any member's preferences are read, the tenant's backfill marker; absent, the backfill is asked for and the
+ *    fan-out defers (NoticeDeferred, retried), writing nothing.
+ * 2. Recipients are resolved when sending starts, through the published queries between our transactions, and written in chunks
+ *    (`INSERT ... ON CONFLICT DO NOTHING`), then the resolved mark and count (once). A crash before the mark resolves again: the
+ *    rows already written stay, and members who joined meanwhile are added.
+ * 3. Chunk by chunk: the pending recipients are peeked, their contacts read through Residency (no transaction open), then, in one
+ *    transaction, locked `FOR UPDATE SKIP LOCKED`, decided per channel (BR-COM-01, BR-COM-05: an opted-out channel is skipped and
+ *    recorded) and written as intake writes a notice: one notification per member, a queued message per allowed external channel
+ *    with its `message.queued.v1`, an in-app item, all keyed (announcement, member, channel); then marked notified. A crash between
+ *    chunks resumes at the first pending recipient; a chunk is written once.
+ * 4. With nobody pending, `sending` -> `sent` (sentAt), audited as the system.
+ */
+export class AnnouncementFanOut {
+  constructor(private readonly d: AnnouncementFanOutDeps) {}
+
+  async run(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly announcementId: string;
+    readonly eventId: string;
+  }): Promise<AnnouncementFanOutOutcome> {
+    const { tenantId, propertyId, announcementId: id } = input;
+    const scope = { tenantId, propertyId, userId: null };
+    const chunk = this.d.chunkSize ?? ANNOUNCEMENT_CHUNK_SIZE;
+    const row = await this.d.uow.run(scope, (tx) => tx.announcements.get(id));
+    if (!row) return { kind: 'missing' };
+    if (row.status !== 'sending') return { kind: 'not_sending', status: row.status };
+
+    if (!(await this.d.backfill.isDone(tenantId))) {
+      await this.d.backfill.schedule(tenantId);
+      throw new NoticeDeferred('preferences_backfill_pending');
+    }
+    const [property] = await this.d.properties.facts(tenantId, [propertyId]);
+    const now = this.d.clock.now();
+
+    // ---- stage 1: the recipients, resolved when sending starts ----
+    if (!row.recipientsResolvedAt) {
+      const memberIds = property
+        ? await resolveAudience(this.d, tenantId, property, row.audience, row.sendStartedAt ?? now)
+        : [];
+      for (let i = 0; i < memberIds.length; i += chunk) {
+        const part = memberIds.slice(i, i + chunk);
+        await this.d.uow.run(scope, async (tx) => {
+          await tx.announcementRecipients.insertMany(id, part);
+          await tx.announcements.touch(id);
+        });
+      }
+      await this.d.uow.run(scope, async (tx) =>
+        tx.announcements.markRecipientsResolved(id, await tx.announcementRecipients.count(id), now),
+      );
+    }
+
+    // ---- stage 2: the notices, chunk by chunk ----
+    const blocked: IntakeSkipReason | null = !property || property.status === 'archived' ? 'property_archived' : null;
+    const plan = blocked ? [] : await this.d.plans.enabledChannels(tenantId);
+    let notified = 0;
+    for (;;) {
+      const peek = await this.d.uow.run(scope, (tx) => tx.announcementRecipients.pendingPeek(id, chunk));
+      if (peek.length === 0) break;
+      const contacts = blocked
+        ? new Map<string, Contact>()
+        : await contactsOf(this.d.directory, tenantId, propertyId, peek);
+      const done = await this.d.uow.run(scope, async (tx) => {
+        const locked = await tx.announcementRecipients.lockPending(id, peek);
+        if (locked.length === 0) return 0;
+        await this.notify(tx, row, property ?? null, blocked, plan, locked, contacts, now);
+        await tx.announcementRecipients.markNotified(id, locked, now);
+        await tx.announcements.touch(id);
+        return locked.length;
+      });
+      if (done === 0) return { kind: 'in_progress', notified };
+      notified += done;
+    }
+
+    // ---- stage 3: sent ----
+    const finished = await this.d.uow.run(scope, async (tx) => {
+      const current = await tx.announcements.get(id, { forUpdate: true });
+      if (!current || current.status !== 'sending') return current;
+      if (!current.recipientsResolvedAt || (await tx.announcementRecipients.pendingCount(id)) > 0) return null;
+      const saved = await tx.announcements.transition(id, { from: 'sending', to: 'sent' }, { sentAt: now });
+      if (!saved) return null;
+      await tx.audit.record({
+        ...systemAudit,
+        action: 'communications.announcement.sent',
+        entityType: ENTITY,
+        entityId: id,
+        tenantId,
+        propertyId,
+        before: { status: 'sending' },
+        after: { status: 'sent', recipientCount: saved.recipientCount },
+      });
+      if (!(await tx.inbox.seen(ANNOUNCEMENT_FANOUT_CONSUMER, input.eventId)))
+        await tx.inbox.record(ANNOUNCEMENT_FANOUT_CONSUMER, input.eventId, tenantId);
+      return saved;
+    });
+    if (!finished || finished.status !== 'sent') return { kind: 'in_progress', notified };
+    this.d.monitor.count('announcement_sent', { tenantId });
+    return { kind: 'sent', recipients: finished.recipientCount ?? 0, notified };
+  }
+
+  private async notify(
+    tx: CommunicationsAnnouncementTx,
+    a: StoredAnnouncement,
+    property: PropertyMessagingFacts | null,
+    blocked: IntakeSkipReason | null,
+    plan: readonly string[],
+    memberIds: readonly string[],
+    contacts: ReadonlyMap<string, Contact>,
+    now: Date,
+  ): Promise<void> {
+    const sourceEventId = announcementSourceKey(a.id);
+    const data = { announcementId: a.id };
+    const base = {
+      propertyId: a.propertyId,
+      sourceEventId,
+      sourceType: CommunicationsEvents.AnnouncementSendRequested,
+      templateKey: ANNOUNCEMENT_TEMPLATE_KEY,
+      notificationType: 'announcement' as const,
+      unitId: null,
+      data,
+    };
+    if (blocked || !property) {
+      for (const m of memberIds)
+        await tx.notifications.insert({
+          id: this.d.ids.next(),
+          ...base,
+          recipientKey: `member:${m}`,
+          decisions: [{ channel: '*', outcome: 'skipped', reason: blocked ?? 'property_archived', heldUntil: null }],
+        });
+      return;
+    }
+    const facts = await channelFacts(tx, a.channels, memberIds);
+    const inAppRevision = a.channels.includes('in_app') ? await inAppRevisionOf(tx) : null;
+    for (const memberId of memberIds) {
+      const decisions = decideFor(a.channels, property, plan, facts, memberId, contacts.get(memberId) ?? null, now);
+      const notificationId = this.d.ids.next();
+      const inserted = await tx.notifications.insert({
+        id: notificationId,
+        ...base,
+        recipientKey: `member:${memberId}`,
+        decisions: decisions.map(recordOf),
+      });
+      if (!inserted) continue; // BR-COM-02: written by an earlier run.
+      for (const decision of decisions) {
+        if (decision.outcome === 'skipped') continue;
+        const notBefore = decision.outcome === 'held' ? decision.heldUntil : null;
+        if (!isExternalChannel(decision.channel)) {
+          await tx.inApp.insert({
+            id: this.d.ids.next(),
+            notificationId,
+            sourceEventId,
+            propertyId: a.propertyId,
+            recipientKind: 'member',
+            recipientId: memberId,
+            templateKey: ANNOUNCEMENT_TEMPLATE_KEY,
+            notificationType: 'announcement',
+            templateRevisionId: inAppRevision,
+            unitId: null,
+            data,
+          });
+          continue;
+        }
+        const messageId = this.d.ids.next();
+        const added = await tx.messages.insert({
+          id: messageId,
+          notificationId,
+          propertyId: a.propertyId,
+          sourceEventId,
+          recipientKind: 'member',
+          recipientId: memberId,
+          channel: decision.channel as Exclude<ChannelKind, 'in_app'>,
+          templateKey: ANNOUNCEMENT_TEMPLATE_KEY,
+          notificationType: 'announcement',
+          unitId: null,
+          data,
+          notBefore,
+        });
+        if (!added) continue;
+        await tx.messages.appendEvent({
+          id: this.d.ids.next(),
+          messageId,
+          fromStatus: null,
+          toStatus: 'queued',
+          code: null,
+          at: now,
+        });
+        await tx.outbox.append({
+          type: CommunicationsEvents.MessageQueued,
+          tenantId: a.tenantId,
+          propertyId: a.propertyId,
+          aggregateId: messageId,
+          payload: { messageId, channel: decision.channel, notBefore: notBefore ? notBefore.toISOString() : null },
+        });
+      }
+    }
+  }
+}
+
+/** OQ-349: the revision of the property's effective in-app announcement template at its current version (null without one). */
+async function inAppRevisionOf(tx: CommunicationsAnnouncementTx): Promise<string | null> {
+  const rows = await tx.templates.listVisible({ templateKey: ANNOUNCEMENT_TEMPLATE_KEY, channel: 'in_app' });
+  const effective = effectiveTemplates(rows.filter((r) => !r.deletedAt))[0];
+  if (!effective) return null;
+  return (
+    (await tx.revisionTexts.currentOf([{ id: effective.id, version: effective.version }])).get(effective.id) ?? null
+  );
+}
+
+// ---------------------------------------------------------------- the scheduled send ----------------------------------------
+
+/**
+ * COM-04 (I7.md "Announcements": scheduled send) on the worker's 5-minute tenant job (ADR-0006: the parent enumerates the active
+ * tenants on ps_system and fans out; this child runs under the tenant only). Per property, skipped when archived or when its
+ * communications module is disabled (R43 pattern: read with no transaction open; a due one fires once enabled again):
+ *
+ * - each scheduled announcement due at the tick (`scheduled_at <= now`, catch-up included: a worker that was down fires it at the
+ *   next tick) moves scheduled -> sending with the fan-out's event in the same transaction; a cancelled one is never due;
+ * - each announcement still sending without progress for ANNOUNCEMENT_SEND_RESUME_AFTER_MINUTES (a worker died mid-batch) gets its
+ *   event again and its progress mark, so the fan-out resumes once.
+ *
+ * The plan limit is not checked again at the tick (OQ-336 is decided when the send is requested). A failure of one property never
+ * stops the others; the job then throws, so the queue retries it.
+ */
+export class AnnouncementScheduler {
+  constructor(private readonly d: AnnouncementSchedulerDeps) {}
+
+  async runTenant(
+    tenantId: string,
+  ): Promise<{ readonly properties: number; readonly fired: number; readonly resumed: number }> {
+    const properties = await this.d.properties.properties(tenantId);
+    let fired = 0;
+    let resumed = 0;
+    const failures: unknown[] = [];
+    for (const property of properties) {
+      try {
+        if (property.status === 'archived') continue;
+        if (!(await this.d.modules.isEnabled(tenantId, property.id))) continue;
+        const out = await this.runProperty(this.d.uow, tenantId, property.id);
+        fired += out.fired;
+        resumed += out.resumed;
+      } catch (e) {
+        failures.push(e);
+      }
+    }
+    if (failures.length > 0) throw failures[0];
+    return { properties: properties.length, fired, resumed };
+  }
+
+  private async runProperty(
+    uow: CommunicationsAnnouncementUnitOfWork,
+    tenantId: string,
+    propertyId: string,
+  ): Promise<{ fired: number; resumed: number }> {
+    const now = this.d.clock.now();
+    const staleBefore = new Date(now.getTime() - ANNOUNCEMENT_SEND_RESUME_AFTER_MINUTES * 60_000);
+    return uow.run({ tenantId, propertyId, userId: null }, async (tx) => {
+      let fired = 0;
+      let resumed = 0;
+      for (const a of await tx.announcements.staleSending(staleBefore, ANNOUNCEMENT_TICK_LIMIT)) {
+        await tx.announcements.touch(a.id);
+        await requestFanOut(tx, a);
+        resumed += 1;
+        this.d.monitor.count(ANNOUNCEMENT_FANOUT_RESUMED, { tenantId });
+      }
+      for (const a of await tx.announcements.dueScheduled(now, ANNOUNCEMENT_TICK_LIMIT)) {
+        const saved = await tx.announcements.transition(
+          a.id,
+          { from: 'scheduled', to: 'sending' },
+          { sendStartedAt: now },
+        );
+        if (!saved) continue;
+        await requestFanOut(tx, saved);
+        await tx.audit.record({
+          ...systemAudit,
+          action: 'communications.announcement.send_started',
+          entityType: ENTITY,
+          entityId: a.id,
+          tenantId,
+          propertyId,
+          before: { status: 'scheduled', scheduledAt: iso(a.scheduledAt) },
+          after: { status: 'sending', sendStartedAt: now.toISOString() },
+        });
+        fired += 1;
+      }
+      return { fired, resumed };
+    });
+  }
+}
+
+// ---------------------------------------------------------------- /me ----------------------------------------------------------
+
+/**
+ * COM-04 (`GET /me/announcements`, `GET /me/announcements/{announcementId}`): the announcements the caller's member in the active
+ * property is a recipient of (sending or sent), newest first, with signed downloads of the confirmed files on the detail. Another
+ * announcement is 404 and the attempt is logged (BR-ACC-01).
+ */
+export class MyAnnouncementService {
+  constructor(private readonly d: AnnouncementServiceDeps) {}
+
+  private async enter(
+    actor: Actor,
+    entityId: string | null,
+    meta: RequestMeta,
+  ): R<{ tenantId: string; propertyId: string | null; memberId: string | null }> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const propertyId = actor.activePropertyId;
+    if (!propertyId) return ok({ tenantId: tid.value, propertyId: null, memberId: null });
+    const target = { tenantId: tid.value, propertyId, entityType: ENTITY, entityId };
+    const g = await guard(this.d.denials, actor, ANNOUNCEMENT_READ, target, meta);
+    if (!g.ok) return g;
+    if (!(await this.d.modules.isEnabled(tid.value, propertyId))) return err(moduleDisabled());
+    const memberId = await this.d.memberOfUser.memberIdForUser({
+      tenantId: tid.value,
+      propertyId,
+      userId: actor.userId,
+    });
+    return ok({ tenantId: tid.value, propertyId, memberId });
+  }
+
+  async list(
+    actor: Actor,
+    query: { readonly limit: number; readonly cursor?: string | undefined },
+    meta: RequestMeta,
+  ): R<Page<MyAnnouncementView>> {
+    const e = await this.enter(actor, null, meta);
+    if (!e.ok) return e;
+    const { tenantId, propertyId, memberId } = e.value;
+    if (!propertyId || !memberId) return ok({ items: [], nextCursor: null });
+    return this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const page = await tx.announcementRecipients.pageForMembers([memberId], {
+        limit: query.limit,
+        cursor: query.cursor,
+      });
+      const rows = new Map((await tx.announcements.getMany(page.items)).map((a) => [a.id, a] as const));
+      const files = page.items.length
+        ? await tx.announcementAttachments.confirmedOf(page.items)
+        : new Map<string, StoredAttachment[]>();
+      const items = page.items.flatMap((id) => {
+        const a = rows.get(id);
+        return a && (a.status === 'sending' || a.status === 'sent')
+          ? [
+              myView(
+                a,
+                (files.get(id) ?? []).map((f) => attachmentView(f)),
+              ),
+            ]
+          : [];
+      });
+      return ok({ items, nextCursor: page.nextCursor });
+    });
+  }
+
+  async get(actor: Actor, id: string, meta: RequestMeta): R<MyAnnouncementView> {
+    const e = await this.enter(actor, id, meta);
+    if (!e.ok) return e;
+    const { tenantId, propertyId, memberId } = e.value;
+    const read =
+      propertyId && memberId
+        ? await this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
+            if (!(await tx.announcementRecipients.isRecipient(id, [memberId]))) return null;
+            const a = await tx.announcements.get(id);
+            if (!a || (a.status !== 'sending' && a.status !== 'sent')) return null;
+            return { a, files: (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [] };
+          })
+        : null;
+    if (!read)
+      return notFoundLogged(
+        this.d.denials,
+        actor,
+        ANNOUNCEMENT_READ,
+        { tenantId, propertyId, entityType: ENTITY, entityId: id },
+        meta,
+      );
+    const attachments = await Promise.all(
+      read.files.map(async (f) =>
+        attachmentView(f, await this.d.storage.presignDownload(f.storageKey, ANNOUNCEMENT_DOWNLOAD_EXPIRES_SECONDS)),
+      ),
+    );
+    return ok(myView(read.a, attachments));
+  }
+}
+
+const myView = (a: StoredAnnouncement, attachments: readonly AnnouncementAttachmentView[]): MyAnnouncementView => ({
+  id: a.id,
+  propertyId: a.propertyId,
+  title: a.title,
+  body: a.body,
+  publishedAt: iso(a.sendStartedAt),
+  attachments,
+});
+
+/** COM-04: the announcement titles a notice renders, read in our own schema (one transaction per property). */
+export function createAnnouncementTitleQuery(uow: CommunicationsAnnouncementUnitOfWork): AnnouncementTitleQuery {
+  return {
+    async titles(tenantId, propertyId, announcementIds) {
+      if (announcementIds.length === 0) return new Map();
+      return uow.run({ tenantId, propertyId, userId: null }, (tx) => tx.announcements.titles(announcementIds));
+    },
+  };
+}

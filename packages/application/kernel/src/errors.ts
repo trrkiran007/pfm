@@ -91,6 +91,8 @@ export const AppErrorCodes = {
   MESSAGING_WEBHOOK_SIGNATURE_INVALID: 'MESSAGING_WEBHOOK_SIGNATURE_INVALID',
   // I7 slice 6 fix (COM-03, OQ-400, owner ruling R42): a PUT on the platform default once the property has its own rule. 409.
   NOTIFICATION_RULE_OVERRIDDEN: 'NOTIFICATION_RULE_OVERRIDDEN',
+  // I7 slice 7 (COM-04): an announcement whose audience resolves to nobody cannot be previewed or sent. 422 (the default).
+  AUDIENCE_EMPTY: 'AUDIENCE_EMPTY',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 

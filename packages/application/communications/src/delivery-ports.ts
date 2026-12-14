@@ -256,6 +256,15 @@ export interface MemberDirectoryQuery {
   >;
 }
 
+/** I7 slice 7 (COM-04): the titles of announcements of one property (a title is the property's text, never personal data). */
+export interface AnnouncementTitleQuery {
+  titles(
+    tenantId: string,
+    propertyId: string,
+    announcementIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>>;
+}
+
 /** Identity's `StaffNameQueries.displayNames` (staff names for the greeting). */
 export interface StaffNameQuery {
   displayNames(tenantId: string, userIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
@@ -416,6 +425,8 @@ export interface DeliveryDeps {
    * reminder. Required (R44 m3); a dues reminder without an answer fails closed (retried), never sent unchecked.
    */
   readonly invoiceStatus: InvoiceReminderStatusQuery;
+  /** I7 slice 7 (COM-04): the announcement titles a notice renders (`announcement.title`). Absent: the title renders empty. */
+  readonly announcementTitles?: AnnouncementTitleQuery;
 }
 
 /** The API's view of the in-app centre and the delivery log. */
@@ -431,6 +442,8 @@ export interface DeliveryReadDeps {
   readonly staffNames: StaffNameQuery;
   readonly display: NoticeDisplayQuery;
   readonly webBaseUrl: string;
+  /** I7 slice 7 (COM-04): the announcement titles an in-app item renders. Absent: the title renders empty. */
+  readonly announcementTitles?: AnnouncementTitleQuery;
 }
 
 export type { MemberPreferenceSourceQuery };

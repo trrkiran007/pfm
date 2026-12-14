@@ -52,3 +52,10 @@ export {
   type InvoiceReminderState,
   type OpenInvoiceForReminder,
 } from './dues-reminder-query';
+/** I7 slice 7 (COM-04, OQ-327): the defaulters audience of an announcement (member ids only). */
+export {
+  createAnnouncementAudienceQueries,
+  DEFAULTER_AUDIENCE_MAX_PAGE,
+  type DefaulterAudiencePage,
+  type DefaulterAudienceQuery,
+} from './announcement-audience-query';

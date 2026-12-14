@@ -1,6 +1,12 @@
 import { isUuid } from '@propsquare/shared-kernel';
 import type { NoticeData, NoticeFacts } from '@propsquare/domain-communications';
-import type { MemberDirectoryQuery, NoticeDisplayQuery, PersonRef, StaffNameQuery } from './delivery-ports';
+import type {
+  AnnouncementTitleQuery,
+  MemberDirectoryQuery,
+  NoticeDisplayQuery,
+  PersonRef,
+  StaffNameQuery,
+} from './delivery-ports';
 import type { PropertyMessagingFacts, PropertyMessagingFactsQuery, UserContactQuery } from './ports';
 
 /**
@@ -31,6 +37,11 @@ export interface NoticeFactsDeps {
   readonly webBaseUrl: string;
   /** Only dispatch needs contacts; the in-app read passes none. */
   readonly userContacts?: UserContactQuery;
+  /**
+   * I7 slice 7 (COM-04): the titles of the property's announcements (`announcement.title`), read in our own schema in one read
+   * per property. Absent in compositions that bind none: the title renders empty.
+   */
+  readonly announcementTitles?: AnnouncementTitleQuery;
 }
 
 const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
@@ -70,6 +81,7 @@ export async function resolveNotices(
       payments: Map<string, Awaited<ReturnType<NoticeDisplayQuery['payments']>>[number]>;
       bookings: Map<string, Awaited<ReturnType<NoticeDisplayQuery['bookings']>>[number]>;
       units: ReadonlyMap<string, string>;
+      titles: ReadonlyMap<string, string>;
     }
   >();
   for (const propertyId of propertyIds) {
@@ -102,7 +114,12 @@ export async function resolveNotices(
       if (!r.unitId && r.accountMemberId && !members.has(r.accountMemberId)) accountMembers.add(r.accountMemberId);
     if (accountMembers.size)
       for (const m of await d.members.getMembers(tenantId, propertyId, [...accountMembers])) members.set(m.id, m);
-    perProperty.set(propertyId, { members, invoices, receipts, payments, bookings, units });
+    const announcementIds = idsOf(own, 'announcementId');
+    const titles =
+      announcementIds.length && d.announcementTitles
+        ? await d.announcementTitles.titles(tenantId, propertyId, announcementIds)
+        : new Map<string, string>();
+    perProperty.set(propertyId, { members, invoices, receipts, payments, bookings, units, titles });
   }
 
   return subjects.map((s): ResolvedNotice => {
@@ -158,6 +175,9 @@ export async function resolveNotices(
         payment: payment ? { amountMinor: payment.amountMinor, date: payment.date } : null,
         booking: booking
           ? { amenityName: booking.amenityName, startsAt: booking.startsAt, endsAt: booking.endsAt }
+          : null,
+        announcementTitle: isUuid(s.data.announcementId)
+          ? (facts?.titles.get(s.data.announcementId as string) ?? null)
           : null,
       },
     };

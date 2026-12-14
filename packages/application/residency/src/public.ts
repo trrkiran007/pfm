@@ -148,6 +148,36 @@ export interface ResidencyQueries {
   }): Promise<{ readonly memberId: string | null; readonly activeUnitIds: readonly string[] }>;
 }
 
+/**
+ * I7 slice 7 (COM-04, additive): who an announcement reaches in a property. `units` names the units of a structure node's subtree
+ * or of unit types (Communications reads them from property-registry); `occupancy_types` the occupancy types (MEM-02).
+ */
+export type ResidencyAudienceFilter =
+  | { readonly kind: 'property' }
+  | { readonly kind: 'units'; readonly unitIds: readonly string[] }
+  | {
+      readonly kind: 'occupancy_types';
+      readonly occupancyTypes: readonly ('owner' | 'tenant_occupant' | 'family' | 'lessee')[];
+    };
+
+/**
+ * I7 slice 7 (COM-04, additive, a separate interface so the fakes of `ResidencyQueries` stay as they are): the member ids of an
+ * announcement audience. Ids only (never a name or contact), ascending, keyset-paged; archived members never; occupancies active
+ * on the property's day of `asOf`. Read-only and may be stale.
+ */
+export interface ResidencyAudienceQueries {
+  audienceMemberIds(input: {
+    tenantId: string;
+    propertyId: string;
+    asOf: Date;
+    filter: ResidencyAudienceFilter;
+    after: string | null;
+    limit: number;
+  }): Promise<{ readonly items: readonly string[]; readonly next: string | null }>;
+  /** Of these ids, the members of this property that are not archived, ascending (another property's member is absent). */
+  activeMemberIds(input: { tenantId: string; propertyId: string; memberIds: readonly string[] }): Promise<string[]>;
+}
+
 /** Published commands (ADR-0005): idempotent, own transaction, failure reported to the caller. */
 export interface ResidencyCommands {
   /**
