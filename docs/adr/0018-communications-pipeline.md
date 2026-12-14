@@ -404,36 +404,66 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   (`identity.invitation.shared`, never the token). A stale version is 409 and issues nothing.
 
 
-## Addendum E (2026-12-14, I7 slice 6; COM-03, BR-COM-02, BR-COM-03, OQ-323, OQ-337): dues reminders
+## Addendum E (2026-12-14, I7 slice 6; COM-03, BR-COM-02, BR-COM-03, OQ-323, OQ-337, OQ-400, OQ-403 to OQ-409): dues reminders
 
 - **Schedule as data (CLAUDE.md 1.12).** `communications.notification_rule` (migration 0135) holds the BRD schedule as one platform
   default row (tenant and property NULL, id `01936f00-0135-7000-8001-000000000001`): offsets -3, 0, 3, 7 and 15 days, 10:00 in the
   property timezone, channels in_app, email and whatsapp, enabled. A property's own row overrides it. A tenant reads the default
-  and its property's own row; it writes its own rows only (the default changes only by migration). `GET` and
-  `PUT /properties/{propertyId}/notification-rules/{ruleId}` need `invoice:update` (tenant admin, property manager, accountant).
-  A `PUT` on the default stores the property's own rule at version 1 (as a template override, OQ-348); once the property has its
-  own rule, a `PUT` on the default is 409 VERSION_CONFLICT.
+  and its property's own row; it writes its own rows only (the default changes only by migration). The send time is on the
+  scheduler's 5-minute grid, 00:00 to 23:55 (R40 / OQ-405): the domain, the request schema and a check constraint (migration
+  0137) refuse any other minute, since no tick would reach it.
+- **Endpoints (R42 / OQ-400, R43 / OQ-408).** The resource is `notification_rule` (read, update), held by the tenant admin, the
+  property manager and the accountant (code only, as every role grant). `GET /properties/{propertyId}/notification-rules` answers
+  the effective rule of each kind and `defaultId`, cursor-paged with `fields`. `GET` and `PUT .../notification-rules/{ruleId}`
+  read and change one rule. A `PUT` on the default stores the property's own rule at version 1 (as a template override, OQ-348).
+  Once the property has its own rule, a `PUT` on the default is 409 `NOTIFICATION_RULE_OVERRIDDEN` with `details: [{ ruleId }]`
+  naming the override. `POST .../notification-rules/{ruleId}/reset` soft-deletes the own rule at its version (audited) and answers
+  the default, which applies again; the default itself is 409 INVALID_STATE. No outbox event (nothing outside Communications
+  reacts to a rule change) and no Idempotency-Key (not a money or booking write).
 - **Scheduler (ADR-0006).** A tenant job every 5 minutes with no scheduler transaction: the parent enumerates active tenants on
   ps_system and fans out. The tenant child reads the tenant's properties through Tenancy's published `getProperties` on ps_app
-  under that tenant (not on ps_system), and runs each property in its own RLS scope. Per property: read the effective rule and
-  whether today's run exists; skip when disabled, archived, or before the local send time. Then, with no transaction open, read
-  Receivables' `openInvoicesDueOn` for today minus each offset. Then one communications transaction opens the `reminder_run` of
-  (property, local date) (`ON CONFLICT DO NOTHING`; a second replica or tick writes nothing), inserts one `reminder_occurrence`
-  per (invoice, offset) (unique), and writes the event below. A failure rolls the property back, so the next tick runs the date
-  again; the other properties still run and the job then throws (retried).
+  under that tenant (not on ps_system), and runs each property in its own RLS scope. Per property:
+  - Skipped: an archived property; an invalid IANA timezone (OQ-409: counted `invalid_timezone`, the other properties still run);
+    a property whose communications module is disabled (R43 / OQ-403: Tenancy's published gate, read with no transaction open;
+    the due date is recorded `module_disabled` and counted once). Event-driven intake stays ungated by the module, as for every
+    other notice: the gate decides only what the scheduler starts.
+  - One read transaction: the effective rule, the run rows of yesterday and today, and the latest earlier row. A disabled rule
+    records the due date `disabled` (counted once). A recorded skip does not block the date: enabled again the same day, it runs.
+  - R40 / OQ-405, catch-up: the dates to run are today once its local send time is reached, and yesterday when it has no row (a
+    tick after midnight runs the date whose last tick was missed, for example 23:55 with the worker down at that minute). A
+    property that never ran starts with today, so a deployment sends no backlog. Every date after the latest row and before
+    yesterday (at most 30 days back) never ran: it is recorded `missed`, counted and alerted once per property and date
+    (`dues_reminder_run_missed`) and never sent, because a reminder days late misstates the offset.
+  - Per date, with no transaction open: Receivables' `openInvoicesDueOn` for the date minus each offset (one batched read). Then
+    the `reminder_run` of (property, local date) (`ON CONFLICT`: a second replica or tick writes nothing; a recorded skip becomes
+    a run under the row lock). Then the occurrences with their events in transactions of at most 500 (R43 m6), one
+    `reminder_occurrence` per (invoice, offset) (unique). Then a last transaction counts the run's occurrences. A crash between
+    chunks leaves the run unfinished; the first tick at least 5 minutes after it opened resumes it (a younger unfinished run is
+    being written by another replica: already run), and the occurrence key keeps every write once.
+  - A failure of one property never stops the others; the job then throws (retried).
+  - Known limit (R40 m5, OQ-405): an invoice posted after the day's run is not reminded at that day's offsets that are already
+    past (for example posted at 15:00 with an offset-0 reminder at 10:00); its later offsets still apply. No catch-up per invoice.
 - **Request event.** The scheduler writes `communications.dues-reminder.due.v1` (ids, the due date, the offset, a channel code)
   with each occurrence, and Communications' own intake (consumer `communications.dues-reminder`) turns it into the
   `receivables.dues.reminder` notice to the bill-to member, as the plan-limit event does (Addendum A). It never writes a
   `communications.notification.requested.v1`: requests come from producing contexts, and that type stays refused. When the rule
   names every MVP channel there is one event with channel null, keyed `dues-reminder:<invoice id>:<offset>`. Otherwise there is
-  one event per named channel, keyed `<key>:<channel>`. The key is the message's `source_event_id` (BR-COM-02), stored on the
-  occurrence as its message link.
-- **Send-time re-check (BR-COM-03).** Dispatch reads Receivables' `InvoiceReminderStatus.forInvoices` after the claim, with no
-  transaction open. Paid or cancelled: the message moves `queued -> cancelled` (`invoice_settled`) with no provider call. Posted
-  or partially paid: it is sent. No answer, or no query bound: transient failure `invoice_unavailable` (retried, then failed
-  under BR-COM-04), never sent unchecked. No escalation (OQ-323).
+  one event per named channel, keyed `<key>:<channel>`. The occurrence id (the event's aggregate) is a random UUID v7; the source
+  key is the deterministic part: it is unique per tenant on the occurrence and becomes the message's `source_event_id`
+  (BR-COM-02). Receivables publishes ids and the due date only (no account id, no amount; R44 m4).
+- **BR-COM-03 at intake (R41 / OQ-406).** Intake reads Receivables' `InvoiceReminderStatus.forInvoices` before its transaction.
+  Paid or cancelled: no channel is reminded, in-app included; the notification records `invoice_settled` and the inbox closes.
+  No answer or a failing read: the intake fails retryably (counted `invoice_status_unavailable`, stage intake), writing nothing.
+- **Send-time re-checks.** Dispatch reads `forInvoices` after the claim, with no transaction open. Paid or cancelled: the
+  message moves `queued -> cancelled` (`invoice_settled`) with no provider call. Posted or partially paid: it is sent. No answer
+  or a failing read: transient failure `invoice_unavailable` (counted, stage dispatch; retried, then failed under BR-COM-04),
+  never sent unchecked; the status query is a required dependency (R44 m3). In the claim transaction, under the message's own
+  property scope, dispatch also re-reads the effective rule (R43 / OQ-407): a disabled rule, or one that no longer names the
+  message's offset, cancels the queued or held message (`rule_disabled`). An in-app item already written stays (it is never
+  withdrawn). No escalation (OQ-323).
 - **Receivables index.** Migration 0134 adds the partial index on open invoices by tenant, property and due date. Opening
   invoices are included (OQ-337). Migration 0136 re-creates it with `number IS NOT NULL` added to the predicate. 0134's
   predicate equalled 0106's, so the planner could answer the BR-BKG-06 account standing read from it. Every open invoice has
-  its number (0031 `invoice_number_iff_posted`), so no invoice is left out; the reminder read names the predicate. This is a
-  presence test, never a lookup by number (ADR-0008).
+  its number (0031 `invoice_number_iff_posted`, asserted by a test), so no invoice is left out; the reminder read names the
+  predicate. This is a presence test, never a lookup by number (ADR-0008). The planner tests of both reads require no Seq Scan
+  after ANALYZE rather than a named index (OQ-404).
