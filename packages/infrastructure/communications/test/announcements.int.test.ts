@@ -379,6 +379,8 @@ describe('COM-04 the use cases on PostgreSQL', () => {
   });
 
   it('BR-COM-02 / ADR-0007 @concurrency: a parallel second send with the same key is a replay; with another key 409', async () => {
+    // Its own audience: test:concurrency runs this test alone (-t @concurrency), without the members the others add.
+    addMembers(1);
     const a = await draft();
     const [x, y] = await Promise.all([sendNow(a.id, 1, 'pg-par-key-00001'), sendNow(a.id, 1, 'pg-par-key-00001')]);
     expect([x.ok && x.value.replayed, y.ok && y.value.replayed].sort()).toEqual([false, true]);
