@@ -10,6 +10,7 @@ import {
   NOTIFICATION_RULE_UPDATE,
   NotificationRuleService,
   REMINDER_RUN_CHUNK_SIZE,
+  REMINDER_RUN_RESUME_AFTER_MINUTES,
   effectiveRule,
   type CommunicationsReminderTx,
   type CommunicationsScope,
@@ -165,7 +166,13 @@ function txOf(scope: CommunicationsScope): CommunicationsReminderTx {
       states: async (dates: readonly string[]) =>
         w.runs
           .filter((r) => r.tenantId === tenantId && r.propertyId === propertyId && dates.includes(r.localDate))
-          .map((r) => ({ id: r.id, localDate: r.localDate, outcome: r.outcome, finished: r.occurrences !== null })),
+          .map((r) => ({
+            id: r.id,
+            localDate: r.localDate,
+            outcome: r.outcome,
+            finished: r.occurrences !== null,
+            openedAt: r.openedAt,
+          })),
       latestBefore: async (date: string) =>
         w.runs
           .filter((r) => r.tenantId === tenantId && r.propertyId === propertyId && r.localDate < date)
@@ -1143,6 +1150,28 @@ describe('R43 m6 a large run in bounded transactions, resumable', () => {
     expect(w.runs[0]).toMatchObject({ occurrences: 5 });
     w.now = new Date('2027-01-31T04:40:00.000Z');
     expect(await s.runProperty(TENANT, property())).toEqual({ kind: 'already_run', localDate: '2027-01-31' });
+  });
+});
+
+describe('R43 m6 a run in progress on another replica is not resumed', () => {
+  it('R43 m6: an unfinished run opened less than REMINDER_RUN_RESUME_AFTER_MINUTES ago belongs to a scheduler still writing it: already_run, nothing written', async () => {
+    expect(REMINDER_RUN_RESUME_AFTER_MINUTES).toBe(5);
+    w.runs.push(
+      ranOn('2027-01-30'),
+      ranOn('2027-01-31', { occurrences: null, openedAt: new Date('2027-01-31T04:30:00.000Z') }),
+    );
+    w.invoices = [open(2)];
+    w.now = new Date('2027-01-31T04:34:59.000Z');
+    const s = new DuesReminderScheduler(schedulerDeps());
+    expect(await s.runProperty(TENANT, property())).toEqual({ kind: 'already_run', localDate: '2027-01-31' });
+    expect(w.occurrences).toHaveLength(0);
+    expect(w.duesReads).toHaveLength(0);
+    w.now = new Date('2027-01-31T04:35:00.000Z');
+    expect(await s.runProperty(TENANT, property())).toMatchObject({
+      kind: 'run',
+      localDate: '2027-01-31',
+      occurrences: 1,
+    });
   });
 });
 
