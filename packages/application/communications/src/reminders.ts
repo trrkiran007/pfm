@@ -73,6 +73,13 @@ export type ReminderPropertyOutcome = ReminderRunOutcome & {
 /** R43 m6: occurrences (with their events) written per transaction of a run. */
 export const REMINDER_RUN_CHUNK_SIZE = 500;
 
+/**
+ * R43 m6: an unfinished run is resumed only once it is at least this old (the next 5-minute tick): a younger one is being written
+ * by another replica on this tick (already_run). A run still writing past it is resumed alongside; the occurrence key keeps every
+ * write once.
+ */
+export const REMINDER_RUN_RESUME_AFTER_MINUTES = 5;
+
 /** NFR-13 style (R40 / OQ-405): a local date older than yesterday whose run never happened (alerted once per property and date). */
 export const DUES_REMINDER_RUN_MISSED = 'dues_reminder_run_missed';
 
@@ -217,6 +224,8 @@ export class DuesReminderScheduler {
     now: Date,
   ): Promise<ReminderRunOutcome> {
     const resume = state?.outcome === 'run' && !state.finished;
+    if (resume && now.getTime() - state.openedAt.getTime() < REMINDER_RUN_RESUME_AFTER_MINUTES * 60_000)
+      return { kind: 'already_run', localDate };
     if (state && !resume && state.outcome !== 'disabled' && state.outcome !== 'module_disabled')
       return { kind: 'already_run', localDate };
     const pairs = reminderDueDates(localDate, rule.offsetsDays);

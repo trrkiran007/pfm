@@ -59,6 +59,8 @@ export interface ReminderRunState {
   readonly outcome: ReminderRunRecordOutcome;
   /** A run whose occurrences were counted (`occurrences` set); a recorded skip or missed date is finished too. */
   readonly finished: boolean;
+  /** When the row was opened (or turned into a run): an unfinished run younger than the resume delay is still being written. */
+  readonly openedAt: Date;
 }
 
 export interface ReminderRunRow {
