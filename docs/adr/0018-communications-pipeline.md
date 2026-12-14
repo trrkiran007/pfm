@@ -467,3 +467,88 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   its number (0031 `invoice_number_iff_posted`, asserted by a test), so no invoice is left out; the reminder read names the
   predicate. This is a presence test, never a lookup by number (ADR-0008). The planner tests of both reads require no Seq Scan
   after ANALYZE rather than a named index (OQ-404).
+
+## Addendum F (2026-12-14, I7 slice 7; COM-04, BR-COM-02, BR-COM-05, OQ-326, OQ-327, OQ-335, OQ-336, OQ-338): announcements
+
+- **Data (migration 0138).** `communications.announcement` holds the title (one line, at most 150), the body (at most 5,000), the
+  audience (JSON, exactly one kind), the channels, the state and its instants, and the resolved recipient count.
+  `announcement_attachment` holds a UUID storage key, the file name, the type, the size and the confirmation.
+  `announcement_recipient` holds one row per announcement and member (unique), with the time it was notified. RLS is enabled
+  and forced on all three, with the tenant policy and a RESTRICTIVE property policy (the slice 6 M04 lesson). `ps_app` has no
+  DELETE; `ps_readonly` and `ps_system` have no access. Check constraints repeat the domain's limits and tie each state to its
+  instant (scheduled has `scheduled_at`, sending and sent have `send_started_at`, sent has `sent_at` and the count).
+- **Machine (OQ-335, CLAUDE.md section 12).** `draft -> scheduled | sending | cancelled`, `scheduled -> sending | cancelled`,
+  `sending -> sent`. Once sending started an announcement cannot be cancelled. So dispatch has no announcement re-check at send
+  time: no queued announcement message can belong to an announcement that is no longer `sending` or `sent`. Dispatch keeps its
+  general re-checks.
+- **Permissions (OQ-338).** The resource is `announcement`. Tenant admin and property manager: create, read, update and delete.
+  Accountant and front desk: create and read. Auditor: read. Consumer: read, which means `/me/announcements` only. The staff
+  routes need a staff grant (a consumer-only grant is 403 even with read). Compose, preview, send, upload and confirm need
+  create (the I7.md table: the preview is announcement C). Edit needs update. Cancel needs delete. Another tenant's or another
+  property's announcement is 404, and the denial is logged.
+- **Endpoints (appended last, R12).** Create, list (cursor, `status`, `fields`), get (with signed downloads), PATCH (`version`),
+  `audience-preview` (counts per channel only), `send` (Idempotency-Key; now, or `scheduledAt` at most 90 days ahead), `cancel`
+  (`version`), `attachments/upload-url` and `attachments/{attachmentId}/confirm`. Also `GET /me/announcements` and
+  `GET /me/announcements/{announcementId}`: only announcements the caller's member is a recipient of, once sending started; any
+  other is 404, logged.
+- **Send (OQ-336, ADR-0007).** The row is read in a first transaction. The audience is resolved, and the quota read (Usage's
+  published `isAnnouncementQuotaExhausted`), with no transaction open. Then, under the row lock inside `idempotentWrite`, the
+  refusals are checked in this order: an illegal transition (409 INVALID_STATE), a stale version (409 VERSION_CONFLICT), the
+  plan at or above 100% (422 PLAN_LIMIT_REACHED), an empty audience (422 AUDIENCE_EMPTY). Send now moves `draft -> sending` and
+  writes `communications.announcement.send-requested.v1` (the announcement id only) in the same transaction. Scheduling moves
+  `draft -> scheduled` and writes no event. The same key replays the first answer. A parallel second send waits on the row
+  lock, then is a replay (same key) or 409 INVALID_STATE (another key). The plan is checked at the request only, not when a
+  scheduled announcement fires.
+- **Audience (OQ-327, CLAUDE.md section 5).** Resolved when sending starts, as of `send_started_at`, through published queries
+  read between Communications' transactions:
+  - Property-registry's `getUnitFacts` gives unit types and structure ancestry, so a structure node includes its descendants.
+  - Residency's `ResidencyAudienceQueries` gives, keyset-paged:
+    - the property's non-archived members;
+    - the occupants of units on the property day;
+    - the occupants of the chosen occupancy types;
+    - the subset of a member list that belongs to the property and is not archived.
+  - Receivables' `DefaulterAudienceQuery` gives the distinct bill-to members of the property's open, numbered invoices due on
+    or before the property day minus the minimum days (default 1, BR-BIL-06). This is one unlocked statement on the open-invoice
+    index of 0136. The result is then filtered to the property's non-archived members.
+  - Suspended and invited members are included; archived members are excluded.
+- **Fan-out (BR-COM-02, BR-COM-05).** The trigger's consumer `communications.announcement-fanout` runs these stages, each
+  resumable:
+  1. The preference backfill gate defers the fan-out as it defers intake (Addendum B).
+  2. Recipients are written in chunks of 500 (`ON CONFLICT DO NOTHING`), then the resolved mark and the count are set once. A
+     crash before the mark resolves the audience again: rows already written stay, and members who joined meanwhile are added.
+  3. Chunk by chunk:
+     - The pending recipients are peeked, and their contacts are read through Residency with no transaction open.
+     - In one transaction, the pending recipients are locked with `FOR UPDATE SKIP LOCKED`.
+     - Each channel is decided as intake decides it: preferences (an opt-out is skipped and recorded), WhatsApp consent,
+       contacts and quiet hours.
+     - The notice is written as intake writes it, keyed (announcement, member, channel) with the template
+       `communications.announcement` and the type `announcement`. Each member gets one notification, an in-app item, and a
+       queued message with its `message.queued.v1` for each allowed external channel.
+     - The recipients are marked notified.
+
+     A second worker skips locked rows; a crashed chunk rolls back whole.
+  4. With nobody pending, `sending -> sent`, audited as the system, and the trigger is recorded in the inbox.
+
+  On an archived property, every notice is recorded skipped (`property_archived`). In-app shows the announcement with signed
+  attachment downloads. Email and WhatsApp carry the deep link `me/announcements/<announcement UUID>`, never the file
+  (OQ-326). The WhatsApp mapping has no link variable.
+- **Scheduler (ADR-0006, Addendum E pattern).** `communications.announcements` is a tenant job every 5 minutes with no scheduler
+  transaction. The parent enumerates tenants on ps_system. The child reads its properties through Tenancy on ps_app and runs
+  each property in its own RLS scope.
+  - Skipped: archived properties, and properties whose communications module is off (Tenancy's gate, read with no transaction
+    open).
+  - Every `scheduled` announcement whose time has come fires at the first tick at or after it. Catch-up has no age limit: a
+    late announcement is still news, unlike a dues reminder whose offset would be misstated. Firing moves it
+    `scheduled -> sending` with the trigger and a system audit.
+  - An announcement still `sending` with no progress for 5 minutes has its trigger re-emitted (a worker died, or its event was
+    lost).
+  - A failure of one property never stops the others; the job then throws (retried).
+- **Attachments (OQ-326, API-07).**
+  - Upload: a presigned POST valid 600 s under `announcements/<tenant>/<property>/<announcement>/<attachment>` (UUIDs only),
+    for a draft only.
+  - Confirm: the stored object's type and size are read (HEAD), and only its first 8 bytes are fetched (a ranged GET). The
+    domain checks the magic bytes: PDF, PNG or JPEG, at most 5 MB. A missing object is 404, unlogged: the attachment is the
+    caller's own. A mismatch is 400 VALIDATION_FAILED, field `file`. Confirming twice answers the same file.
+  - At most three confirmed files per announcement. Unconfirmed requests do not count.
+  - Downloads are signed for 300 s, on single reads only.
+  - The platform signer gains `readPrefix`. The API refuses to start with a signer that cannot inspect stored objects.
