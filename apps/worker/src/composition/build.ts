@@ -570,6 +570,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       },
       dues: { openInvoicesDueOn: (t, p, d) => dues.openInvoicesDueOn(t, p, d) },
       monitor: settings.monitor,
+      // R43 / OQ-403: a property whose communications module is disabled is skipped (Tenancy's published gate).
+      modules: { isEnabled: (t, p) => tenancy.isModuleEnabled(t, p, 'communications') },
     }),
   };
 }
