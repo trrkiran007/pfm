@@ -33,6 +33,13 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Callbacks that arrive before their message is known are matched later or alerted after a grace period, and purged after 30 days (unmatched) or 90 days (processed) (NFR-13, OQ-381).
 - Ops alert when a tenant's notices wait on the preference backfill for more than 30 minutes (OQ-371).
 
+### Added (I7 slice 7: announcements)
+- Staff can write announcements, preview who they reach, and send them now or schedule them up to 90 days ahead, by in-app, email and WhatsApp (COM-04, OQ-416).
+- An announcement reaches a whole property, chosen towers or blocks, unit types, occupancy types, members with overdue dues, or a chosen list (COM-04, OQ-415, OQ-419).
+- Residents see the announcements addressed to them, with attachments up to 3 files of 5 MB (COM-04, OQ-422).
+- A scheduled announcement that runs past the plan limit, has nobody left to reach, or is more than 24 hours late is cancelled, and its author is told (COM-04, OQ-417).
+- Announcements respect each resident's channel choices; WhatsApp is used once its template is approved (BR-COM-05, OQ-421).
+
 ### Added (I7 slice 6: dues reminders)
 - Dues reminders go out on the BRD schedule (3 days before, on, and 3, 7 and 15 days after the due date) at each property's send time, by in-app, email and WhatsApp (COM-03).
 - Staff can view a property's reminder schedule, set its own, and reset it to the default (COM-03, OQ-400).
