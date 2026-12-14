@@ -106,3 +106,68 @@ describe('OQ-326 readPrefix: the leading bytes of a stored object', () => {
     expect(Array.from((await f.readPrefix(KEY, 5))!)).toEqual([0x25, 0x50, 0x44, 0x46, 0x2d]);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Contract-test proposal (I7 slice 7, CT). Target: packages/infrastructure/platform/src/s3/s3-upload-signer.test.ts (append).
+// F02: a store that ignores the Range header (some S3-compatible stores answer 200 with the whole object) still yields only
+// the asked number of leading bytes.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT OQ-326 readPrefix never answers more than asked', () => {
+  it('OQ-326: a store ignoring Range answers the whole object; readPrefix still returns the first n bytes only', async () => {
+    const signer = new S3PostUploadSigner(base);
+    const whole = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x25, 0xe2, 0xe3]);
+    (signer as unknown as { s3: { send: () => Promise<unknown> } }).s3.send = async () => ({
+      Body: { transformToByteArray: async () => whole },
+    });
+    const head = await signer.readPrefix(KEY, 5);
+    expect(Array.from(head!)).toEqual([0x25, 0x50, 0x44, 0x46, 0x2d]);
+  });
+});
+
+/**
+ * I7 slice 7 fix pass (R50 M1, OQ-422): the confirm step copies the checked upload from its pending key to the final key
+ * (CopyObject, server side) and removes the pending object; downloads only ever sign the final key.
+ */
+describe('R50 M1 copyObject and deleteObject', () => {
+  const FINAL = KEY.replace('/instruments/', '/final/');
+
+  it('R50 M1: the platform signer copies within the bucket (CopyObject, with the configured encryption) and deletes by key', async () => {
+    const signer = new S3PostUploadSigner({ ...base, serverSideEncryption: 'AES256' });
+    const sent: { name: string; input: Record<string, string> }[] = [];
+    (
+      signer as unknown as {
+        s3: { send: (c: { constructor: { name: string }; input: Record<string, string> }) => Promise<unknown> };
+      }
+    ).s3.send = async (c) => {
+      sent.push({ name: c.constructor.name, input: c.input });
+      return {};
+    };
+    await signer.copyObject(KEY, FINAL);
+    await signer.deleteObject(KEY);
+    expect(sent).toEqual([
+      {
+        name: 'CopyObjectCommand',
+        input: {
+          Bucket: 'propsquare-test',
+          CopySource: `propsquare-test/${KEY}`,
+          Key: FINAL,
+          ServerSideEncryption: 'AES256',
+        },
+      },
+      { name: 'DeleteObjectCommand', input: { Bucket: 'propsquare-test', Key: KEY } },
+    ]);
+  });
+
+  it('R50 M1: the fake copies what is stored (a later store under the source changes nothing at the copy); a missing source throws', async () => {
+    const f = new FakeUploadSigner();
+    await expect(f.copyObject(KEY, FINAL)).rejects.toThrow('NoSuchKey');
+    f.stored(KEY, { contentType: 'image/png', sizeBytes: 10, head: Uint8Array.from([0x89, 0x50]) });
+    await f.copyObject(KEY, FINAL);
+    f.stored(KEY, { contentType: 'image/png', sizeBytes: 10, head: Uint8Array.from([0x4d, 0x5a]) });
+    expect(Array.from((await f.readPrefix(FINAL, 2))!)).toEqual([0x89, 0x50]);
+    await f.deleteObject(KEY);
+    await f.deleteObject(KEY);
+    expect(await f.inspectObject(KEY)).toBeNull();
+    expect(await f.inspectObject(FINAL)).toEqual({ contentType: 'image/png', sizeBytes: 10 });
+  });
+});

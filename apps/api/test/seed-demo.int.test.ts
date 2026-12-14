@@ -258,7 +258,8 @@ describe('COM-05 / COM-15 demo seed: platform templates (I7 slice 1)', () => {
     const before = await count();
     expect(before?.t).toBe(NOTICE_CATALOGUE.filter((e) => !e.secret).reduce((n, e) => n + e.channels.length, 0));
     // A15 (R32 / OQ-388, migration 0132): the four receipt keys add a pending `_v2` mapping beside their v1.
-    expect(before?.m).toBe(NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp')).length + 4);
+    // A15 (R46, migration 0141): the announcement adds its pending `_v2` (the link).
+    expect(before?.m).toBe(NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp')).length + 5);
     expect(before?.unapproved).toBeGreaterThan(0);
     await seedPlatformTemplates(h.built.pool, { ids: h.ids, clock: h.clock });
     expect(await count()).toEqual(before);

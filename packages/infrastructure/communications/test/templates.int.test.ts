@@ -46,8 +46,11 @@ const TEXT_DEFAULTS = NOTICE_CATALOGUE.filter((e) => !e.secret).flatMap((e) =>
   e.channels.filter((c) => c !== 'whatsapp'),
 ).length;
 const WA_DEFAULTS = NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp')).length;
-/** A15 (R32 / OQ-388, migration 0132): the four receipt keys add a pending `_v2` mapping beside their v1. */
-const WA_MAPPINGS = WA_DEFAULTS + 4;
+/**
+ * A15 (R32 / OQ-388, migration 0132): the four receipt keys add a pending `_v2` mapping beside their v1. A15 (R46, migration
+ * 0141): the announcement adds its pending `_v2` (the link).
+ */
+const WA_MAPPINGS = WA_DEFAULTS + 5;
 
 async function override(tenantId: string, propertyId: string, key = 'booking.confirmed'): Promise<string> {
   const id = ids.next();

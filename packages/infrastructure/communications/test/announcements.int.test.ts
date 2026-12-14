@@ -1,15 +1,25 @@
 import {
+  AnnouncementAttachmentPurge,
   AnnouncementFanOut,
   AnnouncementScheduler,
   AnnouncementService,
   CommunicationsEvents,
   MyAnnouncementService,
+  StoredAudienceUnreadable,
+  announcementAttachmentKey,
+  announcementPendingAttachmentKey,
   createAnnouncementTitleQuery,
   type AnnouncementFanOutDeps,
+  type AnnouncementSchedulerDeps,
   type AnnouncementServiceDeps,
   type CommunicationsAnnouncementUnitOfWork,
 } from '@propsquare/application-communications';
 import type { RequestMeta } from '@propsquare/application-kernel';
+import {
+  AnnouncementCancelReasons,
+  AnnouncementStatuses as CtStatuses,
+  AudienceKinds as CtKinds,
+} from '@propsquare/domain-communications';
 import { FakeUploadSigner, UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
 import type { Actor, Clock, Grant, TenantRole } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -108,7 +118,9 @@ const audience = {
           .map((m) => m.id),
       ),
   },
-  defaulters: { defaulterMemberIds: async () => ({ items: [], next: null }) },
+  // A15 (R48): the defaulters read is Receivables' overdue accounts; the bill-to of a unit account comes from Residency.
+  defaulters: { defaulterAccounts: async () => ({ items: [], next: null }) },
+  occupants: { getPrimaryOccupants: async () => [] },
 };
 const PROPERTIES = [
   { tenantId: TENANT_A, id: PROPERTY_A },
@@ -166,6 +178,25 @@ const fanOutDeps = (uow: CommunicationsAnnouncementUnitOfWork = realUow()): Anno
   audience,
   backfill: { isDone: async () => true, schedule: async () => undefined },
   monitor: { count: () => undefined, alert: () => undefined },
+});
+
+/** R47: the tenant job's dependencies (the plan and the audience are checked again when a scheduled one is due). */
+const schedulerDeps = (over: Partial<AnnouncementSchedulerDeps> = {}): AnnouncementSchedulerDeps => ({
+  uow: realUow(),
+  clock,
+  properties: {
+    properties: async (tenantId) =>
+      PROPERTIES.filter((p) => p.tenantId === tenantId).map((p) => ({
+        id: p.id,
+        status: 'active',
+        timezone: 'Asia/Kolkata',
+      })),
+  },
+  modules: { isEnabled: async () => true },
+  monitor: { count: () => undefined, alert: () => undefined },
+  quota: { isAnnouncementQuotaExhausted: async () => quotaExhausted },
+  audience,
+  ...over,
 });
 
 const actor = (
@@ -357,8 +388,10 @@ describe('COM-04 the use cases on PostgreSQL', () => {
     const c = await s.confirmAttachment(actor('TENANT_ADMIN'), PROPERTY_A, a.id, u.value.attachmentId, meta);
     expect(c.ok).toBe(true);
     const read = await s.get(actor('TENANT_ADMIN'), PROPERTY_A, a.id, meta);
+    // A15 (R50 M1, OQ-422): the download signs the final key (the confirm copied the pending upload there).
+    const finalKey = announcementAttachmentKey(TENANT_A, PROPERTY_A, a.id, u.value.attachmentId);
     expect(read.ok && read.value.attachments).toEqual([
-      expect.objectContaining({ fileName: 'map.png', downloadUrl: `https://downloads.invalid/${u.value.key}` }),
+      expect.objectContaining({ fileName: 'map.png', downloadUrl: `https://downloads.invalid/${finalKey}` }),
     ]);
   });
 
@@ -416,20 +449,8 @@ describe('COM-04 the scheduled send on the simulated clock (PostgreSQL)', () => 
     const cancelled = await schedule(30, 'pg-sched-key-002');
     const late = await schedule(10, 'pg-sched-key-003');
     expect((await s.cancel(admin, PROPERTY_A, cancelled.id, { version: 2 }, meta)).ok).toBe(true);
-    const scheduler = new AnnouncementScheduler({
-      uow: realUow(),
-      clock,
-      properties: {
-        properties: async (tenantId) =>
-          PROPERTIES.filter((p) => p.tenantId === tenantId).map((p) => ({
-            id: p.id,
-            status: 'active',
-            timezone: 'Asia/Kolkata',
-          })),
-      },
-      modules: { isEnabled: async () => true },
-      monitor: { count: () => undefined, alert: () => undefined },
-    });
+    // R47: the job's dependencies gain the plan and the audience (schedulerDeps).
+    const scheduler = new AnnouncementScheduler(schedulerDeps());
     try {
       now = new Date(start.getTime() + 5 * 60_000);
       expect(await scheduler.runTenant(TENANT_A)).toMatchObject({ fired: 0 });
@@ -549,21 +570,679 @@ describe('@isolation NFR-08 announcements across tenants and properties', () => 
     expect((await sendNow(a.id, 1, 'pg-iso-send-0001')).ok).toBe(true);
     expect(await fanOut(a.id, undefined, TENANT_B, PROPERTY_B)).toEqual({ kind: 'missing' });
     expect(await fanOut(a.id, undefined, TENANT_A, PROPERTY_A2)).toEqual({ kind: 'missing' });
-    const scheduler = new AnnouncementScheduler({
-      uow: realUow(),
-      clock: { now: () => new Date(now.getTime() + 3_600_000) },
-      properties: {
-        properties: async (tenantId) =>
-          PROPERTIES.filter((p) => p.tenantId === tenantId).map((p) => ({
-            id: p.id,
-            status: 'active',
-            timezone: 'Asia/Kolkata',
-          })),
-      },
-      modules: { isEnabled: async () => true },
-      monitor: { count: () => undefined, alert: () => undefined },
-    });
+    const scheduler = new AnnouncementScheduler(
+      schedulerDeps({ clock: { now: () => new Date(now.getTime() + 3_600_000) } }),
+    );
     expect(await scheduler.runTenant(TENANT_B)).toMatchObject({ fired: 0, resumed: 0 });
     expect((await countsOf(a.id)).recipients).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Contract-test proposals (I7 slice 7, CT). Target: packages/infrastructure/communications/test/announcements.int.test.ts
+// (append at end). The RESTRICTIVE property policy at the database with no repository filter (M14 USING true, M18 WITH CHECK
+// true) and the repository survivors listed in mutants.md. Synthetic data only.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT NFR-08 the announcement property policy at the database (no repository filter)', () => {
+  const rawIds = (tenantId: string | null, propertyId: string | null, table: string) =>
+    (async () => {
+      const client = await db.appPool.connect();
+      try {
+        await client.query('BEGIN');
+        if (tenantId) await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+        if (propertyId) await client.query(`SELECT set_config('app.property_id', $1, true)`, [propertyId]);
+        const { rows } = await client.query<{ id: string }>(`SELECT id::text FROM communications.${table}`);
+        return rows.map((r) => r.id);
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    })();
+
+  it('NFR-08 @isolation: on ps_app, another property of the tenant never reads a property’s announcement, file or recipient', async () => {
+    addMembers(1);
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const u = await s.requestAttachmentUpload(
+      actor('TENANT_ADMIN'),
+      PROPERTY_A,
+      a.id,
+      { contentType: 'image/png', sizeBytes: 8, fileName: 'map.png' },
+      meta,
+    );
+    if (!u.ok) throw new Error(u.error.code);
+    const sent = await sendNow(a.id, 1, `ct-pol-${a.id.slice(-8)}`);
+    if (!sent.ok) throw new Error(sent.error.code);
+    await fanOut(a.id);
+    const own = async (table: string, col: string) =>
+      (await superRows<{ id: string }>(`SELECT id::text FROM communications.${table} WHERE ${col} = $1`, [a.id])).map(
+        (r) => r.id,
+      );
+    const cases: [string, string[]][] = [
+      ['announcement', await own('announcement', 'id')],
+      ['announcement_attachment', await own('announcement_attachment', 'announcement_id')],
+      ['announcement_recipient', await own('announcement_recipient', 'announcement_id')],
+    ];
+    for (const [table, mine] of cases) {
+      expect(mine.length, table).toBeGreaterThan(0);
+      const other = await rawIds(TENANT_A, PROPERTY_A2, table);
+      for (const id of mine) expect(other, table).not.toContain(id);
+      const same = await rawIds(TENANT_A, PROPERTY_A, table);
+      for (const id of mine) expect(same, table).toContain(id);
+      expect(await rawIds(null, null, table), table).toEqual([]);
+    }
+  });
+
+  it('NFR-08 @isolation: on ps_app, a write in another property’s scope is refused by the policy (42501)', async () => {
+    await expect(
+      withTenantTransaction(db.appPool, { tenantId: TENANT_A, propertyId: PROPERTY_A2 }, (tx) =>
+        tx.client.query(
+          `INSERT INTO communications.announcement (id, tenant_id, property_id, title, body, audience, channels)
+           VALUES ($1, $2, $3, 'T', 'B', '{"kind":"property"}', ARRAY['email'])`,
+          [ids.next(), TENANT_A, PROPERTY_A],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
+  });
+});
+
+describe('CT COM-04 / OQ-335 the announcement repository guards on PostgreSQL (its own contract, no use case in front)', () => {
+  const scope = { tenantId: TENANT_A, propertyId: PROPERTY_A, userId: USER };
+  const content = {
+    title: 'Edited title',
+    body: 'Edited body.',
+    audience: { kind: 'property' as const },
+    channels: ['email' as const],
+  };
+
+  it('OQ-335: updateContent refuses a stale version and a row that is not a draft', async () => {
+    const a = await draft();
+    const stale = await realUow().run(scope, (tx) =>
+      tx.announcements.updateContent(a.id, content as never, a.version + 1),
+    );
+    expect(stale).toBeNull();
+    const fresh = await realUow().run(scope, (tx) => tx.announcements.updateContent(a.id, content as never, a.version));
+    expect(fresh).toMatchObject({ title: 'Edited title', version: a.version + 1 });
+  });
+
+  it('OQ-335: transition refuses a move whose `from` is not the row status (a cancelled row never starts sending)', async () => {
+    const a = await draft();
+    const cancelled = await realUow().run(scope, (tx) =>
+      tx.announcements.transition(a.id, { from: 'draft', to: 'cancelled' }, { cancelledAt: now }, a.version),
+    );
+    expect(cancelled).toMatchObject({ status: 'cancelled' });
+    const restarted = await realUow().run(scope, (tx) =>
+      tx.announcements.transition(a.id, { from: 'draft', to: 'sending' }, { sendStartedAt: now }, null),
+    );
+    expect(restarted).toBeNull();
+    const [row] = await superRows<{ status: string }>(`SELECT status FROM communications.announcement WHERE id = $1`, [
+      a.id,
+    ]);
+    expect(row?.status).toBe('cancelled');
+  });
+
+  it('COM-04: the scheduled time survives the move to sending (a transition without the field keeps it)', async () => {
+    const a = await draft();
+    const at = new Date(now.getTime() + 3_600_000);
+    await realUow().run(scope, (tx) =>
+      tx.announcements.transition(a.id, { from: 'draft', to: 'scheduled' }, { scheduledAt: at }, a.version),
+    );
+    const moved = await realUow().run(scope, (tx) =>
+      tx.announcements.transition(a.id, { from: 'scheduled', to: 'sending' }, { sendStartedAt: at }, null),
+    );
+    expect(moved?.scheduledAt?.toISOString()).toBe(at.toISOString());
+  });
+
+  it('BR-COM-02: recipients are resolved once: a second mark (a resumed fan-out) keeps the first time and count', async () => {
+    const a = await draft();
+    await realUow().run(scope, (tx) =>
+      tx.announcements.transition(a.id, { from: 'draft', to: 'sending' }, { sendStartedAt: now }, a.version),
+    );
+    const first = new Date(now.getTime() + 1000);
+    await realUow().run(scope, (tx) => tx.announcements.markRecipientsResolved(a.id, 7, first));
+    await realUow().run(scope, (tx) =>
+      tx.announcements.markRecipientsResolved(a.id, 9, new Date(first.getTime() + 60_000)),
+    );
+    const [row] = await superRows<{ at: Date; n: number }>(
+      `SELECT recipients_resolved_at AS at, recipient_count AS n FROM communications.announcement WHERE id = $1`,
+      [a.id],
+    );
+    expect([row?.at.toISOString(), row?.n]).toEqual([first.toISOString(), 7]);
+  });
+
+  it('COM-04: a sending row is stale only when its last progress is strictly before the cutoff', async () => {
+    const a = await draft();
+    await realUow().run(scope, (tx) =>
+      tx.announcements.transition(a.id, { from: 'draft', to: 'sending' }, { sendStartedAt: now }, a.version),
+    );
+    const [row] = await superRows<{ u: Date }>(
+      `SELECT updated_at AS u FROM communications.announcement WHERE id = $1`,
+      [a.id],
+    );
+    const at = row!.u;
+    const staleAt = await realUow().run(scope, (tx) => tx.announcements.staleSending(at, 100));
+    expect(staleAt.map((x) => x.id)).not.toContain(a.id);
+    const staleAfter = await realUow().run(scope, (tx) =>
+      tx.announcements.staleSending(new Date(at.getTime() + 1), 100),
+    );
+    expect(staleAfter.map((x) => x.id)).toContain(a.id);
+  });
+
+  it('OQ-326: a file is read only under its own announcement; a confirm happens once (a second confirm is false and keeps the time)', async () => {
+    const a = await draft();
+    const b = await draft();
+    const u = await new AnnouncementService(serviceDeps()).requestAttachmentUpload(
+      actor('TENANT_ADMIN'),
+      PROPERTY_A,
+      a.id,
+      { contentType: 'image/png', sizeBytes: 8, fileName: 'map.png' },
+      meta,
+    );
+    if (!u.ok) throw new Error(u.error.code);
+    const fileId = u.value.attachmentId;
+    expect(await realUow().run(scope, (tx) => tx.announcementAttachments.get(fileId, b.id))).toBeNull();
+    expect(await realUow().run(scope, (tx) => tx.announcementAttachments.get(fileId, a.id))).toMatchObject({
+      id: fileId,
+    });
+    const first = new Date(now.getTime() + 1000);
+    expect(await realUow().run(scope, (tx) => tx.announcementAttachments.confirm(fileId, first))).toBe(true);
+    expect(
+      await realUow().run(scope, (tx) =>
+        tx.announcementAttachments.confirm(fileId, new Date(first.getTime() + 60_000)),
+      ),
+    ).toBe(false);
+    const [row] = await superRows<{ c: Date }>(
+      `SELECT confirmed_at AS c FROM communications.announcement_attachment WHERE id = $1`,
+      [fileId],
+    );
+    expect(row?.c.toISOString()).toBe(first.toISOString());
+  });
+
+  it('BR-COM-02: the recipient repository counts, locks and pages per announcement', async () => {
+    const a = await draft();
+    const b = await draft();
+    const [m1, m2, m3] = [ids.next(), ids.next(), ids.next()].sort();
+    await realUow().run(scope, async (tx) => {
+      await tx.announcementRecipients.insertMany(a.id, [m1!, m2!]);
+      await tx.announcementRecipients.insertMany(b.id, [m1!, m2!, m3!]);
+    });
+    // count and pendingCount are per announcement (never the tenant's rows of other announcements).
+    expect(await realUow().run(scope, (tx) => tx.announcementRecipients.count(a.id))).toBe(2);
+    expect(await realUow().run(scope, (tx) => tx.announcementRecipients.pendingCount(b.id))).toBe(3);
+    await realUow().run(scope, (tx) => tx.announcementRecipients.markNotified(a.id, [m1!], now));
+    expect(await realUow().run(scope, (tx) => tx.announcementRecipients.pendingCount(a.id))).toBe(1);
+    // A member already notified (by another worker that committed after this one peeked) is never locked again.
+    expect(await realUow().run(scope, (tx) => tx.announcementRecipients.lockPending(a.id, [m1!, m2!]))).toEqual([m2]);
+  });
+
+  it('COM-04: /me pages never repeat the announcement at the cursor', async () => {
+    const m = ids.next();
+    const made: string[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const x = await draft();
+      await realUow().run(scope, async (tx) => {
+        await tx.announcements.transition(x.id, { from: 'draft', to: 'sending' }, { sendStartedAt: now }, x.version);
+        await tx.announcementRecipients.insertMany(x.id, [m]);
+      });
+      made.push(x.id);
+    }
+    const p1 = await realUow().run(scope, (tx) => tx.announcementRecipients.pageForMembers([m], { limit: 1 }));
+    expect(p1.items).toHaveLength(1);
+    expect(p1.nextCursor).toBe(p1.items[0]);
+    const p2 = await realUow().run(scope, (tx) =>
+      tx.announcementRecipients.pageForMembers([m], { limit: 1, cursor: p1.nextCursor! }),
+    );
+    expect(p2.items).toHaveLength(1);
+    expect(p2.items).not.toEqual(p1.items);
+    expect([...p1.items, ...p2.items].sort()).toEqual([...made].sort());
+  });
+
+  it('COM-04: touch is the progress mark: a touched sending row is no longer stale', async () => {
+    const a = await draft();
+    await realUow().run(scope, (tx) =>
+      tx.announcements.transition(a.id, { from: 'draft', to: 'sending' }, { sendStartedAt: now }, a.version),
+    );
+    const saved = now;
+    try {
+      now = new Date(saved.getTime() + 10 * 60_000);
+      const cutoff = new Date(now.getTime() - 5 * 60_000);
+      expect(
+        (await realUow().run(scope, (tx) => tx.announcements.staleSending(cutoff, 100))).map((x) => x.id),
+      ).toContain(a.id);
+      await realUow().run(scope, (tx) => tx.announcements.touch(a.id));
+      expect(
+        (await realUow().run(scope, (tx) => tx.announcements.staleSending(cutoff, 100))).map((x) => x.id),
+      ).not.toContain(a.id);
+    } finally {
+      now = saved;
+    }
+  });
+});
+
+// M10, M11, M19 (an allowlist widened in the migration) and M13 (the storage key unique). Its import is at the top.
+
+describe('CT COM-04 migration 0138 allowlists match the domain exactly; one row per stored object', () => {
+  const arrayAfter = (def: string, marker: string) => {
+    const at = def.indexOf(marker);
+    expect(at, marker).toBeGreaterThanOrEqual(0);
+    const open = def.indexOf('ARRAY[', at);
+    const body = def.slice(open, def.indexOf(']', open));
+    return [...body.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
+  };
+
+  it('COM-04 / OQ-335: the audience kinds, statuses and channels the database accepts are exactly the domain lists', async () => {
+    const defs = (
+      await superRows<{ def: string }>(
+        `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+          WHERE conrelid = 'communications.announcement'::regclass AND contype = 'c'`,
+      )
+    ).map((r) => r.def);
+    const one = (needle: string) => {
+      const hit = defs.filter((d) => d.includes(needle));
+      expect(hit.length, needle).toBeGreaterThan(0);
+      return hit[0]!;
+    };
+    expect(arrayAfter(one("->> 'kind'"), "->> 'kind'")).toEqual([...CtKinds].sort());
+    expect(arrayAfter(one('status = ANY'), 'status = ANY')).toEqual([...CtStatuses].sort());
+    expect(arrayAfter(one('channels <@'), 'channels <@')).toEqual(['email', 'in_app', 'whatsapp']);
+  });
+
+  it('OQ-326: two attachment rows never share a storage key', async () => {
+    const a = await draft();
+    const key = `announcements/${TENANT_A}/${PROPERTY_A}/${a.id}/${ids.next()}`;
+    const insert = () =>
+      db.superPool.query(
+        `INSERT INTO communications.announcement_attachment
+           (id, tenant_id, property_id, announcement_id, storage_key, file_name, content_type, size_bytes)
+         VALUES ($1, $2, $3, $4, $5, 'a.pdf', 'application/pdf', 10)`,
+        [ids.next(), TENANT_A, PROPERTY_A, a.id, key],
+      );
+    await insert();
+    await expect(insert()).rejects.toMatchObject({ code: '23505' });
+  });
+
+  it('OQ-335: the database refuses a body of 5,001 characters and a `sent` row without its sent time and resolved recipients', async () => {
+    const insert = (body: string, status: string, extra = '') =>
+      db.superPool.query(
+        `INSERT INTO communications.announcement (id, tenant_id, property_id, title, body, audience, channels, status${extra ? ', send_started_at' : ''})
+         VALUES ($1, $2, $3, 'T', ${body}, '{"kind":"property"}', ARRAY['email'], '${status}'${extra ? `, ${extra}` : ''})`,
+        [ids.next(), TENANT_A, PROPERTY_A],
+      );
+    await insert(`repeat('x', 5000)`, 'draft');
+    await expect(insert(`repeat('x', 5001)`, 'draft')).rejects.toMatchObject({ code: '23514' });
+    await expect(insert(`'B'`, 'sent', 'now()')).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('OQ-326: the database refuses a file of 5 MB + 1 byte and takes exactly 5 MB', async () => {
+    const a = await draft();
+    const insert = (size: number) =>
+      db.superPool.query(
+        `INSERT INTO communications.announcement_attachment
+           (id, tenant_id, property_id, announcement_id, storage_key, file_name, content_type, size_bytes)
+         VALUES ($1, $2, $3, $4, $5, 'a.pdf', 'application/pdf', $6)`,
+        [ids.next(), TENANT_A, PROPERTY_A, a.id, `announcements/${TENANT_A}/${PROPERTY_A}/${a.id}/${ids.next()}`, size],
+      );
+    await insert(5 * 1024 * 1024);
+    await expect(insert(5 * 1024 * 1024 + 1)).rejects.toMatchObject({ code: '23514' });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// PROBE F2 (I7 slice 7 CT). Target: packages/infrastructure/communications/test/announcements.int.test.ts (append at end).
+// FAILS on c113a2c4: OQ-326 (accepted) says attachments are "linked from email and WhatsApp", and the brief says WhatsApp
+// carries the deep link by announcement UUID. The only WhatsApp mapping of `communications.announcement` (0117,
+// ps_communications_announcement_v1) has the variables recipient.name, property.name and announcement.title: no
+// announcement.link, so a WhatsApp recipient gets no way to the announcement or its files. OQ-388 fixed the same gap for
+// receipts with `_v2` mappings loaded `pending`.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT probe F2 OQ-326 the WhatsApp announcement carries the deep link', () => {
+  it('OQ-326: a platform WhatsApp mapping of communications.announcement has the announcement.link variable', async () => {
+    const rows = await superRows<{ name: string; variables: string[]; approval_status: string }>(
+      `SELECT provider_template_name AS name, variables, approval_status FROM communications.whatsapp_template
+        WHERE tenant_id IS NULL AND template_key = 'communications.announcement'`,
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    expect(
+      rows.some((r) => r.variables.includes('announcement.link')),
+      JSON.stringify(rows),
+    ).toBe(true);
+    // Adapted (owner ruling R46): the link travels in the `_v2` mapping, loaded pending (0141, the 0132 precedent); v1 stays.
+    expect(rows.find((r) => r.name === 'ps_communications_announcement_v2')).toEqual({
+      name: 'ps_communications_announcement_v2',
+      variables: ['recipient.name', 'property.name', 'announcement.title', 'announcement.link'],
+      approval_status: 'pending',
+    });
+    expect(rows.find((r) => r.name === 'ps_communications_announcement_v1')?.variables).not.toContain(
+      'announcement.link',
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 7 fix pass (owner rulings R46 to R50, 2026-12-14): migrations 0139 to 0142 and the adapters they need.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+const scopeA = { tenantId: TENANT_A, propertyId: PROPERTY_A, userId: USER };
+const toSending = async (id: string, version: number) =>
+  realUow().run(scopeA, (tx) =>
+    tx.announcements.transition(id, { from: 'draft', to: 'sending' }, { sendStartedAt: now }, version),
+  );
+
+describe('R47 / R50 migration 0139: cancel reason, resume count, expired uploads', () => {
+  it('R47: the database takes exactly the domain cancel reasons, and a reason only on a cancelled row', async () => {
+    const [def] = await superRows<{ def: string }>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conrelid = 'communications.announcement'::regclass AND conname = 'announcement_cancel_reason'`,
+    );
+    expect(
+      [...def!.def.matchAll(/'([a-z_]+)'/g)]
+        .map((m) => m[1])
+        .filter((x) => x !== 'cancelled')
+        .sort(),
+    ).toEqual([...AnnouncementCancelReasons].sort());
+    const insert = (status: string, reason: string) =>
+      db.superPool.query(
+        `INSERT INTO communications.announcement (id, tenant_id, property_id, title, body, audience, channels, status, cancelled_at, cancel_reason)
+         VALUES ($1, $2, $3, 'T', 'B', '{"kind":"property"}', ARRAY['email'], $4, now(), $5)`,
+        [ids.next(), TENANT_A, PROPERTY_A, status, reason],
+      );
+    await insert('cancelled', 'too_late');
+    await expect(insert('cancelled', 'cancelled_by_user')).rejects.toMatchObject({ code: '23514' });
+    await expect(insert('draft', 'too_late')).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('R50 M3: resume_count starts at 0 and is never negative; an upload is never both confirmed and expired', async () => {
+    const a = await draft();
+    expect(await superRows(`SELECT resume_count FROM communications.announcement WHERE id = $1`, [a.id])).toEqual([
+      { resume_count: 0 },
+    ]);
+    await expect(
+      db.superPool.query(`UPDATE communications.announcement SET resume_count = -1 WHERE id = $1`, [a.id]),
+    ).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      db.superPool.query(
+        `INSERT INTO communications.announcement_attachment
+           (id, tenant_id, property_id, announcement_id, storage_key, file_name, content_type, size_bytes, confirmed_at, expired_at)
+         VALUES ($1, $2, $3, $4, $5, 'a.pdf', 'application/pdf', 10, now(), now())`,
+        [ids.next(), TENANT_A, PROPERTY_A, a.id, `announcements/${TENANT_A}/${PROPERTY_A}/${a.id}/${ids.next()}`],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+});
+
+describe('R50 nit migration 0140: files and recipients belong to an announcement of their own tenant and property', () => {
+  it("NFR-08: a file or a recipient naming another tenant's (or property's) announcement is refused by the foreign key", async () => {
+    const a = await draft();
+    const file = (tenantId: string, propertyId: string) =>
+      db.superPool.query(
+        `INSERT INTO communications.announcement_attachment
+           (id, tenant_id, property_id, announcement_id, storage_key, file_name, content_type, size_bytes)
+         VALUES ($1, $2, $3, $4, $5, 'a.pdf', 'application/pdf', 10)`,
+        [ids.next(), tenantId, propertyId, a.id, `announcements/${tenantId}/${propertyId}/${a.id}/${ids.next()}`],
+      );
+    const recipient = (tenantId: string, propertyId: string) =>
+      db.superPool.query(
+        `INSERT INTO communications.announcement_recipient (id, tenant_id, property_id, announcement_id, member_id)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [ids.next(), tenantId, propertyId, a.id, ids.next()],
+      );
+    await expect(file(TENANT_B, PROPERTY_B)).rejects.toMatchObject({ code: '23503' });
+    await expect(file(TENANT_A, PROPERTY_A2)).rejects.toMatchObject({ code: '23503' });
+    await expect(recipient(TENANT_B, PROPERTY_B)).rejects.toMatchObject({ code: '23503' });
+    await expect(recipient(TENANT_A, PROPERTY_A2)).rejects.toMatchObject({ code: '23503' });
+    await file(TENANT_A, PROPERTY_A);
+    await recipient(TENANT_A, PROPERTY_A);
+  });
+});
+
+describe('R47 migration 0142: the auto-cancelled notice platform templates', () => {
+  it('R47 / OQ-434: one platform default per text channel with a loaded revision, and a pending v1 WhatsApp mapping', async () => {
+    const rows = await superRows<{ channel: string; revisions: number; wa: string | null }>(
+      `SELECT t.channel, (SELECT count(*)::int FROM communications.notification_template_revision r
+                           WHERE r.template_id = t.id AND r.change = 'loaded') AS revisions,
+              w.provider_template_name AS wa
+         FROM communications.notification_template t
+         LEFT JOIN communications.whatsapp_template w ON w.id = t.whatsapp_template_id
+        WHERE t.tenant_id IS NULL AND t.deleted_at IS NULL AND t.template_key = 'communications.announcement.auto_cancelled'
+        ORDER BY t.channel`,
+    );
+    expect(rows).toEqual([
+      { channel: 'email', revisions: 1, wa: null },
+      { channel: 'in_app', revisions: 1, wa: null },
+      { channel: 'whatsapp', revisions: 1, wa: 'ps_communications_announcement_auto_cancelled_v1' },
+    ]);
+    const [m] = await superRows<{ approval_status: string }>(
+      `SELECT approval_status FROM communications.whatsapp_template
+        WHERE tenant_id IS NULL AND provider_template_name = 'ps_communications_announcement_auto_cancelled_v1'`,
+    );
+    expect(m?.approval_status).toBe('pending');
+  });
+});
+
+describe('R46 / R47 / R49 / R50 the announcement repositories on PostgreSQL', () => {
+  it('R47: a system cancel stores its reason; the row reads it back', async () => {
+    const a = await draft();
+    const at = new Date(now.getTime() + 3_600_000);
+    await realUow().run(scopeA, (tx) =>
+      tx.announcements.transition(a.id, { from: 'draft', to: 'scheduled' }, { scheduledAt: at }, a.version),
+    );
+    const c = await realUow().run(scopeA, (tx) =>
+      tx.announcements.transition(
+        a.id,
+        { from: 'scheduled', to: 'cancelled' },
+        { cancelledAt: now, cancelReason: 'audience_empty' },
+        a.version + 1,
+      ),
+    );
+    expect(c).toMatchObject({ status: 'cancelled', cancelReason: 'audience_empty', version: a.version + 2 });
+    expect(await realUow().run(scopeA, (tx) => tx.announcements.get(a.id))).toMatchObject({
+      cancelReason: 'audience_empty',
+      resumeCount: 0,
+    });
+  });
+
+  it('R49 / OQ-437: updateContent edits a scheduled row (and its time) at its version; it stays scheduled; a sending row is refused', async () => {
+    const a = await draft();
+    const at = new Date(now.getTime() + 3_600_000);
+    await realUow().run(scopeA, (tx) =>
+      tx.announcements.transition(a.id, { from: 'draft', to: 'scheduled' }, { scheduledAt: at }, a.version),
+    );
+    const later = new Date(at.getTime() + 60_000);
+    const content = {
+      title: 'Moved',
+      body: 'B',
+      audience: { kind: 'property' as const },
+      channels: ['email' as const],
+    };
+    const moved = await realUow().run(scopeA, (tx) => tx.announcements.updateContent(a.id, content, 2, later));
+    expect(moved).toMatchObject({ status: 'scheduled', title: 'Moved', version: 3 });
+    expect(moved?.scheduledAt?.toISOString()).toBe(later.toISOString());
+    const b = await draft();
+    await toSending(b.id, b.version);
+    expect(await realUow().run(scopeA, (tx) => tx.announcements.updateContent(b.id, content, 2))).toBeNull();
+  });
+
+  it('R50 m5: bumpVersion moves the version by one', async () => {
+    const a = await draft();
+    await realUow().run(scopeA, (tx) => tx.announcements.bumpVersion(a.id));
+    expect((await realUow().run(scopeA, (tx) => tx.announcements.get(a.id)))?.version).toBe(a.version + 1);
+  });
+
+  it('R50 M3: resumes are counted; past the cap a sending row is no longer stale-listed; stopResuming jumps past the cap', async () => {
+    const a = await draft();
+    const b = await draft();
+    await toSending(a.id, a.version);
+    await toSending(b.id, b.version);
+    const later = new Date(now.getTime() + 3_600_000);
+    const stale = async () =>
+      (await realUow().run(scopeA, (tx) => tx.announcements.staleSending(later, 100, 5))).filter(
+        (x) => x.id === a.id || x.id === b.id,
+      );
+    expect(await stale()).toEqual([
+      { id: a.id, tenantId: TENANT_A, propertyId: PROPERTY_A, resumeCount: 0 },
+      { id: b.id, tenantId: TENANT_A, propertyId: PROPERTY_A, resumeCount: 0 },
+    ]);
+    for (let i = 0; i < 6; i += 1) await realUow().run(scopeA, (tx) => tx.announcements.recordResume(a.id));
+    await realUow().run(scopeA, (tx) => tx.announcements.stopResuming(b.id, 5));
+    expect(await stale()).toEqual([]);
+    expect(
+      await superRows(`SELECT resume_count FROM communications.announcement WHERE id = ANY($1::uuid[]) ORDER BY id`, [
+        [a.id, b.id].sort(),
+      ]),
+    ).toEqual([{ resume_count: 6 }, { resume_count: 6 }]);
+  });
+
+  it('R47 / R50 M3: dueScheduled answers ids, times and versions, never a row past the resume cap', async () => {
+    const a = await draft();
+    const b = await draft();
+    const at = new Date(now.getTime() + 60_000);
+    for (const x of [a, b])
+      await realUow().run(scopeA, (tx) =>
+        tx.announcements.transition(x.id, { from: 'draft', to: 'scheduled' }, { scheduledAt: at }, x.version),
+      );
+    await realUow().run(scopeA, (tx) => tx.announcements.stopResuming(b.id, 5));
+    const due = (await realUow().run(scopeA, (tx) => tx.announcements.dueScheduled(at, 100))).filter(
+      (x) => x.id === a.id || x.id === b.id,
+    );
+    expect(due).toEqual([{ id: a.id, scheduledAt: at, version: 2 }]);
+  });
+
+  it('R50 M3: a stored audience that no longer parses is StoredAudienceUnreadable (never a silent skip)', async () => {
+    const a = await draft();
+    await db.superPool.query(
+      `UPDATE communications.announcement SET audience = '{"kind":"members","memberIds":["not-a-uuid"]}' WHERE id = $1`,
+      [a.id],
+    );
+    await expect(realUow().run(scopeA, (tx) => tx.announcements.get(a.id))).rejects.toBeInstanceOf(
+      StoredAudienceUnreadable,
+    );
+  });
+
+  it('R50 M1: pending uploads are counted, listed when old, expired once; an expired one is never confirmed', async () => {
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const up = async () => {
+      const u = await s.requestAttachmentUpload(
+        actor('TENANT_ADMIN'),
+        PROPERTY_A,
+        a.id,
+        { contentType: 'image/png', sizeBytes: 8, fileName: 'map.png' },
+        meta,
+      );
+      if (!u.ok) throw new Error(u.error.code);
+      return u.value;
+    };
+    const first = await up();
+    const second = await up();
+    expect(first.key).toBe(announcementPendingAttachmentKey(TENANT_A, PROPERTY_A, a.id, first.attachmentId));
+    expect(await realUow().run(scopeA, (tx) => tx.announcementAttachments.pendingCount(a.id))).toBe(2);
+    await db.superPool.query(
+      `UPDATE communications.announcement_attachment SET created_at = now() - interval '25 hours' WHERE id = $1`,
+      [first.attachmentId],
+    );
+    const old = await realUow().run(scopeA, (tx) =>
+      tx.announcementAttachments.expiredPending(new Date(Date.now() - 24 * 3_600_000), 100),
+    );
+    expect(old.map((x) => x.id)).toEqual([first.attachmentId]);
+    expect(await realUow().run(scopeA, (tx) => tx.announcementAttachments.expire(first.attachmentId, now))).toBe(true);
+    expect(await realUow().run(scopeA, (tx) => tx.announcementAttachments.expire(first.attachmentId, now))).toBe(false);
+    expect(await realUow().run(scopeA, (tx) => tx.announcementAttachments.confirm(first.attachmentId, now))).toBe(
+      false,
+    );
+    expect(await realUow().run(scopeA, (tx) => tx.announcementAttachments.pendingCount(a.id))).toBe(1);
+    expect(
+      await realUow().run(scopeA, (tx) => tx.announcementAttachments.get(second.attachmentId, a.id)),
+    ).toMatchObject({
+      expiredAt: null,
+      storageKey: announcementAttachmentKey(TENANT_A, PROPERTY_A, a.id, second.attachmentId),
+    });
+  });
+
+  it('R46: the announcement transaction reads the WhatsApp mappings visible to the tenant (the platform v1 and v2)', async () => {
+    const names = (await realUow().run(scopeA, (tx) => tx.whatsappMappings.list()))
+      .filter((m) => m.templateKey === 'communications.announcement')
+      .map((m) => m.providerTemplateName)
+      .sort();
+    expect(names).toEqual(['ps_communications_announcement_v1', 'ps_communications_announcement_v2']);
+  });
+});
+
+describe('R47 / R50 the use cases on PostgreSQL', () => {
+  it('R47 / OQ-435: a scheduled announcement more than 24 hours late is cancelled too_late by the system: reason stored, audited, the auto-cancelled event written', async () => {
+    addMembers(1);
+    const a = await draft();
+    const at = new Date(now.getTime() + 60_000);
+    const s = new AnnouncementService(serviceDeps());
+    const r = await s.send(
+      actor('TENANT_ADMIN'),
+      PROPERTY_A,
+      a.id,
+      { version: 1, scheduledAt: at, idempotency: { key: 'pg-late-key-0001', requestHash: 'h' } },
+      meta,
+    );
+    if (!r.ok) throw new Error(r.error.code);
+    const alerts: string[] = [];
+    const job = new AnnouncementScheduler(
+      schedulerDeps({
+        clock: { now: () => new Date(at.getTime() + 25 * 3_600_000) },
+        monitor: { count: () => undefined, alert: (n) => void alerts.push(n) },
+      }),
+    );
+    expect(await job.runTenant(TENANT_A)).toMatchObject({ cancelled: 1 });
+    expect(
+      await superRows(`SELECT status, cancel_reason FROM communications.announcement WHERE id = $1`, [a.id]),
+    ).toEqual([{ status: 'cancelled', cancel_reason: 'too_late' }]);
+    const events = await superRows<{ type: string; payload: Record<string, unknown> }>(
+      `SELECT type, payload FROM communications.outbox_event WHERE aggregate_id = $1 ORDER BY occurred_at`,
+      [a.id],
+    );
+    expect(events).toEqual([
+      {
+        type: CommunicationsEvents.AnnouncementAutoCancelled,
+        payload: { announcementId: a.id, cancelReason: 'too_late', authorUserId: USER },
+      },
+    ]);
+    const audit = await superRows<{ action: string; actor_kind: string }>(
+      `SELECT action, actor_kind FROM audit.audit_log WHERE entity_id = $1 AND action = 'communications.announcement.auto_cancelled'`,
+      [a.id],
+    );
+    expect(audit).toEqual([{ action: 'communications.announcement.auto_cancelled', actor_kind: 'system' }]);
+    expect(alerts).toContain('announcement_schedule_missed');
+  });
+
+  it('R50 M1 / m5: the confirm copies the pending upload to the final key, bumps the version and the purge never touches it', async () => {
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const u = await s.requestAttachmentUpload(
+      actor('TENANT_ADMIN'),
+      PROPERTY_A,
+      a.id,
+      { contentType: 'image/png', sizeBytes: 8, fileName: 'map.png' },
+      meta,
+    );
+    if (!u.ok) throw new Error(u.error.code);
+    storage.stored(u.value.key, { contentType: 'image/png', sizeBytes: 8, head: PNG });
+    expect((await s.confirmAttachment(actor('TENANT_ADMIN'), PROPERTY_A, a.id, u.value.attachmentId, meta)).ok).toBe(
+      true,
+    );
+    const finalKey = announcementAttachmentKey(TENANT_A, PROPERTY_A, a.id, u.value.attachmentId);
+    expect(await storage.inspectObject(finalKey)).toEqual({ contentType: 'image/png', sizeBytes: 8 });
+    expect(await storage.inspectObject(u.value.key)).toBeNull();
+    expect(await superRows(`SELECT version FROM communications.announcement WHERE id = $1`, [a.id])).toEqual([
+      { version: 2 },
+    ]);
+    await db.superPool.query(
+      `UPDATE communications.announcement_attachment SET created_at = now() - interval '48 hours' WHERE id = $1`,
+      [u.value.attachmentId],
+    );
+    const purge = new AnnouncementAttachmentPurge({
+      uow: realUow(),
+      clock: { now: () => new Date() },
+      properties: schedulerDeps().properties,
+      storage,
+      monitor: { count: () => undefined, alert: () => undefined },
+    });
+    await purge.runTenant(TENANT_A);
+    expect(await storage.inspectObject(finalKey)).toEqual({ contentType: 'image/png', sizeBytes: 8 });
   });
 });
