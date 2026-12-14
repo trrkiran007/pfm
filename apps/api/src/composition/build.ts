@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 // Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
 import { AuditService } from '@propsquare/application-audit';
 import {
+  AnnouncementService,
+  type AnnouncementAttachmentStorage,
+  createAnnouncementTitleQuery,
+  MyAnnouncementService,
   ChannelSettingsService,
   NotificationRuleService,
   DeliveryLogService,
@@ -33,6 +37,7 @@ import {
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
   NotConfiguredWhatsAppTemplateDirectory,
+  PgCommunicationsAnnouncementUnitOfWork,
   PgCommunicationsDeliveryUnitOfWork,
   PgCommunicationsReminderUnitOfWork,
   PgCommunicationsSettingsUnitOfWork,
@@ -87,6 +92,7 @@ import type { Clock, LocalDate } from '@propsquare/shared-kernel';
 import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
 import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
 import {
+  createResidencyAudienceQueries,
   createResidencyQueries,
   RegistrationService,
   ResidencyService,
@@ -157,6 +163,7 @@ import {
   type ReceivablesDeps,
   type ReceivablesObjectStore,
   createNoticeDisplayQueries,
+  createAnnouncementAudienceQueries,
 } from '@propsquare/application-receivables';
 import {
   deriveFingerprintKey,
@@ -890,6 +897,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       new Map((await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => [u.id, u.code] as const)),
     tenantName: async (t) => (await tenancyQueries.getTenantBrief(t))?.legalName ?? null,
   };
+  // I7 slice 7 (COM-04): the announcements' unit of work (its title is a fact of the notice rendered on read).
+  const announcementUow = new PgCommunicationsAnnouncementUnitOfWork({ pool, ...auditDeps });
   const deliveryReadDeps = {
     uow: new PgCommunicationsDeliveryUnitOfWork({ pool, ...auditDeps }),
     denials,
@@ -904,6 +913,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     staffNames,
     display: noticeDisplay,
     webBaseUrl: env.WEB_BASE_URL,
+    announcementTitles: createAnnouncementTitleQuery(announcementUow),
   };
   // I7 slice 4 (COM-07, COM-15, ADR-0018, OQ-333): the provider status webhooks. A provider's webhook is served when its settings
   // are present; outside development and test a provider chosen for sending without them refuses to start.
@@ -956,6 +966,30 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     monitor: opts.communicationsMonitor ?? communicationsSettingsDeps.monitor,
     settings: new PgCommunicationsOpsSettings(pool),
   });
+  // I7 slice 7 (COM-04, OQ-327, OQ-336, OQ-326): announcements. The audience is resolved through the published queries of
+  // property-registry, residency and receivables (ADR-0018 m9); the quota through the BR-COM-06 meter; files through the shared
+  // signed-upload store (UUID keys; the leading bytes read for the magic-byte check).
+  const usage = new UsageService(communicationsSettingsDeps);
+  const announcementDeps = {
+    uow: announcementUow,
+    denials,
+    ids,
+    clock,
+    properties: communicationsSettingsDeps.properties,
+    modules: communicationsSettingsDeps.modules,
+    plans: communicationsSettingsDeps.plans,
+    directory: {
+      getMembers: (t: string, p: string, list: readonly string[]) => residencyQueries.getMembers(t, p, list),
+    },
+    quota: usage,
+    storage: announcementStorage(uploads),
+    memberOfUser: communicationsSettingsDeps.members,
+    audience: {
+      units: { getUnitFacts: (t: string, p: string) => registryQueries.getUnitFacts(t, p, null) },
+      members: createResidencyAudienceQueries(residencyUow, residencyProperties),
+      defaulters: createAnnouncementAudienceQueries(receivablesDeps.uow),
+    },
+  };
   const communications = {
     templates: new TemplateService(communicationsDeps),
     whatsappTemplates: new WhatsAppTemplateAdminService(communicationsDeps),
@@ -964,7 +998,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       ? { seedPreferences: new PreferenceService(communicationsSettingsDeps, { consentSource: 'seed' }) }
       : {}),
     channelSettings: new ChannelSettingsService(communicationsSettingsDeps),
-    usage: new UsageService(communicationsSettingsDeps),
+    usage,
     // I7 slice 3 (COM-01, COM-07): the in-app centre and the delivery log (read side; intake and dispatch run in the worker).
     inApp: new InAppCentreService(deliveryReadDeps),
     deliveryLog: new DeliveryLogService(deliveryReadDeps),
@@ -978,6 +1012,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       properties: communicationsSettingsDeps.properties,
       modules: communicationsSettingsDeps.modules,
     }),
+    announcements: new AnnouncementService(announcementDeps),
+    myAnnouncements: new MyAnnouncementService(announcementDeps),
   };
 
   return {
@@ -1039,5 +1075,22 @@ function fakeCheckoutOf(gateway: FakePaymentGateway): FakeCheckoutPort {
         eventId: delivery.eventId,
       };
     },
+  };
+}
+
+/**
+ * OQ-326 / API-07: the announcement files go through the shared signed-upload store (the platform signer, or the local and test
+ * fake). The confirm step reads the stored object's type and size and its leading bytes; a signer without those reads refuses to
+ * start rather than accept unchecked files.
+ */
+function announcementStorage(uploads: object): AnnouncementAttachmentStorage {
+  const u = uploads as Partial<AnnouncementAttachmentStorage>;
+  if (!u.presignUpload || !u.presignDownload || !u.inspectObject || !u.readPrefix)
+    throw new Error('the upload signer cannot inspect stored objects (announcement attachments, OQ-326)');
+  return {
+    presignUpload: (input) => u.presignUpload!.call(uploads, input),
+    presignDownload: (key, seconds) => u.presignDownload!.call(uploads, key, seconds),
+    inspectObject: (key) => u.inspectObject!.call(uploads, key),
+    readPrefix: (key, bytes) => u.readPrefix!.call(uploads, key, bytes),
   };
 }

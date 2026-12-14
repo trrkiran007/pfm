@@ -1,6 +1,13 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
+  AnnouncementAttachmentUploadBody,
+  AnnouncementListQuery,
+  CancelAnnouncementBody,
+  CreateAnnouncementBody,
+  MyAnnouncementListQuery,
+  SendAnnouncementBody,
+  UpdateAnnouncementBody,
   InAppNotificationListQuery,
   MessageListQuery,
   NotificationUsageQuery,
@@ -402,6 +409,217 @@ export class NotificationRulesController {
         },
         meta,
       ),
+    );
+  }
+}
+
+/**
+ * COM-04 (I7 slice 7): the property's announcements. Permissions (OQ-338), the communications module (ORG-04), the property
+ * checks and the logged 404s live in the use case; the controller parses, calls and maps.
+ */
+@Controller({ path: 'properties', version: '1' })
+export class AnnouncementsController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Post(':propertyId/announcements')
+  async create(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(CreateAnnouncementBody, body);
+    return unwrap(
+      await this.s.communications.announcements.create(
+        actor,
+        propertyId,
+        { title: b.title, body: b.body, audience: b.audience, channels: b.channels },
+        meta,
+      ),
+    );
+  }
+
+  @Get(':propertyId/announcements')
+  async list(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const q = parse(AnnouncementListQuery, query);
+    const page = unwrap(
+      await this.s.communications.announcements.list(
+        actor,
+        propertyId,
+        { limit: q.limit, cursor: q.cursor, status: q.status },
+        meta,
+      ),
+    );
+    const fields = parseList(q.fields);
+    return { items: page.items.map((i) => shape({ ...i }, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  @Get(':propertyId/announcements/:announcementId')
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('announcementId', ParseUuidV7Pipe) announcementId: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const q = parse(ReadParamsSchema, query);
+    return shape(
+      { ...unwrap(await this.s.communications.announcements.get(actor, propertyId, announcementId, meta)) },
+      parseList(q.fields),
+    );
+  }
+
+  @Patch(':propertyId/announcements/:announcementId')
+  async update(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('announcementId', ParseUuidV7Pipe) announcementId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(UpdateAnnouncementBody, body);
+    return unwrap(
+      await this.s.communications.announcements.update(
+        actor,
+        propertyId,
+        announcementId,
+        { version: b.version, title: b.title, body: b.body, audience: b.audience, channels: b.channels },
+        meta,
+      ),
+    );
+  }
+
+  /** BR-COM-05 / COM-06: counts per channel only. */
+  @Post(':propertyId/announcements/:announcementId/audience-preview')
+  @HttpCode(200)
+  async preview(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('announcementId', ParseUuidV7Pipe) announcementId: string,
+    @Meta() meta: RequestMeta,
+  ) {
+    return unwrap(await this.s.communications.announcements.preview(actor, propertyId, announcementId, meta));
+  }
+
+  /** COM-04 / ADR-0007: Idempotency-Key required; the same key replays the first answer. */
+  @Post(':propertyId/announcements/:announcementId/send')
+  @HttpCode(200)
+  @Idempotent()
+  async send(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('announcementId', ParseUuidV7Pipe) announcementId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const b = parse(SendAnnouncementBody, body);
+    const r = unwrap(
+      await this.s.communications.announcements.send(
+        actor,
+        propertyId,
+        announcementId,
+        {
+          version: b.version,
+          scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null,
+          idempotency: { key: idem.key, requestHash: idem.requestHash },
+        },
+        meta,
+      ),
+    );
+    return r.body;
+  }
+
+  @Post(':propertyId/announcements/:announcementId/cancel')
+  @HttpCode(200)
+  async cancel(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('announcementId', ParseUuidV7Pipe) announcementId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(CancelAnnouncementBody, body);
+    return unwrap(
+      await this.s.communications.announcements.cancel(actor, propertyId, announcementId, { version: b.version }, meta),
+    );
+  }
+
+  /** OQ-326 / API-07: a presigned POST under a UUID key. */
+  @Post(':propertyId/announcements/:announcementId/attachments/upload-url')
+  @HttpCode(200)
+  async requestUpload(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('announcementId', ParseUuidV7Pipe) announcementId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(AnnouncementAttachmentUploadBody, body);
+    return unwrap(
+      await this.s.communications.announcements.requestAttachmentUpload(
+        actor,
+        propertyId,
+        announcementId,
+        { fileName: b.fileName, contentType: b.contentType, sizeBytes: b.sizeBytes },
+        meta,
+      ),
+    );
+  }
+
+  /** OQ-326: the stored object's type, size and magic bytes are checked. */
+  @Post(':propertyId/announcements/:announcementId/attachments/:attachmentId/confirm')
+  @HttpCode(200)
+  async confirm(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) propertyId: string,
+    @Param('announcementId', ParseUuidV7Pipe) announcementId: string,
+    @Param('attachmentId', ParseUuidV7Pipe) attachmentId: string,
+    @Meta() meta: RequestMeta,
+  ) {
+    return unwrap(
+      await this.s.communications.announcements.confirmAttachment(
+        actor,
+        propertyId,
+        announcementId,
+        attachmentId,
+        meta,
+      ),
+    );
+  }
+}
+
+/** COM-04 / BR-ACC-02 (I7 slice 7): the announcements addressed to the caller. */
+@Controller({ path: 'me', version: '1' })
+export class MyAnnouncementsController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Get('announcements')
+  async list(@CurrentActor() actor: Actor, @Query() query: unknown, @Meta() meta: RequestMeta) {
+    const q = parse(MyAnnouncementListQuery, query);
+    const page = unwrap(
+      await this.s.communications.myAnnouncements.list(actor, { limit: q.limit, cursor: q.cursor }, meta),
+    );
+    const fields = parseList(q.fields);
+    return { items: page.items.map((i) => shape({ ...i }, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  @Get('announcements/:announcementId')
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param('announcementId', ParseUuidV7Pipe) announcementId: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const q = parse(ReadParamsSchema, query);
+    return shape(
+      { ...unwrap(await this.s.communications.myAnnouncements.get(actor, announcementId, meta)) },
+      parseList(q.fields),
     );
   }
 }

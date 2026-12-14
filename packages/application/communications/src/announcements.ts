@@ -501,7 +501,8 @@ export class AnnouncementService {
    * person. An empty audience is 422 AUDIENCE_EMPTY.
    */
   async preview(actor: Actor, propertyId: string, id: string, meta: RequestMeta): R<AudienceChannelCounts> {
-    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_READ, id, meta, false);
+    // OQ-338 (I7.md "Endpoints"): the preview is part of composing, announcement C (the auditor reads, never previews).
+    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_CREATE, id, meta, false);
     if (!e.ok) return e;
     const { tenantId, property } = e.value;
     const row = await this.d.uow.run(this.scope(e.value, actor), (tx) => tx.announcements.get(id));

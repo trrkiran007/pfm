@@ -193,6 +193,57 @@ export const codes = {
     409: ['VERSION_CONFLICT', 'INVALID_STATE'],
     422: ['PROPERTY_ARCHIVED'],
   },
+  // I7 slice 7 (COM-04, OQ-326, OQ-336, OQ-338).
+  createAnnouncement: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  listAnnouncements: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getAnnouncement: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  updateAnnouncement: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  previewAnnouncementAudience: {
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    422: ['AUDIENCE_EMPTY'],
+  },
+  sendAnnouncement: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+    422: ['PLAN_LIMIT_REACHED', 'AUDIENCE_EMPTY', 'PROPERTY_ARCHIVED'],
+  },
+  cancelAnnouncement: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  requestAnnouncementAttachmentUpload: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['INVALID_STATE'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  confirmAnnouncementAttachment: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['INVALID_STATE'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  listMyAnnouncements: { 400: ['VALIDATION_FAILED'], 403: ['MODULE_DISABLED'] },
+  getMyAnnouncement: { 400: ['VALIDATION_FAILED'], 403: ['MODULE_DISABLED'], 404: ['NOT_FOUND'] },
 } as const;
 
 const PROPERTY = '0196f3e2-3333-7aaa-8bbb-000000000006';
@@ -230,6 +281,44 @@ const DEFAULT_RULE = {
   enabled: true,
   version: 1,
   updatedAt: AT,
+};
+
+const TENANT_EXAMPLE = '0196f3e4-0000-7aaa-8bbb-000000000010';
+const ANNOUNCEMENT_REQUEST = {
+  title: 'Water supply interruption',
+  body: 'Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.',
+  audience: { kind: 'structure_nodes', structureNodeIds: ['0196f3e4-5555-7aaa-8bbb-000000000011'] },
+  channels: ['in_app', 'email'],
+};
+const ANNOUNCEMENT_FILE = {
+  id: '0196f3e4-5555-7aaa-8bbb-000000000012',
+  fileName: 'water-schedule.pdf',
+  contentType: 'application/pdf',
+  sizeBytes: 182044,
+  downloadUrl: null,
+};
+const ANNOUNCEMENT = {
+  id: '0196f3e4-5555-7aaa-8bbb-000000000013',
+  propertyId: PROPERTY,
+  ...ANNOUNCEMENT_REQUEST,
+  status: 'draft',
+  scheduledAt: null,
+  sendStartedAt: null,
+  sentAt: null,
+  cancelledAt: null,
+  recipientCount: null,
+  attachments: [] as (typeof ANNOUNCEMENT_FILE)[],
+  createdAt: AT,
+  updatedAt: AT,
+  version: 1,
+};
+const MY_ANNOUNCEMENT = {
+  id: ANNOUNCEMENT.id,
+  propertyId: PROPERTY,
+  title: ANNOUNCEMENT_REQUEST.title,
+  body: ANNOUNCEMENT_REQUEST.body,
+  publishedAt: AT,
+  attachments: [] as (typeof ANNOUNCEMENT_FILE)[],
 };
 
 export const examples = {
@@ -356,4 +445,45 @@ export const examples = {
     },
   },
   resetNotificationRule: { request: { version: 1 }, response: DEFAULT_RULE },
+  // I7 slice 7 (COM-04, OQ-326): synthetic ids and text; the key is built from UUIDs only.
+  createAnnouncement: { request: ANNOUNCEMENT_REQUEST, response: ANNOUNCEMENT },
+  listAnnouncements: { response: { items: [ANNOUNCEMENT], pageInfo: { nextCursor: null, hasNextPage: false } } },
+  getAnnouncement: {
+    response: {
+      ...ANNOUNCEMENT,
+      attachments: [{ ...ANNOUNCEMENT_FILE, downloadUrl: 'https://files.example.test/signed' }],
+    },
+  },
+  updateAnnouncement: {
+    request: { version: 1, title: 'Lift maintenance on Sunday' },
+    response: { ...ANNOUNCEMENT, title: 'Lift maintenance on Sunday', version: 2 },
+  },
+  previewAnnouncementAudience: { response: { recipients: 240, channels: { in_app: 240, email: 212, whatsapp: 0 } } },
+  sendAnnouncement: {
+    request: { version: 1, scheduledAt: '2026-12-20T04:30:00.000Z' },
+    response: { ...ANNOUNCEMENT, status: 'scheduled', scheduledAt: '2026-12-20T04:30:00.000Z', version: 2 },
+  },
+  cancelAnnouncement: {
+    request: { version: 2 },
+    response: { ...ANNOUNCEMENT, status: 'cancelled', cancelledAt: AT, version: 3 },
+  },
+  requestAnnouncementAttachmentUpload: {
+    request: { fileName: 'water-schedule.pdf', contentType: 'application/pdf', sizeBytes: 182044 },
+    response: {
+      attachmentId: ANNOUNCEMENT_FILE.id,
+      key: `announcements/${TENANT_EXAMPLE}/${PROPERTY}/${ANNOUNCEMENT.id}/${ANNOUNCEMENT_FILE.id}`,
+      url: 'https://files.example.test/upload',
+      fields: { key: `announcements/${TENANT_EXAMPLE}/${PROPERTY}/${ANNOUNCEMENT.id}/${ANNOUNCEMENT_FILE.id}` },
+      expiresAt: AT,
+      maxBytes: 182044,
+    },
+  },
+  confirmAnnouncementAttachment: { response: ANNOUNCEMENT_FILE },
+  listMyAnnouncements: { response: { items: [MY_ANNOUNCEMENT], pageInfo: { nextCursor: null, hasNextPage: false } } },
+  getMyAnnouncement: {
+    response: {
+      ...MY_ANNOUNCEMENT,
+      attachments: [{ ...ANNOUNCEMENT_FILE, downloadUrl: 'https://files.example.test/signed' }],
+    },
+  },
 } as const;

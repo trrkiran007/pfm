@@ -9,6 +9,8 @@ import type {
   SlotService,
 } from '@propsquare/application-bookings';
 import type {
+  AnnouncementService,
+  MyAnnouncementService,
   ChannelSettingsService,
   NotificationRuleService,
   DeliveryLogService,
@@ -174,5 +176,9 @@ export interface AppServices {
     readonly webhooks: MessagingWebhookService;
     /** I7 slice 6 (COM-03): the property's dues reminder schedule. */
     readonly notificationRules: NotificationRuleService;
+    /** I7 slice 7 (COM-04): the property's announcements (the fan-out and the scheduler run in the worker). */
+    readonly announcements: AnnouncementService;
+    /** I7 slice 7 (COM-04, BR-ACC-02): the announcements addressed to the caller. */
+    readonly myAnnouncements: MyAnnouncementService;
   };
 }

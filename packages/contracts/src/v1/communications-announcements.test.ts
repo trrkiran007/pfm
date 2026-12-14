@@ -96,7 +96,11 @@ describe('COM-04 announcement routes', () => {
     ]);
     // ADR-0007 / OQ-338: only the send takes an Idempotency-Key (it starts a fan-out that meters the plan).
     expect(OPS.filter((id) => (OP(id) as { idempotent?: boolean }).idempotent)).toEqual(['sendAnnouncement']);
-    expect(codesOf(OP('sendAnnouncement'))).toMatchObject({
+    // The operation's own codes; codesOf adds the ADR-0007 key codes of an idempotent route.
+    expect(codesOf(OP('sendAnnouncement'))[400]).toEqual(
+      expect.arrayContaining(['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED']),
+    );
+    expect(OP('sendAnnouncement').codes).toEqual({
       400: ['VALIDATION_FAILED'],
       403: ['FORBIDDEN', 'MODULE_DISABLED'],
       404: ['NOT_FOUND'],

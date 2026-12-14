@@ -1,4 +1,4 @@
-import { UuidV7Schema } from '../common';
+import { UuidSchema, UuidV7Schema } from '../common';
 import { NOTIFICATION_TEMPLATE_KEY_RE } from '../events/communications';
 import { z } from '../zod';
 import { ReadParamsSchema, VersionSchema } from './shared';
@@ -480,3 +480,211 @@ export const NotificationRulesResponse = z
 
 /** R42 / OQ-400: the reset of the property's own rule, at the version read. */
 export const ResetNotificationRuleBody = z.object({ version: VersionSchema }).strict().openapi('ResetNotificationRule');
+
+// ---------------------------------------------------------------- I7 slice 7: announcements (COM-04) -----------------------
+
+/**
+ * COM-04 / OQ-327: the audience, exactly one kind. Structure nodes include their descendants and every list is resolved when
+ * sending starts; defaulters are at least `minDaysOverdue` days overdue (default 1, BR-BIL-06). Transport shape only: the domain
+ * de-duplicates and sorts the lists and answers 400 VALIDATION_FAILED on any other rule.
+ */
+const AudienceIdList = (max: number) => z.array(UuidSchema).min(1).max(max);
+export const AnnouncementAudienceSchema = z
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('property') }).strict(),
+    z.object({ kind: z.literal('structure_nodes'), structureNodeIds: AudienceIdList(100) }).strict(),
+    z.object({ kind: z.literal('unit_types'), unitTypeIds: AudienceIdList(50) }).strict(),
+    z
+      .object({
+        kind: z.literal('occupancy_types'),
+        occupancyTypes: z
+          .array(z.enum(['owner', 'tenant_occupant', 'family', 'lessee']))
+          .min(1)
+          .max(4),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal('defaulters'),
+        minDaysOverdue: z.number().int().min(1).max(365).optional().openapi({ description: 'Default 1 (BR-BIL-06).' }),
+      })
+      .strict(),
+    z.object({ kind: z.literal('members'), memberIds: AudienceIdList(1000) }).strict(),
+  ])
+  .openapi('AnnouncementAudience', {
+    description:
+      'One kind per announcement: the whole property, structure nodes (with their descendants), unit types, occupancy types, defaulters at least N days overdue, or a member list. Resolved when sending starts; archived members and other properties’ members never receive it.',
+  });
+const AnnouncementTitle = z
+  .string()
+  .min(1)
+  .max(150)
+  .refine((s) => !/[\r\n]/.test(s), 'must be one line');
+const AnnouncementBodyText = z.string().min(1).max(5000);
+const AnnouncementChannels = z.array(TemplateChannelSchema).min(1).max(3);
+export const AnnouncementStatusSchema = z
+  .enum(['draft', 'scheduled', 'sending', 'sent', 'cancelled'])
+  .openapi('AnnouncementStatus');
+export const AnnouncementContentTypeSchema = z
+  .enum(['application/pdf', 'image/png', 'image/jpeg'])
+  .openapi('AnnouncementAttachmentContentType');
+
+export const AnnouncementParams = z.object({ propertyId: UuidV7Schema, announcementId: UuidV7Schema });
+export const AnnouncementAttachmentParams = AnnouncementParams.extend({ attachmentId: UuidV7Schema });
+export const MyAnnouncementParams = z.object({ announcementId: UuidV7Schema });
+
+/** COM-04: a draft (staff with announcement create: tenant admin, property manager, accountant and front desk, OQ-338). */
+export const CreateAnnouncementBody = z
+  .object({
+    title: AnnouncementTitle,
+    body: AnnouncementBodyText,
+    audience: AnnouncementAudienceSchema,
+    channels: AnnouncementChannels,
+  })
+  .strict()
+  .openapi('CreateAnnouncement');
+
+/** COM-04: a change to a draft at the version read; at least one field. */
+export const UpdateAnnouncementBody = z
+  .object({
+    version: VersionSchema,
+    title: AnnouncementTitle.optional(),
+    body: AnnouncementBodyText.optional(),
+    audience: AnnouncementAudienceSchema.optional(),
+    channels: AnnouncementChannels.optional(),
+  })
+  .strict()
+  .refine(
+    (b) => b.title !== undefined || b.body !== undefined || b.audience !== undefined || b.channels !== undefined,
+    { message: 'must change at least one of title, body, audience or channels' },
+  )
+  .openapi('UpdateAnnouncement');
+
+/** COM-04 / OQ-335: send now (no `scheduledAt`, or null) or at a future instant at most 90 days ahead. */
+export const SendAnnouncementBody = z
+  .object({
+    version: VersionSchema,
+    scheduledAt: IsoInstant.nullable()
+      .optional()
+      .openapi({
+        description: 'Omitted or null: send now. An instant in the future, at most 90 days ahead: schedule.',
+      }),
+  })
+  .strict()
+  .openapi('SendAnnouncement');
+
+export const CancelAnnouncementBody = z.object({ version: VersionSchema }).strict().openapi('CancelAnnouncement');
+
+/** OQ-326 / API-07: one file of at most 5 MB, PDF, PNG or JPEG; at most three per announcement. */
+export const AnnouncementAttachmentUploadBody = z
+  .object({
+    fileName: z
+      .string()
+      .min(1)
+      .max(120)
+      .refine((s) => !/[\\/\r\n]/.test(s), 'must be a plain file name'),
+    contentType: AnnouncementContentTypeSchema,
+    sizeBytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(5 * 1024 * 1024),
+  })
+  .strict()
+  .openapi('AnnouncementAttachmentUploadRequest');
+
+export const AnnouncementAttachmentUploadView = z
+  .object({
+    attachmentId: UuidV7Schema,
+    key: z.string().openapi({ description: 'The object key, built from UUIDs only (never a number or a name).' }),
+    url: z.string(),
+    fields: z.record(z.string()),
+    expiresAt: IsoInstant,
+    maxBytes: z.number().int(),
+  })
+  .openapi('AnnouncementAttachmentUpload');
+
+export const AnnouncementAttachmentSchema = z
+  .object({
+    id: UuidV7Schema,
+    fileName: z.string(),
+    contentType: AnnouncementContentTypeSchema,
+    sizeBytes: z.number().int(),
+    downloadUrl: z
+      .string()
+      .nullable()
+      .openapi({
+        description: 'API-07: a short-lived signed link on reads of one announcement; null in lists and writes.',
+      }),
+  })
+  .openapi('AnnouncementAttachment');
+
+export const AnnouncementSchema = z
+  .object({
+    id: UuidV7Schema,
+    propertyId: UuidV7Schema,
+    title: z.string(),
+    body: z.string(),
+    audience: AnnouncementAudienceSchema,
+    channels: z.array(TemplateChannelSchema),
+    status: AnnouncementStatusSchema,
+    scheduledAt: IsoInstant.nullable(),
+    sendStartedAt: IsoInstant.nullable(),
+    sentAt: IsoInstant.nullable(),
+    cancelledAt: IsoInstant.nullable(),
+    recipientCount: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: 'Set once the recipients are resolved when sending starts.' }),
+    attachments: z.array(AnnouncementAttachmentSchema),
+    createdAt: IsoInstant,
+    updatedAt: IsoInstant,
+    version: z.number().int().min(1),
+  })
+  .openapi('Announcement');
+
+/** API-08: cursor-paged, newest first; `status` filters. */
+export const AnnouncementListQuery = ReadParamsSchema.extend({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: UuidV7Schema.optional().openapi({ description: 'The `nextCursor` of the previous page.' }),
+  status: AnnouncementStatusSchema.optional(),
+})
+  .strict()
+  .openapi('AnnouncementListQuery');
+export const AnnouncementsResponse = z
+  .object({ items: z.array(AnnouncementSchema), pageInfo: PageInfoSchema })
+  .openapi('Announcements');
+
+/** BR-COM-05 / COM-06: how many recipients and, per channel, how many the policy reaches. Counts only, never a person. */
+export const AnnouncementAudienceCountsSchema = z
+  .object({
+    recipients: z.number().int().min(0),
+    channels: z.object({
+      in_app: z.number().int().min(0),
+      email: z.number().int().min(0),
+      whatsapp: z.number().int().min(0),
+    }),
+  })
+  .openapi('AnnouncementAudienceCounts');
+
+/** COM-04 /me: what a recipient sees (never the audience, the channels, the counts or the state). */
+export const MyAnnouncementSchema = z
+  .object({
+    id: UuidV7Schema,
+    propertyId: UuidV7Schema,
+    title: z.string(),
+    body: z.string(),
+    publishedAt: IsoInstant.nullable(),
+    attachments: z.array(AnnouncementAttachmentSchema),
+  })
+  .openapi('MyAnnouncement');
+export const MyAnnouncementListQuery = ReadParamsSchema.extend({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: UuidV7Schema.optional().openapi({ description: 'The `nextCursor` of the previous page.' }),
+})
+  .strict()
+  .openapi('MyAnnouncementListQuery');
+export const MyAnnouncementsResponse = z
+  .object({ items: z.array(MyAnnouncementSchema), pageInfo: PageInfoSchema })
+  .openapi('MyAnnouncements');

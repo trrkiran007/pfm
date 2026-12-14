@@ -108,6 +108,10 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // I7 slice 1 (ADR-0007, COM-05, OQ-113 ruling; OQ-354, owner ruling R12: new routes are appended): a template test send
       // calls a provider, so a repeated request answers the first send. Appended last; the existing entries are unchanged.
       'POST /properties/{propertyId}/notification-templates/{templateId}/test-send',
+      // I7 slice 7 (ADR-0007, COM-04, OQ-336, OQ-113 ruling; R12: new routes are appended): an announcement send starts a fan-out
+      // that meters the plan, so a repeated request answers the first send (I7.md "Endpoints"). Appended last; the existing
+      // entries are unchanged.
+      'POST /properties/{propertyId}/announcements/{announcementId}/send',
     ]);
   });
 });

@@ -147,7 +147,7 @@ describe('COM-04 POST and GET /properties/{propertyId}/announcements', () => {
   });
 
   it('API-08: the list is cursor-paged newest first, filtered by status, narrowed by fields; the auditor reads; the consumer is 403', async () => {
-    const a = await create(w.alpha.pm.accessToken, w.alpha.p2);
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p2);
     const b = await create(w.alpha.admin.accessToken, w.alpha.p2);
     const first = await h.get(list(w.alpha.p2), w.alpha.auditor.accessToken, { limit: 1 });
     // The auditor is scoped to p1 only: p2 is another property (404, logged); the tenant admin pages p2.
@@ -370,19 +370,23 @@ describe('COM-04 / OQ-336 POST .../announcements/{announcementId}/send (Idempote
   });
 
   it('OQ-336: at 100% of the plan’s monthly volume the send is 422 PLAN_LIMIT_REACHED and nothing changes; an empty audience is 422 AUDIENCE_EMPTY', async () => {
-    const plan = await h.db.superPool.query<{ l: number | null }>(
-      `SELECT (p.limits ->> 'monthlyNotifications')::int AS l FROM tenancy.tenant t JOIN tenancy.plan p ON p.id = t.plan_id WHERE t.id = $1`,
+    // The demo plan has no monthly volume; this test gives beta's plan one (10) and the month 10 emails, then restores both.
+    const plan = await h.db.superPool.query<{ id: string; limits: Record<string, unknown> }>(
+      `SELECT p.id, p.limits FROM tenancy.tenant t JOIN tenancy.plan p ON p.id = t.plan_id WHERE t.id = $1`,
       [w.beta.tenantId],
     );
-    const limit = plan.rows[0]?.l;
-    expect(limit, 'the seeded plan has a monthly notification volume').toEqual(expect.any(Number));
+    const { id: planId, limits } = plan.rows[0]!;
     const month = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' })
       .format(h.clock.now())
       .slice(0, 7);
     const counter = h.ids.next();
+    await h.db.superPool.query(`UPDATE tenancy.plan SET limits = $2::jsonb WHERE id = $1`, [
+      planId,
+      JSON.stringify({ ...limits, monthlyNotifications: 10 }),
+    ]);
     await h.db.superPool.query(
-      `INSERT INTO communications.usage_counter (id, tenant_id, usage_month, channel, count) VALUES ($1, $2, $3, 'email', $4)`,
-      [counter, w.beta.tenantId, month, limit],
+      `INSERT INTO communications.usage_counter (id, tenant_id, usage_month, channel, count) VALUES ($1, $2, $3, 'email', 10)`,
+      [counter, w.beta.tenantId, month],
     );
     try {
       const a = await create(w.beta.admin.accessToken, w.beta.p1);
@@ -394,6 +398,10 @@ describe('COM-04 / OQ-336 POST .../announcements/{announcementId}/send (Idempote
       });
     } finally {
       await h.db.superPool.query(`DELETE FROM communications.usage_counter WHERE id = $1`, [counter]);
+      await h.db.superPool.query(`UPDATE tenancy.plan SET limits = $2::jsonb WHERE id = $1`, [
+        planId,
+        JSON.stringify(limits),
+      ]);
     }
     const empty = await create(w.beta.admin.accessToken, w.beta.p1, {
       audience: { kind: 'members', memberIds: [residentMember] },

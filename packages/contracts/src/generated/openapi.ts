@@ -4781,6 +4781,216 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/announcements': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The property's announcements, newest first
+     * @description COM-04 (I7 slice 7). Cursor-paged (`limit` at most 100, `cursor`), newest first, filtered by `status`; `fields` narrows each item; attachments carry no download link in the list. Staff with announcement read (the auditor included, OQ-338); the consumer is 403 FORBIDDEN (they read `/me/announcements`); another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
+     *
+     *     Requirements: COM-04, OQ-338, BR-ACC-01, API-08
+     */
+    get: operations['listAnnouncements'];
+    put?: never;
+    /**
+     * Create an announcement draft
+     * @description COM-04 (I7 slice 7). A draft: title (one line, at most 150), body (at most 5,000), the audience (exactly one kind, OQ-327) and the channels (in_app, email, whatsapp). Nothing is sent until `send`. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); auditor and consumer are 403 FORBIDDEN; another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED; an archived property is 422 PROPERTY_ARCHIVED. Audited.
+     *
+     *     Requirements: COM-04, OQ-327, OQ-338, BR-ACC-01
+     */
+    post: operations['createAnnouncement'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/announcements/{announcementId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One announcement, with signed attachment downloads
+     * @description COM-04 / OQ-326 / API-07 (I7 slice 7). The announcement with its state, the resolved recipient count once sending started, and its confirmed attachments, each with a short-lived signed download link. Staff with announcement read; another tenant's or property's announcement is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
+     *
+     *     Requirements: COM-04, OQ-326, OQ-338, BR-ACC-01, API-07, API-08
+     */
+    get: operations['getAnnouncement'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Edit an announcement draft (version)
+     * @description COM-04 (I7 slice 7). Changes the title, body, audience or channels of a draft at the `version` read: a stale one is 409 VERSION_CONFLICT; one no longer a draft is 409 INVALID_STATE. Tenant admin and property manager (announcement update, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged); the communications module disabled is 403 MODULE_DISABLED. Audited.
+     *
+     *     Requirements: COM-04, OQ-338, BR-ACC-01
+     */
+    patch: operations['updateAnnouncement'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/announcements/{announcementId}/audience-preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * How many recipients, and how many per channel (counts only)
+     * @description COM-04 / BR-COM-05 / COM-06 (I7 slice 7). Resolves the audience now and counts, per channel, the recipients the policy reaches after the property's channels, the plan, opt-outs, WhatsApp consent and contact points (quiet hours only delay). Counts only, never a person. An audience that resolves no member is 422 AUDIENCE_EMPTY. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged).
+     *
+     *     Requirements: COM-04, BR-COM-05, COM-06, OQ-338, BR-ACC-01
+     */
+    post: operations['previewAnnouncementAudience'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/announcements/{announcementId}/send': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send an announcement now, or schedule it (Idempotency-Key)
+     * @description COM-04 / OQ-335 / OQ-336 (I7 slice 7). Without `scheduledAt` the draft moves to `sending` and the fan-out starts (recipients are resolved then, each notified once per channel, BR-COM-02); with a future `scheduledAt` (at most 90 days ahead) it moves to `scheduled` and the scheduler sends it then. At or above 100% of the plan's monthly notification volume the send is 422 PLAN_LIMIT_REACHED (transactional notices are never blocked); an audience that resolves no member is 422 AUDIENCE_EMPTY. The same Idempotency-Key replays the first answer; another key once the draft has moved is 409 INVALID_STATE; a stale `version` is 409 VERSION_CONFLICT. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged). Audited.
+     *
+     *     Requirements: COM-04, OQ-335, OQ-336, OQ-338, BR-COM-02, BR-ACC-01
+     */
+    post: operations['sendAnnouncement'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/announcements/{announcementId}/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel a draft or a scheduled announcement (version)
+     * @description COM-04 / OQ-335 (I7 slice 7). A draft or a scheduled announcement is cancelled at the `version` read (a stale one is 409 VERSION_CONFLICT); once sending started it cannot be cancelled (409 INVALID_STATE). Tenant admin and property manager (announcement delete, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged). Audited.
+     *
+     *     Requirements: COM-04, OQ-335, OQ-338, BR-ACC-01
+     */
+    post: operations['cancelAnnouncement'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/announcements/{announcementId}/attachments/upload-url': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Signed upload for an announcement file (PDF, PNG or JPEG, at most 5 MB; confirm afterwards)
+     * @description COM-04 / OQ-326 / API-07 (I7 slice 7). A presigned POST under a key built from UUIDs only, valid for a few minutes, for one file of a draft; at most three confirmed files per announcement (400 VALIDATION_FAILED). Confirm the upload afterwards. A draft only (409 INVALID_STATE otherwise). Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); another tenant's or property's announcement is 404 (logged). Audited.
+     *
+     *     Requirements: COM-04, OQ-326, API-07, OQ-338
+     */
+    post: operations['requestAnnouncementAttachmentUpload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/announcements/{announcementId}/attachments/{attachmentId}/confirm': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Attach an uploaded file after checking the stored object (type, size and magic bytes)
+     * @description COM-04 / OQ-326 / API-07 (I7 slice 7). The stored object must exist (404 otherwise), carry the declared type and size, and its leading bytes must show a PDF, PNG or JPEG (400 VALIDATION_FAILED, field `file`). Confirming twice answers the same file. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); another tenant's or property's announcement is 404 (logged). Audited.
+     *
+     *     Requirements: COM-04, OQ-326, API-07, OQ-338
+     */
+    post: operations['confirmAnnouncementAttachment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/announcements': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The announcements addressed to the caller, newest first
+     * @description COM-04 / BR-ACC-02 (I7 slice 7). The announcements of the caller's active property that the caller (as a member) is a recipient of, once sending started; never the audience, channels or counts. Cursor-paged (`limit` at most 100, `cursor`). A caller without a member in the property gets an empty list. The communications module disabled is 403 MODULE_DISABLED.
+     *
+     *     Requirements: COM-04, BR-ACC-02, API-08
+     */
+    get: operations['listMyAnnouncements'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/announcements/{announcementId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One announcement addressed to the caller, with signed attachment downloads
+     * @description COM-04 / OQ-326 / BR-ACC-02 (I7 slice 7). An announcement the caller is a recipient of, with short-lived signed attachment downloads (API-07). Any other announcement (not addressed to the caller, not yet sent, or another tenant’s) is 404 NOT_FOUND and the attempt is logged. The communications module disabled is 403 MODULE_DISABLED.
+     *
+     *     Requirements: COM-04, OQ-326, BR-ACC-02, API-07
+     */
+    get: operations['getMyAnnouncement'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10088,6 +10298,174 @@ export interface components {
     ResetNotificationRule: {
       /** @description Current version of the record (optimistic locking). */
       version: number;
+    };
+    /** @description One kind per announcement: the whole property, structure nodes (with their descendants), unit types, occupancy types, defaulters at least N days overdue, or a member list. Resolved when sending starts; archived members and other properties’ members never receive it. */
+    AnnouncementAudience:
+      | {
+          /** @enum {string} */
+          kind: 'property';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'structure_nodes';
+          structureNodeIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'unit_types';
+          unitTypeIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'occupancy_types';
+          occupancyTypes: ('owner' | 'tenant_occupant' | 'family' | 'lessee')[];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'defaulters';
+          /** @description Default 1 (BR-BIL-06). */
+          minDaysOverdue?: number;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'members';
+          memberIds: string[];
+        };
+    /** @enum {string} */
+    AnnouncementStatus: 'draft' | 'scheduled' | 'sending' | 'sent' | 'cancelled';
+    /** @enum {string} */
+    AnnouncementAttachmentContentType: 'application/pdf' | 'image/png' | 'image/jpeg';
+    AnnouncementAttachment: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      fileName: string;
+      contentType: components['schemas']['AnnouncementAttachmentContentType'];
+      sizeBytes: number;
+      /** @description API-07: a short-lived signed link on reads of one announcement; null in lists and writes. */
+      downloadUrl: string | null;
+    };
+    Announcement: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      title: string;
+      body: string;
+      audience: components['schemas']['AnnouncementAudience'];
+      channels: components['schemas']['TemplateChannel'][];
+      status: components['schemas']['AnnouncementStatus'];
+      /** Format: date-time */
+      scheduledAt: string | null;
+      /** Format: date-time */
+      sendStartedAt: string | null;
+      /** Format: date-time */
+      sentAt: string | null;
+      /** Format: date-time */
+      cancelledAt: string | null;
+      /** @description Set once the recipients are resolved when sending starts. */
+      recipientCount: number | null;
+      attachments: components['schemas']['AnnouncementAttachment'][];
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      updatedAt: string;
+      version: number;
+    };
+    CreateAnnouncement: {
+      title: string;
+      body: string;
+      audience: components['schemas']['AnnouncementAudience'];
+      channels: components['schemas']['TemplateChannel'][];
+    };
+    Announcements: {
+      items: components['schemas']['Announcement'][];
+      pageInfo: {
+        nextCursor: string | null;
+        hasNextPage: boolean;
+      };
+    };
+    UpdateAnnouncement: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      title?: string;
+      body?: string;
+      audience?: components['schemas']['AnnouncementAudience'];
+      channels?: components['schemas']['TemplateChannel'][];
+    };
+    AnnouncementAudienceCounts: {
+      recipients: number;
+      channels: {
+        in_app: number;
+        email: number;
+        whatsapp: number;
+      };
+    };
+    SendAnnouncement: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      /**
+       * Format: date-time
+       * @description Omitted or null: send now. An instant in the future, at most 90 days ahead: schedule.
+       */
+      scheduledAt?: string | null;
+    };
+    CancelAnnouncement: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
+    AnnouncementAttachmentUpload: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      attachmentId: string;
+      /** @description The object key, built from UUIDs only (never a number or a name). */
+      key: string;
+      url: string;
+      fields: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      expiresAt: string;
+      maxBytes: number;
+    };
+    AnnouncementAttachmentUploadRequest: {
+      fileName: string;
+      contentType: components['schemas']['AnnouncementAttachmentContentType'];
+      sizeBytes: number;
+    };
+    MyAnnouncement: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      title: string;
+      body: string;
+      /** Format: date-time */
+      publishedAt: string | null;
+      attachments: components['schemas']['AnnouncementAttachment'][];
+    };
+    MyAnnouncements: {
+      items: components['schemas']['MyAnnouncement'][];
+      pageInfo: {
+        nextCursor: string | null;
+        hasNextPage: boolean;
+      };
     };
   };
   responses: never;
@@ -42760,6 +43138,1665 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listAnnouncements: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+        limit?: number;
+        cursor?: string;
+        status?: components['schemas']['AnnouncementStatus'];
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The property's announcements, newest first */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3e4-5555-7aaa-8bbb-000000000013",
+           *           "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *           "title": "Water supply interruption",
+           *           "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+           *           "audience": {
+           *             "kind": "structure_nodes",
+           *             "structureNodeIds": [
+           *               "0196f3e4-5555-7aaa-8bbb-000000000011"
+           *             ]
+           *           },
+           *           "channels": [
+           *             "in_app",
+           *             "email"
+           *           ],
+           *           "status": "draft",
+           *           "scheduledAt": null,
+           *           "sendStartedAt": null,
+           *           "sentAt": null,
+           *           "cancelledAt": null,
+           *           "recipientCount": null,
+           *           "attachments": [],
+           *           "createdAt": "2026-12-10T04:30:00.000Z",
+           *           "updatedAt": "2026-12-10T04:30:00.000Z",
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['Announcements'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createAnnouncement: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "title": "Water supply interruption",
+         *       "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+         *       "audience": {
+         *         "kind": "structure_nodes",
+         *         "structureNodeIds": [
+         *           "0196f3e4-5555-7aaa-8bbb-000000000011"
+         *         ]
+         *       },
+         *       "channels": [
+         *         "in_app",
+         *         "email"
+         *       ]
+         *     }
+         */
+        'application/json': components['schemas']['CreateAnnouncement'];
+      };
+    };
+    responses: {
+      /** @description Create an announcement draft */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e4-5555-7aaa-8bbb-000000000013",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *       "title": "Water supply interruption",
+           *       "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+           *       "audience": {
+           *         "kind": "structure_nodes",
+           *         "structureNodeIds": [
+           *           "0196f3e4-5555-7aaa-8bbb-000000000011"
+           *         ]
+           *       },
+           *       "channels": [
+           *         "in_app",
+           *         "email"
+           *       ],
+           *       "status": "draft",
+           *       "scheduledAt": null,
+           *       "sendStartedAt": null,
+           *       "sentAt": null,
+           *       "cancelledAt": null,
+           *       "recipientCount": null,
+           *       "attachments": [],
+           *       "createdAt": "2026-12-10T04:30:00.000Z",
+           *       "updatedAt": "2026-12-10T04:30:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Announcement'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getAnnouncement: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        announcementId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One announcement, with signed attachment downloads */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e4-5555-7aaa-8bbb-000000000013",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *       "title": "Water supply interruption",
+           *       "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+           *       "audience": {
+           *         "kind": "structure_nodes",
+           *         "structureNodeIds": [
+           *           "0196f3e4-5555-7aaa-8bbb-000000000011"
+           *         ]
+           *       },
+           *       "channels": [
+           *         "in_app",
+           *         "email"
+           *       ],
+           *       "status": "draft",
+           *       "scheduledAt": null,
+           *       "sendStartedAt": null,
+           *       "sentAt": null,
+           *       "cancelledAt": null,
+           *       "recipientCount": null,
+           *       "attachments": [
+           *         {
+           *           "id": "0196f3e4-5555-7aaa-8bbb-000000000012",
+           *           "fileName": "water-schedule.pdf",
+           *           "contentType": "application/pdf",
+           *           "sizeBytes": 182044,
+           *           "downloadUrl": "https://files.example.test/signed"
+           *         }
+           *       ],
+           *       "createdAt": "2026-12-10T04:30:00.000Z",
+           *       "updatedAt": "2026-12-10T04:30:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Announcement'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateAnnouncement: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        announcementId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1,
+         *       "title": "Lift maintenance on Sunday"
+         *     }
+         */
+        'application/json': components['schemas']['UpdateAnnouncement'];
+      };
+    };
+    responses: {
+      /** @description Edit an announcement draft (version) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e4-5555-7aaa-8bbb-000000000013",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *       "title": "Lift maintenance on Sunday",
+           *       "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+           *       "audience": {
+           *         "kind": "structure_nodes",
+           *         "structureNodeIds": [
+           *           "0196f3e4-5555-7aaa-8bbb-000000000011"
+           *         ]
+           *       },
+           *       "channels": [
+           *         "in_app",
+           *         "email"
+           *       ],
+           *       "status": "draft",
+           *       "scheduledAt": null,
+           *       "sendStartedAt": null,
+           *       "sentAt": null,
+           *       "cancelledAt": null,
+           *       "recipientCount": null,
+           *       "attachments": [],
+           *       "createdAt": "2026-12-10T04:30:00.000Z",
+           *       "updatedAt": "2026-12-10T04:30:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['Announcement'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  previewAnnouncementAudience: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        announcementId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description How many recipients, and how many per channel (counts only) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "recipients": 240,
+           *       "channels": {
+           *         "in_app": 240,
+           *         "email": 212,
+           *         "whatsapp": 0
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['AnnouncementAudienceCounts'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: AUDIENCE_EMPTY. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "AUDIENCE_EMPTY",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  sendAnnouncement: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        announcementId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1,
+         *       "scheduledAt": "2026-12-20T04:30:00.000Z"
+         *     }
+         */
+        'application/json': components['schemas']['SendAnnouncement'];
+      };
+    };
+    responses: {
+      /** @description Send an announcement now, or schedule it (Idempotency-Key) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e4-5555-7aaa-8bbb-000000000013",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *       "title": "Water supply interruption",
+           *       "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+           *       "audience": {
+           *         "kind": "structure_nodes",
+           *         "structureNodeIds": [
+           *           "0196f3e4-5555-7aaa-8bbb-000000000011"
+           *         ]
+           *       },
+           *       "channels": [
+           *         "in_app",
+           *         "email"
+           *       ],
+           *       "status": "scheduled",
+           *       "scheduledAt": "2026-12-20T04:30:00.000Z",
+           *       "sendStartedAt": null,
+           *       "sentAt": null,
+           *       "cancelledAt": null,
+           *       "recipientCount": null,
+           *       "attachments": [],
+           *       "createdAt": "2026-12-10T04:30:00.000Z",
+           *       "updatedAt": "2026-12-10T04:30:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['Announcement'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PLAN_LIMIT_REACHED, AUDIENCE_EMPTY, PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PLAN_LIMIT_REACHED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  cancelAnnouncement: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        announcementId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 2
+         *     }
+         */
+        'application/json': components['schemas']['CancelAnnouncement'];
+      };
+    };
+    responses: {
+      /** @description Cancel a draft or a scheduled announcement (version) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e4-5555-7aaa-8bbb-000000000013",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *       "title": "Water supply interruption",
+           *       "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+           *       "audience": {
+           *         "kind": "structure_nodes",
+           *         "structureNodeIds": [
+           *           "0196f3e4-5555-7aaa-8bbb-000000000011"
+           *         ]
+           *       },
+           *       "channels": [
+           *         "in_app",
+           *         "email"
+           *       ],
+           *       "status": "cancelled",
+           *       "scheduledAt": null,
+           *       "sendStartedAt": null,
+           *       "sentAt": null,
+           *       "cancelledAt": "2026-12-10T04:30:00.000Z",
+           *       "recipientCount": null,
+           *       "attachments": [],
+           *       "createdAt": "2026-12-10T04:30:00.000Z",
+           *       "updatedAt": "2026-12-10T04:30:00.000Z",
+           *       "version": 3
+           *     }
+           */
+          'application/json': components['schemas']['Announcement'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  requestAnnouncementAttachmentUpload: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        announcementId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "fileName": "water-schedule.pdf",
+         *       "contentType": "application/pdf",
+         *       "sizeBytes": 182044
+         *     }
+         */
+        'application/json': components['schemas']['AnnouncementAttachmentUploadRequest'];
+      };
+    };
+    responses: {
+      /** @description Signed upload for an announcement file (PDF, PNG or JPEG, at most 5 MB; confirm afterwards) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "attachmentId": "0196f3e4-5555-7aaa-8bbb-000000000012",
+           *       "key": "announcements/0196f3e4-0000-7aaa-8bbb-000000000010/0196f3e2-3333-7aaa-8bbb-000000000006/0196f3e4-5555-7aaa-8bbb-000000000013/0196f3e4-5555-7aaa-8bbb-000000000012",
+           *       "url": "https://files.example.test/upload",
+           *       "fields": {
+           *         "key": "announcements/0196f3e4-0000-7aaa-8bbb-000000000010/0196f3e2-3333-7aaa-8bbb-000000000006/0196f3e4-5555-7aaa-8bbb-000000000013/0196f3e4-5555-7aaa-8bbb-000000000012"
+           *       },
+           *       "expiresAt": "2026-12-10T04:30:00.000Z",
+           *       "maxBytes": 182044
+           *     }
+           */
+          'application/json': components['schemas']['AnnouncementAttachmentUpload'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  confirmAnnouncementAttachment: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        announcementId: string;
+        attachmentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Attach an uploaded file after checking the stored object (type, size and magic bytes) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e4-5555-7aaa-8bbb-000000000012",
+           *       "fileName": "water-schedule.pdf",
+           *       "contentType": "application/pdf",
+           *       "sizeBytes": 182044,
+           *       "downloadUrl": null
+           *     }
+           */
+          'application/json': components['schemas']['AnnouncementAttachment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listMyAnnouncements: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+        limit?: number;
+        cursor?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The announcements addressed to the caller, newest first */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3e4-5555-7aaa-8bbb-000000000013",
+           *           "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *           "title": "Water supply interruption",
+           *           "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+           *           "publishedAt": "2026-12-10T04:30:00.000Z",
+           *           "attachments": []
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['MyAnnouncements'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "MODULE_DISABLED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getMyAnnouncement: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        announcementId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One announcement addressed to the caller, with signed attachment downloads */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e4-5555-7aaa-8bbb-000000000013",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+           *       "title": "Water supply interruption",
+           *       "body": "Water supply will be interrupted on Sunday from 10:00 to 14:00 for tank cleaning.",
+           *       "publishedAt": "2026-12-10T04:30:00.000Z",
+           *       "attachments": [
+           *         {
+           *           "id": "0196f3e4-5555-7aaa-8bbb-000000000012",
+           *           "fileName": "water-schedule.pdf",
+           *           "contentType": "application/pdf",
+           *           "sizeBytes": 182044,
+           *           "downloadUrl": "https://files.example.test/signed"
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['MyAnnouncement'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "MODULE_DISABLED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"

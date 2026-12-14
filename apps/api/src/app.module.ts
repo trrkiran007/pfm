@@ -54,8 +54,10 @@ import { AuthController } from './modules/auth.controller';
 import { MeController } from './modules/me.controller';
 import { PlatformController } from './modules/platform.controller';
 import {
+  AnnouncementsController,
   CommunicationSettingsController,
   DeliveryLogController,
+  MyAnnouncementsController,
   MyNotificationPreferencesController,
   MyNotificationsController,
   NotificationTemplatesController,
@@ -138,6 +140,9 @@ export class AppModule {
         MessagingWebhookController,
         // I7 slice 6 (COM-03): the dues reminder schedule (appended, R12).
         NotificationRulesController,
+        // I7 slice 7 (COM-04): announcements and /me/announcements (appended, R12).
+        AnnouncementsController,
+        MyAnnouncementsController,
       ],
       providers: [
         ...base,
