@@ -159,6 +159,11 @@ const TEXT: Readonly<Record<string, { readonly subject: string; readonly line: s
     subject: 'Message limit reached for {{usage.month}}',
     line: '{{tenant.name}} has sent {{usage.sent}} of {{usage.limit}} included messages in {{usage.month}}. Transactional notices continue.',
   },
+  // I7 slice 7 fix (R47, OQ-434): the author's notice that the system cancelled a scheduled announcement (migration 0142).
+  'communications.announcement.auto_cancelled': {
+    subject: 'Announcement not sent: {{announcement.title}}',
+    line: 'Your scheduled announcement "{{announcement.title}}" was cancelled and not sent: {{announcement.cancelReason}}.',
+  },
 };
 
 /** The WhatsApp variables per key: who and where, then the key's own facts (never a link to a secret, never a secret). */
@@ -174,6 +179,7 @@ const WA: Readonly<Record<string, readonly string[]>> = {
   'staff.invoice_run.failed': ['run.period', 'run.invoiceCount'],
   'communications.announcement': ['announcement.title'],
   'communications.plan_limit_reached': ['usage.month', 'usage.sent', 'usage.limit'],
+  'communications.announcement.auto_cancelled': ['announcement.title', 'announcement.cancelReason'],
 };
 const waFacts = (key: string, mergeFields: readonly string[]): readonly string[] => {
   const own = WA[key];
@@ -230,9 +236,13 @@ export const PLATFORM_DEFAULT_TEMPLATES: readonly PlatformDefaultTemplate[] = NO
     }),
 );
 
-const V1_MAPPINGS: readonly PlatformWhatsAppMapping[] = NOTICE_CATALOGUE.filter((e) =>
-  e.channels.includes('whatsapp'),
-).map((e) => {
+/**
+ * The keys added to the catalogue after the receipt `_v2` mappings (R1: their v1 mappings are appended after those, so the list
+ * only grows at its end).
+ */
+const LATER_KEYS: ReadonlySet<string> = new Set(['communications.announcement.auto_cancelled']);
+
+const v1Of = (e: (typeof NOTICE_CATALOGUE)[number]): PlatformWhatsAppMapping => {
   const variables = ['recipient.name', 'property.name', ...waFacts(e.templateKey, e.mergeFields)];
   const facts = variables
     .slice(2)
@@ -246,7 +256,15 @@ const V1_MAPPINGS: readonly PlatformWhatsAppMapping[] = NOTICE_CATALOGUE.filter(
     bodyPreview: `Hello {{1}}, ${headline(textOf(e.templateKey).subject)} at {{2}}: ${facts}.`,
     approvalStatus: NOT_APPROVED[e.templateKey] ?? 'approved',
   };
-});
+};
+
+const WHATSAPP_KEYS = NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp'));
+const V1_MAPPINGS: readonly PlatformWhatsAppMapping[] = WHATSAPP_KEYS.filter((e) => !LATER_KEYS.has(e.templateKey)).map(
+  v1Of,
+);
+const LATER_V1_MAPPINGS: readonly PlatformWhatsAppMapping[] = WHATSAPP_KEYS.filter((e) =>
+  LATER_KEYS.has(e.templateKey),
+).map(v1Of);
 
 /**
  * OQ-388 (R32): the receipt notices' `_v2` provider templates add the receipt link as a URL button (its variable is the receipt
@@ -274,4 +292,21 @@ export const PLATFORM_WHATSAPP_MAPPINGS: readonly PlatformWhatsAppMapping[] = [
       approvalStatus: 'pending',
     };
   }),
+  // I7 slice 7 fix (R47): the auto-cancelled notice's v1 (migration 0142; the intake asks in-app only).
+  ...LATER_V1_MAPPINGS,
+  // I7 slice 7 fix (R46, OQ-421, OQ-433): the announcement's `_v2` adds the link as a URL button (its variable is the announcement
+  // id, the last path segment). Loaded pending (migration 0141): until the provider approves it, WhatsApp is skipped
+  // `template_not_approved` for announcements (the v1 without the link is never used for them).
+  ((): PlatformWhatsAppMapping => {
+    const v1 = V1_MAPPINGS.find((m) => m.templateKey === 'communications.announcement');
+    if (!v1) throw new Error('no v1 mapping for communications.announcement');
+    return {
+      templateKey: v1.templateKey,
+      providerTemplateName: 'ps_communications_announcement_v2',
+      language: 'en',
+      variables: [...v1.variables, 'announcement.link'],
+      bodyPreview: `${v1.bodyPreview} [Read it: button {{4}}]`,
+      approvalStatus: 'pending',
+    };
+  })(),
 ];

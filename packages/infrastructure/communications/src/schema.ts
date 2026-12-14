@@ -337,6 +337,10 @@ export const announcement = communications.table('announcement', {
   cancelledAt: ts('cancelled_at'),
   recipientsResolvedAt: ts('recipients_resolved_at'),
   recipientCount: integer('recipient_count'),
+  /** R47 (migration 0139): why the system cancelled it at fire time. */
+  cancelReason: text('cancel_reason'),
+  /** R50 M3 (migration 0139): resumes of a stopped fan-out. */
+  resumeCount: integer('resume_count').notNull().default(0),
   ...common,
 });
 
@@ -351,6 +355,8 @@ export const announcementAttachment = communications.table('announcement_attachm
   contentType: text('content_type').notNull(),
   sizeBytes: integer('size_bytes').notNull(),
   confirmedAt: ts('confirmed_at'),
+  /** R50 M1 (migration 0139): an upload request never confirmed within 24 hours. */
+  expiredAt: ts('expired_at'),
   ...common,
 });
 

@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { GetObjectCommand, HeadObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import {
+  CopyObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  type S3Client,
+} from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { createS3Client } from './s3-client';
 
@@ -88,6 +94,28 @@ export class S3PostUploadSigner {
       throw e;
     }
   }
+
+  /**
+   * I7 slice 7 fix (R50 M1, OQ-422): a server-side copy within the bucket (CopyObject), with the configured encryption. A confirm
+   * copies the checked upload from its pending key to the final key, so a later post to the upload policy changes only the
+   * pending object. A missing source throws (NoSuchKey).
+   */
+  async copyObject(fromKey: string, toKey: string): Promise<void> {
+    const sse = this.cfg.serverSideEncryption;
+    await this.s3.send(
+      new CopyObjectCommand({
+        Bucket: this.cfg.bucket,
+        CopySource: `${this.cfg.bucket}/${fromKey.split('/').map(encodeURIComponent).join('/')}`,
+        Key: toKey,
+        ...(sse ? { ServerSideEncryption: sse } : {}),
+      }),
+    );
+  }
+
+  /** R50 M1: removes the object under `key` (S3 answers success for an absent key). */
+  async deleteObject(key: string): Promise<void> {
+    await this.s3.send(new DeleteObjectCommand({ Bucket: this.cfg.bucket, Key: key }));
+  }
 }
 
 /** The leading bytes of an honest upload of each type the fake knows (OQ-326 magic bytes). */
@@ -133,6 +161,16 @@ export class FakeUploadSigner {
       sha256: createHash('sha256').update(`${key}|${o.contentType}|${o.sizeBytes}`).digest('hex'),
       sizeBytes: o.sizeBytes,
     };
+  }
+  /** R50 M1: copies what is stored (a later `stored` under the source changes nothing at the copy); a missing source throws. */
+  async copyObject(fromKey: string, toKey: string): Promise<void> {
+    const o = this.objects.get(fromKey);
+    if (!o) throw Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' });
+    this.objects.set(toKey, { ...o, ...(o.head ? { head: Uint8Array.from(o.head) } : {}) });
+  }
+  /** R50 M1: removes the object; an absent one is no error. */
+  async deleteObject(key: string): Promise<void> {
+    this.objects.delete(key);
   }
   /** Test helper: the object now exists in the store under `key`. */
   stored(key: string, object: { contentType: string; sizeBytes: number; head?: Uint8Array }): void {

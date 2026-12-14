@@ -14,6 +14,7 @@ import type {
   LedgerRecord,
   LedgerRepository,
   NumberingPort,
+  OverdueAccountRow,
 } from '@propsquare/application-receivables';
 import type { InvoiceState } from '@propsquare/domain-receivables';
 import { decryptValue, encryptValue, getOrCreateDataKey, readDataKey } from '@propsquare/infrastructure-audit';
@@ -759,20 +760,25 @@ export class PgInvoiceRepository implements InvoiceRepository {
   }
 
   /**
-   * I7 slice 7 (COM-04, OQ-327, BR-BIL-06): the distinct bill-to members of the property's open, numbered invoices due on or before
-   * `cutoff` (the open-invoice due-date index of 0136), ascending after `after`; ids only, no row lock.
+   * I7 slice 7 fix (COM-04, owner ruling R48, OQ-327, BR-BIL-06): the property's billable accounts with an open (posted or
+   * partially paid), numbered, live invoice due on or before `cutoff` (the open-invoice due-date index of 0136), each with its
+   * party (unit or member), ascending by account after `after`; ids only, one statement, no row lock. The recipient of a unit
+   * account is its current bill-to member, resolved by the caller through Residency.
    */
-  async overdueBillToMembers(cutoff: LocalDate, after: string | null, limit: number): Promise<string[]> {
-    const { rows } = await this.client.query<{ member_id: string }>(
-      `SELECT DISTINCT bill_to_member_id::text AS member_id FROM receivables.invoice
-        WHERE tenant_id = $1 AND property_id = $2 AND due_date <= $3::date
-          AND status IN ('posted', 'partially_paid') AND deleted_at IS NULL AND number IS NOT NULL
-          AND bill_to_member_id IS NOT NULL AND ($4::uuid IS NULL OR bill_to_member_id > $4::uuid)
-        ORDER BY 1
+  async overdueAccounts(cutoff: LocalDate, after: string | null, limit: number): Promise<OverdueAccountRow[]> {
+    const { rows } = await this.client.query<{ account_id: string; unit_id: string | null; member_id: string | null }>(
+      `SELECT a.id::text AS account_id, a.unit_id::text, a.member_id::text FROM receivables.billable_account a
+        WHERE a.tenant_id = $1 AND a.property_id = $2 AND ($4::uuid IS NULL OR a.id > $4::uuid)
+          AND EXISTS (
+            SELECT 1 FROM receivables.invoice i
+             WHERE i.tenant_id = a.tenant_id AND i.property_id = a.property_id AND i.account_id = a.id
+               AND i.due_date <= $3::date AND i.status IN ('posted', 'partially_paid') AND i.deleted_at IS NULL
+               AND i.number IS NOT NULL)
+        ORDER BY a.id
         LIMIT $5`,
       [this.tenantId, this.propertyId, cutoff, after, limit],
     );
-    return rows.map((r) => r.member_id);
+    return rows.map((r) => ({ accountId: r.account_id, unitId: r.unit_id, memberId: r.member_id }));
   }
 
   async liveOfBooking(bookingId: string): Promise<InvoiceRow | null> {

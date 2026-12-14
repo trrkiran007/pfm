@@ -1188,7 +1188,8 @@ describe('R47 / R50 the use cases on PostgreSQL', () => {
         monitor: { count: () => undefined, alert: (n) => void alerts.push(n) },
       }),
     );
-    expect(await job.runTenant(TENANT_A)).toMatchObject({ cancelled: 1 });
+    // The database is shared by the file: earlier scheduled rows are as late, so the count is at least this one.
+    expect((await job.runTenant(TENANT_A)).cancelled).toBeGreaterThanOrEqual(1);
     expect(
       await superRows(`SELECT status, cancel_reason FROM communications.announcement WHERE id = $1`, [a.id]),
     ).toEqual([{ status: 'cancelled', cancel_reason: 'too_late' }]);

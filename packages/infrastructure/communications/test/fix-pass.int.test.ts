@@ -206,6 +206,11 @@ describe('OQ-387 / OQ-388 the platform defaults after the fix pass', () => {
       expect(r.variables.at(-1)).toBe('receipt.link');
     }
     expect(rows.filter((r) => r.provider_template_name.endsWith('_v1'))).toHaveLength(4);
-    expect(PLATFORM_WHATSAPP_MAPPINGS.filter((m) => m.providerTemplateName.endsWith('_v2'))).toHaveLength(4);
+    // A15 (R46, migration 0141): the receipt keys keep their four `_v2`; the announcement's `_v2` (the link) makes five in all.
+    const v2s = PLATFORM_WHATSAPP_MAPPINGS.filter((m) => m.providerTemplateName.endsWith('_v2'));
+    expect(v2s.filter((m) => m.templateKey.startsWith('receivables.receipt.'))).toHaveLength(4);
+    expect(v2s.map((m) => m.providerTemplateName).filter((n) => !n.startsWith('ps_receivables_receipt_'))).toEqual([
+      'ps_communications_announcement_v2',
+    ]);
   });
 });

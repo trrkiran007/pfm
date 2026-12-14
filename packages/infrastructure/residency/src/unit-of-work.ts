@@ -9,6 +9,7 @@ import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import { appendOutboxEvent, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { sql } from 'drizzle-orm';
+import { DrizzleMemberAudienceRepository } from './audience-repository';
 import {
   DrizzleFamilyInvitationRepository,
   DrizzleInboxRepository,
@@ -91,6 +92,7 @@ export class PgResidencyUnitOfWork implements ResidencyUnitOfWork {
         try {
           return await fn({
             members: new DrizzleMemberRepository(db, tenantId, dataPropertyId, actor),
+            audience: new DrizzleMemberAudienceRepository(db, tenantId, dataPropertyId),
             occupancies: new DrizzleOccupancyRepository(db, tenantId, dataPropertyId, actor),
             joinCodes: new DrizzleJoinCodeRepository(db, tenantId, dataPropertyId),
             joinRequests: new DrizzleJoinRequestRepository(db, tenantId, dataPropertyId, actor),

@@ -1,22 +1,28 @@
-import type {
-  AnnouncementAttachmentRepository,
-  AnnouncementContent,
-  AnnouncementFilter,
-  AnnouncementRecipientRepository,
-  AnnouncementRepository,
-  CommunicationsAnnouncementTx,
-  CommunicationsAnnouncementUnitOfWork,
-  CommunicationsScope,
-  NewAnnouncement,
-  StoredAnnouncement,
-  StoredAttachment,
+import {
+  type AnnouncementAttachmentRepository,
+  type AnnouncementContent,
+  type AnnouncementFilter,
+  type AnnouncementRecipientRepository,
+  type AnnouncementRepository,
+  type CommunicationsAnnouncementTx,
+  type CommunicationsAnnouncementUnitOfWork,
+  type CommunicationsScope,
+  type DueAnnouncementRef,
+  type NewAnnouncement,
+  type StaleAnnouncementRef,
+  type StoredAnnouncement,
+  type StoredAttachment,
+  StoredAudienceUnreadable,
 } from '@propsquare/application-communications';
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import {
+  ANNOUNCEMENT_FANOUT_MAX_RESUMES,
+  isAnnouncementCancelReason,
   isAnnouncementStatus,
   isAttachmentType,
   parseAudienceSpec,
+  type AnnouncementCancelReason,
   type AnnouncementStatus,
   type ChannelKind,
 } from '@propsquare/domain-communications';
@@ -28,7 +34,7 @@ import {
   PgNotificationRepository,
   PgTemplateRevisionReader,
 } from './delivery-repositories';
-import { DrizzleNotificationTemplateRepository } from './repositories';
+import { DrizzleNotificationTemplateRepository, DrizzleWhatsAppMappingRepository } from './repositories';
 import { COMMUNICATIONS_SCHEMA } from './schema';
 import { communicationsSettingsTx } from './settings-repositories';
 import {
@@ -58,6 +64,8 @@ interface AnnouncementDbRow {
   cancelled_at: Date | null;
   recipients_resolved_at: Date | null;
   recipient_count: number | null;
+  cancel_reason: string | null;
+  resume_count: number;
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
@@ -65,13 +73,17 @@ interface AnnouncementDbRow {
 }
 
 const COLUMNS = `id::text, tenant_id::text, property_id::text, title, body, audience, channels, status, scheduled_at,
-  send_started_at, sent_at, cancelled_at, recipients_resolved_at, recipient_count, created_by::text, created_at, updated_at,
-  version`;
+  send_started_at, sent_at, cancelled_at, recipients_resolved_at, recipient_count, cancel_reason, resume_count,
+  created_by::text, created_at, updated_at, version`;
 
 function toAnnouncement(r: AnnouncementDbRow): StoredAnnouncement {
   const audience = parseAudienceSpec(r.audience);
-  if (!audience.ok) throw new Error(`announcement ${r.id}: the stored audience does not parse`);
+  // R50 M3: never a silent skip; the fan-out stops the row and alerts (StoredAudienceUnreadable).
+  if (!audience.ok) throw new StoredAudienceUnreadable(r.id);
   if (!isAnnouncementStatus(r.status)) throw new Error(`announcement ${r.id}: unknown status`);
+  const cancelReason: AnnouncementCancelReason | null =
+    r.cancel_reason !== null && isAnnouncementCancelReason(r.cancel_reason) ? r.cancel_reason : null;
+  if (r.cancel_reason !== null && cancelReason === null) throw new Error(`announcement ${r.id}: unknown cancel reason`);
   return {
     id: r.id,
     tenantId: r.tenant_id,
@@ -87,6 +99,8 @@ function toAnnouncement(r: AnnouncementDbRow): StoredAnnouncement {
     cancelledAt: r.cancelled_at,
     recipientsResolvedAt: r.recipients_resolved_at,
     recipientCount: r.recipient_count,
+    cancelReason,
+    resumeCount: r.resume_count,
     createdBy: r.created_by,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -167,12 +181,15 @@ export class PgAnnouncementRepository implements AnnouncementRepository {
     id: string,
     content: AnnouncementContent,
     expectedVersion: number,
+    scheduledAt?: Date,
   ): Promise<StoredAnnouncement | null> {
+    // R49 (OQ-437): a draft or a scheduled row; a new time only for a scheduled one (the status never changes here).
     const { rows } = await this.client.query<AnnouncementDbRow>(
       `UPDATE communications.announcement
           SET title = $4, body = $5, audience = $6::jsonb, channels = $7::text[], updated_at = $8, updated_by = $9,
+              scheduled_at = CASE WHEN status = 'scheduled' THEN COALESCE($10::timestamptz, scheduled_at) ELSE scheduled_at END,
               version = version + 1
-        WHERE id = $1 AND tenant_id = $2 AND version = $3 AND status = 'draft'
+        WHERE id = $1 AND tenant_id = $2 AND version = $3 AND status IN ('draft', 'scheduled')
        RETURNING ${COLUMNS}`,
       [
         id,
@@ -184,6 +201,7 @@ export class PgAnnouncementRepository implements AnnouncementRepository {
         [...content.channels],
         this.clock.now(),
         this.actor,
+        scheduledAt ?? null,
       ],
     );
     return rows[0] ? toAnnouncement(rows[0]) : null;
@@ -197,6 +215,7 @@ export class PgAnnouncementRepository implements AnnouncementRepository {
       readonly sendStartedAt?: Date;
       readonly sentAt?: Date;
       readonly cancelledAt?: Date;
+      readonly cancelReason?: AnnouncementCancelReason;
     },
     expectedVersion?: number | null,
   ): Promise<StoredAnnouncement | null> {
@@ -207,6 +226,7 @@ export class PgAnnouncementRepository implements AnnouncementRepository {
               send_started_at = COALESCE($7::timestamptz, send_started_at),
               sent_at = COALESCE($8::timestamptz, sent_at),
               cancelled_at = COALESCE($9::timestamptz, cancelled_at),
+              cancel_reason = COALESCE($13::text, cancel_reason),
               updated_at = $10, updated_by = $11, version = version + 1
         WHERE id = $1 AND tenant_id = $2 AND status = $3 AND ($12::int IS NULL OR version = $12::int)
        RETURNING ${COLUMNS}`,
@@ -223,6 +243,7 @@ export class PgAnnouncementRepository implements AnnouncementRepository {
         this.clock.now(),
         this.actor,
         expectedVersion ?? null,
+        fields.cancelReason ?? null,
       ],
     );
     return rows[0] ? toAnnouncement(rows[0]) : null;
@@ -246,28 +267,70 @@ export class PgAnnouncementRepository implements AnnouncementRepository {
     ]);
   }
 
-  async dueScheduled(now: Date, limit: number): Promise<StoredAnnouncement[]> {
-    const { rows } = await this.client.query<AnnouncementDbRow>(
-      `SELECT ${COLUMNS} FROM communications.announcement
-        WHERE tenant_id = $1 AND property_id = $2 AND status = 'scheduled' AND scheduled_at <= $3
+  /** R47: refs only (the decision re-reads the row in its own transaction); never a row stopped past the resume cap (R50 M3). */
+  async dueScheduled(now: Date, limit: number): Promise<DueAnnouncementRef[]> {
+    const { rows } = await this.client.query<{ id: string; scheduled_at: Date; version: number }>(
+      `SELECT id::text, scheduled_at, version FROM communications.announcement
+        WHERE tenant_id = $1 AND property_id = $2 AND status = 'scheduled' AND scheduled_at <= $3 AND resume_count <= $5
         ORDER BY scheduled_at, id
         LIMIT $4
         FOR UPDATE SKIP LOCKED`,
-      [this.tenantId, this.property(), now, limit],
+      [this.tenantId, this.property(), now, limit, ANNOUNCEMENT_FANOUT_MAX_RESUMES],
     );
-    return rows.map(toAnnouncement);
+    return rows.map((r) => ({ id: r.id, scheduledAt: r.scheduled_at, version: r.version }));
   }
 
-  async staleSending(before: Date, limit: number): Promise<StoredAnnouncement[]> {
-    const { rows } = await this.client.query<AnnouncementDbRow>(
-      `SELECT ${COLUMNS} FROM communications.announcement
-        WHERE tenant_id = $1 AND property_id = $2 AND status = 'sending' AND updated_at < $3
+  async staleSending(
+    before: Date,
+    limit: number,
+    maxResumes: number = ANNOUNCEMENT_FANOUT_MAX_RESUMES,
+  ): Promise<StaleAnnouncementRef[]> {
+    const { rows } = await this.client.query<{
+      id: string;
+      tenant_id: string;
+      property_id: string;
+      resume_count: number;
+    }>(
+      `SELECT id::text, tenant_id::text, property_id::text, resume_count FROM communications.announcement
+        WHERE tenant_id = $1 AND property_id = $2 AND status = 'sending' AND updated_at < $3 AND resume_count <= $5
         ORDER BY updated_at, id
         LIMIT $4
         FOR UPDATE SKIP LOCKED`,
-      [this.tenantId, this.property(), before, limit],
+      [this.tenantId, this.property(), before, limit, maxResumes],
     );
-    return rows.map(toAnnouncement);
+    return rows.map((r) => ({
+      id: r.id,
+      tenantId: r.tenant_id,
+      propertyId: r.property_id,
+      resumeCount: r.resume_count,
+    }));
+  }
+
+  /** R50 M3: one more resume and the progress mark (no version change: it is not an edit). */
+  async recordResume(id: string): Promise<void> {
+    await this.client.query(
+      `UPDATE communications.announcement SET resume_count = resume_count + 1, updated_at = $3
+        WHERE id = $1 AND tenant_id = $2`,
+      [id, this.tenantId, this.clock.now()],
+    );
+  }
+
+  /** R50 M3: past the cap, so neither the resume nor the due read ever picks the row again. */
+  async stopResuming(id: string, cap: number): Promise<void> {
+    await this.client.query(
+      `UPDATE communications.announcement SET resume_count = GREATEST(resume_count, $3::int + 1), updated_at = $4
+        WHERE id = $1 AND tenant_id = $2`,
+      [id, this.tenantId, cap, this.clock.now()],
+    );
+  }
+
+  /** R50 m5: a change of the announcement's files (version + 1). */
+  async bumpVersion(id: string): Promise<void> {
+    await this.client.query(
+      `UPDATE communications.announcement SET version = version + 1, updated_at = $3, updated_by = $4
+        WHERE id = $1 AND tenant_id = $2`,
+      [id, this.tenantId, this.clock.now(), this.actor],
+    );
   }
 
   async titles(ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
@@ -289,11 +352,12 @@ interface AttachmentDbRow {
   content_type: string;
   size_bytes: number;
   confirmed_at: Date | null;
+  expired_at: Date | null;
   created_at: Date;
 }
 
 const ATTACHMENT_COLUMNS = `id::text, announcement_id::text, storage_key, file_name, content_type, size_bytes, confirmed_at,
-  created_at`;
+  expired_at, created_at`;
 
 function toAttachment(r: AttachmentDbRow): StoredAttachment {
   if (!isAttachmentType(r.content_type)) throw new Error(`attachment ${r.id}: unknown content type`);
@@ -305,6 +369,7 @@ function toAttachment(r: AttachmentDbRow): StoredAttachment {
     contentType: r.content_type,
     sizeBytes: r.size_bytes,
     confirmedAt: r.confirmed_at,
+    expiredAt: r.expired_at,
     createdAt: r.created_at,
   };
 }
@@ -318,7 +383,7 @@ export class PgAnnouncementAttachmentRepository implements AnnouncementAttachmen
     private readonly clock: Clock,
   ) {}
 
-  async insert(row: Omit<StoredAttachment, 'confirmedAt' | 'createdAt'>): Promise<void> {
+  async insert(row: Omit<StoredAttachment, 'confirmedAt' | 'expiredAt' | 'createdAt'>): Promise<void> {
     if (!this.propertyId) throw new Error('an attachment write needs a property in scope');
     const now = this.clock.now();
     await this.client.query(
@@ -367,7 +432,38 @@ export class PgAnnouncementAttachmentRepository implements AnnouncementAttachmen
     const { rowCount } = await this.client.query(
       `UPDATE communications.announcement_attachment
           SET confirmed_at = $3, updated_at = $3, updated_by = $4, version = version + 1
-        WHERE id = $1 AND tenant_id = $2 AND confirmed_at IS NULL`,
+        WHERE id = $1 AND tenant_id = $2 AND confirmed_at IS NULL AND expired_at IS NULL`,
+      [id, this.tenantId, at, this.actor],
+    );
+    return (rowCount ?? 0) === 1;
+  }
+
+  async pendingCount(announcementId: string): Promise<number> {
+    const { rows } = await this.client.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM communications.announcement_attachment
+        WHERE tenant_id = $1 AND announcement_id = $2 AND confirmed_at IS NULL AND expired_at IS NULL`,
+      [this.tenantId, announcementId],
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  async expiredPending(before: Date, limit: number): Promise<StoredAttachment[]> {
+    const { rows } = await this.client.query<AttachmentDbRow>(
+      `SELECT ${ATTACHMENT_COLUMNS} FROM communications.announcement_attachment
+        WHERE tenant_id = $1 AND ($2::uuid IS NULL OR property_id = $2::uuid)
+          AND confirmed_at IS NULL AND expired_at IS NULL AND created_at < $3
+        ORDER BY created_at, id
+        LIMIT $4`,
+      [this.tenantId, this.propertyId, before, limit],
+    );
+    return rows.map(toAttachment);
+  }
+
+  async expire(id: string, at: Date): Promise<boolean> {
+    const { rowCount } = await this.client.query(
+      `UPDATE communications.announcement_attachment
+          SET expired_at = $3, updated_at = $3, updated_by = $4, version = version + 1
+        WHERE id = $1 AND tenant_id = $2 AND confirmed_at IS NULL AND expired_at IS NULL`,
       [id, this.tenantId, at, this.actor],
     );
     return (rowCount ?? 0) === 1;
@@ -517,6 +613,7 @@ export class PgCommunicationsAnnouncementUnitOfWork implements CommunicationsAnn
         messages: new PgMessageRepository(client, tenantId, now),
         inApp: new PgInAppItemRepository(client, tenantId, now),
         templates: new DrizzleNotificationTemplateRepository(db, propertyId, actor, this.d.clock),
+        whatsappMappings: new DrizzleWhatsAppMappingRepository(db, actor),
         revisionTexts: new PgTemplateRevisionReader(client),
         preferences: settings.preferences,
         consent: settings.consent,
