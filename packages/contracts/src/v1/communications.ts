@@ -564,11 +564,9 @@ export const UpdateAnnouncementBody = z
 export const SendAnnouncementBody = z
   .object({
     version: VersionSchema,
-    scheduledAt: IsoInstant.nullable()
-      .optional()
-      .openapi({
-        description: 'Omitted or null: send now. An instant in the future, at most 90 days ahead: schedule.',
-      }),
+    scheduledAt: IsoInstant.nullable().optional().openapi({
+      description: 'Omitted or null: send now. An instant in the future, at most 90 days ahead: schedule.',
+    }),
   })
   .strict()
   .openapi('SendAnnouncement');
@@ -610,12 +608,9 @@ export const AnnouncementAttachmentSchema = z
     fileName: z.string(),
     contentType: AnnouncementContentTypeSchema,
     sizeBytes: z.number().int(),
-    downloadUrl: z
-      .string()
-      .nullable()
-      .openapi({
-        description: 'API-07: a short-lived signed link on reads of one announcement; null in lists and writes.',
-      }),
+    downloadUrl: z.string().nullable().openapi({
+      description: 'API-07: a short-lived signed link on reads of one announcement; null in lists and writes.',
+    }),
   })
   .openapi('AnnouncementAttachment');
 
