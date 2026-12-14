@@ -34,6 +34,18 @@ import {
   validateAttachmentRequest,
   validateScheduledAt,
   catalogueEntry,
+  ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY,
+  ANNOUNCEMENT_CATCH_UP_MAX_HOURS,
+  ANNOUNCEMENT_FANOUT_MAX_RESUMES,
+  ANNOUNCEMENT_PENDING_UPLOAD_TTL_HOURS,
+  ANNOUNCEMENT_PENDING_UPLOADS_MAX,
+  AnnouncementCancelReasons,
+  fanOutResumeDecision,
+  gateAnnouncementWhatsApp,
+  isAnnouncementCancelReason,
+  isAnnouncementEditable,
+  isAnnouncementWhatsAppReady,
+  scheduledFireDecision,
   type AnnouncementStatus,
   type ChannelDecision,
 } from './index';
@@ -380,5 +392,211 @@ describe('BR-COM-05 / COM-04 the audience preview counts', () => {
     ]);
     expect(counts).toEqual({ recipients: 3, channels: { in_app: 3, email: 2, whatsapp: 1 } });
     expect(countAudienceChannels([])).toEqual({ recipients: 0, channels: { in_app: 0, email: 0, whatsapp: 0 } });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Contract-test proposals (I7 slice 7, CT). Target: packages/domain/communications/src/announcements.test.ts (append at the end).
+// Boundaries the suite leaves open (mutants D16, D23, D30, D31, D35, D37, D47 and the rest listed in mutants.md).
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT COM-04 / OQ-326 / OQ-327 domain boundaries', () => {
+  it('OQ-327: the defaulters minimum accepts exactly its maximum (365) and 1', () => {
+    expect(parseAudienceSpec({ kind: 'defaulters', minDaysOverdue: DEFAULTERS_MIN_DAYS_MAX })).toEqual({
+      ok: true,
+      value: { kind: 'defaulters', minDaysOverdue: DEFAULTERS_MIN_DAYS_MAX },
+    });
+    expect(parseAudienceSpec({ kind: 'defaulters', minDaysOverdue: 1 }).ok).toBe(true);
+  });
+
+  it('COM-04: a body of exactly the maximum length is accepted (5,000 characters)', () => {
+    expect(validateAnnouncementContent({ title: 't', body: 'y'.repeat(ANNOUNCEMENT_BODY_MAX) }).ok).toBe(true);
+  });
+
+  it('OQ-326: a file name of exactly 120 characters is accepted; one starting with a dot is refused', () => {
+    const good = { contentType: 'image/png', sizeBytes: 10, confirmedCount: 0 };
+    const name = `${'n'.repeat(ANNOUNCEMENT_FILE_NAME_MAX - 4)}.png`;
+    expect(name).toHaveLength(ANNOUNCEMENT_FILE_NAME_MAX);
+    expect(validateAttachmentRequest({ ...good, fileName: name }).ok).toBe(true);
+    for (const hidden of ['.htaccess', '.png', '..png']) {
+      const r = validateAttachmentRequest({ ...good, fileName: hidden });
+      expect(r.ok, hidden).toBe(false);
+      if (!r.ok) expect(r.error.details?.[0]).toMatchObject({ field: 'fileName' });
+    }
+  });
+
+  it('OQ-326: the magic bytes are the full signatures (PDF `%PDF-`, JPEG FF D8 FF), not a shorter prefix', () => {
+    // `%PDF` followed by anything but `-` is not a PDF header; FF D8 followed by anything but FF is not a JPEG SOI marker.
+    expect(sniffAttachmentType(Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x20, 0x00, 0x00, 0x00]))).toBeNull();
+    expect(sniffAttachmentType(Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d]))).toBe('application/pdf');
+    expect(sniffAttachmentType(Uint8Array.from([0xff, 0xd8, 0x00, 0xe0, 0x00, 0x10, 0x4a, 0x46]))).toBeNull();
+    expect(sniffAttachmentType(Uint8Array.from([0xff, 0xd8, 0xff]))).toBe('image/jpeg');
+    const declared = { contentType: 'application/pdf' as const, sizeBytes: 10 };
+    expect(
+      checkStoredAttachment(
+        declared,
+        { contentType: 'application/pdf', sizeBytes: 10 },
+        Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x00, 0x00, 0x00, 0x00]),
+      ),
+    ).toEqual({ kind: 'invalid', reason: 'content' });
+  });
+
+  it('BR-COM-05: a recipient every channel of whom is skipped still counts as a recipient (counts per channel exclude them)', () => {
+    const counts = countAudienceChannels([
+      [
+        { channel: 'in_app', outcome: 'skipped', reason: 'opted_out' },
+        { channel: 'email', outcome: 'skipped', reason: 'opted_out' },
+      ],
+      [{ channel: 'in_app', outcome: 'allowed' }],
+    ] as unknown as ChannelDecision[][]);
+    expect(counts).toEqual({ recipients: 2, channels: { in_app: 1, email: 0, whatsapp: 0 } });
+  });
+
+  it('COM-04: an array is never an audience, even one carrying a kind', () => {
+    expect(parseAudienceSpec(Object.assign([], { kind: 'property' })).ok).toBe(false);
+    expect(parseAudienceSpec([]).ok).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 7 fix pass (owner rulings R46, R47, R49, R50; 2026-12-14).
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('R47 / OQ-417 / OQ-434 / OQ-435 a scheduled announcement at fire time', () => {
+  const at = new Date('2026-12-20T04:30:00.000Z');
+  const plus = (ms: number) => new Date(at.getTime() + ms);
+  const HOUR = 3_600_000;
+
+  it('R47: not due before its time; due at it; still fired exactly 24 hours late; too late one millisecond after', () => {
+    expect(ANNOUNCEMENT_CATCH_UP_MAX_HOURS).toBe(24);
+    expect(scheduledFireDecision(at, plus(-1))).toBe('not_due');
+    expect(scheduledFireDecision(at, at)).toBe('fire');
+    expect(scheduledFireDecision(at, plus(5 * 60_000))).toBe('fire');
+    expect(scheduledFireDecision(at, plus(24 * HOUR))).toBe('fire');
+    expect(scheduledFireDecision(at, plus(24 * HOUR + 1))).toBe('too_late');
+  });
+
+  it('R47: the reasons the system cancels a scheduled announcement for, stored on the row', () => {
+    expect([...AnnouncementCancelReasons]).toEqual(['plan_limit_reached', 'audience_empty', 'too_late']);
+    expect(isAnnouncementCancelReason('too_late')).toBe(true);
+    expect(isAnnouncementCancelReason('cancelled_by_user')).toBe(false);
+    expect(isAnnouncementCancelReason(null)).toBe(false);
+  });
+
+  it('R47: the author is told in-app with a staff notice naming the announcement and the reason', () => {
+    expect(ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY).toBe('communications.announcement.auto_cancelled');
+    expect(catalogueEntry(ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY)).toEqual({
+      templateKey: 'communications.announcement.auto_cancelled',
+      notificationType: 'staff_operational',
+      channels: ['in_app'],
+      mergeFields: ['announcement.title', 'announcement.cancelReason'],
+      secret: false,
+    });
+    const facts = {
+      webBaseUrl: 'https://app.example.test',
+      recipientName: 'Synthetic Manager',
+      property: { name: 'Green Meadows', terminology: {} },
+      tenantName: null,
+      unitCode: null,
+      invoice: null,
+      receipt: null,
+      payment: null,
+      booking: null,
+      announcementTitle: 'Water supply on Sunday',
+    };
+    const texts = AnnouncementCancelReasons.map(
+      (reason) =>
+        noticeMergeValues({ announcementId: A, cancelReason: reason }, facts, ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY)[
+          'announcement.cancelReason'
+        ],
+    );
+    expect(texts.every((t) => typeof t === 'string' && t.length > 0)).toBe(true);
+    expect(new Set(texts).size).toBe(3);
+    const unknown = noticeMergeValues({ announcementId: A, cancelReason: 'whatever' }, facts);
+    expect(unknown['announcement.cancelReason']).toBeUndefined();
+    expect(unknown['announcement.title']).toBe('Water supply on Sunday');
+  });
+});
+
+describe('R49 / OQ-437 a scheduled announcement stays editable', () => {
+  it('OQ-437: a draft and a scheduled announcement are editable; sending, sent and cancelled ones never', () => {
+    expect(AnnouncementStatuses.filter((s) => isAnnouncementEditable(s))).toEqual(['draft', 'scheduled']);
+  });
+});
+
+describe('R50 M1 / OQ-422 pending uploads', () => {
+  const good = { contentType: 'image/png', sizeBytes: 10, fileName: 'map.png', confirmedCount: 0 };
+
+  it('OQ-422: at most 3 upload requests wait for their confirm beyond the confirmed files; they expire after 24 hours', () => {
+    expect(ANNOUNCEMENT_PENDING_UPLOADS_MAX).toBe(3);
+    expect(ANNOUNCEMENT_PENDING_UPLOAD_TTL_HOURS).toBe(24);
+    expect(validateAttachmentRequest({ ...good, pendingCount: 2 }).ok).toBe(true);
+    const r = validateAttachmentRequest({ ...good, pendingCount: 3 });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.details?.[0]).toMatchObject({ field: 'attachments' });
+    // Without a pending count (the first pass's callers) nothing is pending.
+    expect(validateAttachmentRequest(good).ok).toBe(true);
+  });
+});
+
+describe('R50 M3 the stopped fan-out resume cap', () => {
+  it('M3: a stopped fan-out is resumed 5 times; the sixth stop raises the stuck alert once; after that nothing', () => {
+    expect(ANNOUNCEMENT_FANOUT_MAX_RESUMES).toBe(5);
+    expect([0, 1, 2, 3, 4].map(fanOutResumeDecision)).toEqual(['resume', 'resume', 'resume', 'resume', 'resume']);
+    expect(fanOutResumeDecision(5)).toBe('stuck');
+    expect(fanOutResumeDecision(6)).toBe('stopped');
+  });
+});
+
+describe('R46 / OQ-421 / OQ-433 WhatsApp only through the mapping that carries the link', () => {
+  const mapping = (
+    name: string,
+    variables: string[],
+    approvalStatus: 'approved' | 'pending',
+    templateKey = ANNOUNCEMENT_TEMPLATE_KEY,
+  ) => ({
+    templateKey,
+    providerTemplateName: name,
+    variables,
+    approvalStatus,
+  });
+  const V1 = ['recipient.name', 'property.name', 'announcement.title'];
+  const V2 = [...V1, 'announcement.link'];
+
+  it('R46: ready only when a mapping of the announcement key with announcement.link is approved (v1 alone never)', () => {
+    expect(isAnnouncementWhatsAppReady([mapping('ps_communications_announcement_v1', V1, 'approved')])).toBe(false);
+    expect(
+      isAnnouncementWhatsAppReady([
+        mapping('ps_communications_announcement_v1', V1, 'approved'),
+        mapping('ps_communications_announcement_v2', V2, 'pending'),
+      ]),
+    ).toBe(false);
+    expect(isAnnouncementWhatsAppReady([mapping('ps_booking_confirmed_v2', V2, 'approved', 'booking.confirmed')])).toBe(
+      false,
+    );
+    expect(
+      isAnnouncementWhatsAppReady([
+        mapping('ps_communications_announcement_v1', V1, 'approved'),
+        mapping('ps_communications_announcement_v2', V2, 'approved'),
+      ]),
+    ).toBe(true);
+  });
+
+  it('R46: while not ready WhatsApp is skipped template_not_approved; other channels and earlier skips are kept', () => {
+    const decisions: ChannelDecision[] = [
+      { channel: 'in_app', outcome: 'allowed' },
+      { channel: 'email', outcome: 'skipped', reason: 'opted_out' },
+      { channel: 'whatsapp', outcome: 'allowed' },
+    ];
+    expect(gateAnnouncementWhatsApp(decisions, false)).toEqual([
+      { channel: 'in_app', outcome: 'allowed' },
+      { channel: 'email', outcome: 'skipped', reason: 'opted_out' },
+      { channel: 'whatsapp', outcome: 'skipped', reason: 'template_not_approved' },
+    ]);
+    const noConsent: ChannelDecision = { channel: 'whatsapp', outcome: 'skipped', reason: 'no_consent' };
+    expect(gateAnnouncementWhatsApp([noConsent], false)).toEqual([noConsent]);
+    expect(gateAnnouncementWhatsApp(decisions, true)).toEqual(decisions);
+    expect(countAudienceChannels([gateAnnouncementWhatsApp(decisions, false)])).toEqual({
+      recipients: 1,
+      channels: { in_app: 1, email: 0, whatsapp: 0 },
+    });
   });
 });
