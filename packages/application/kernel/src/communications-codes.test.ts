@@ -19,3 +19,14 @@ describe('COM-05 / COM-15 communications error codes', () => {
     expect(httpStatusFor(code)).toBe(status);
   });
 });
+
+/**
+ * I7 slice 6 fix pass (COM-03, OQ-400, owner ruling R42): a PUT on the platform default once the property has its own rule is a
+ * conflict with the stored state, answered with the override's id in details (the client then reads or changes that rule).
+ */
+describe('R42 / OQ-400 the notification rule override code', () => {
+  it('R42: NOTIFICATION_RULE_OVERRIDDEN is a documented code answered 409', () => {
+    expect(AppErrorCodes.NOTIFICATION_RULE_OVERRIDDEN).toBe('NOTIFICATION_RULE_OVERRIDDEN');
+    expect(httpStatusFor('NOTIFICATION_RULE_OVERRIDDEN')).toBe(409);
+  });
+});

@@ -86,7 +86,7 @@ function harness(rows: Inv[], opts: { withOpenDueOn?: boolean } = {}) {
 }
 
 describe('COM-03 DuesReminderQuery.openInvoicesDueOn', () => {
-  it('COM-03: the open invoices of the property due on the dates asked, with ids, due date, balance and unit only (no name, no number)', async () => {
+  it('COM-03: the open invoices of the property due on the dates asked, with ids, due date and unit only (no name, no number, no amount)', async () => {
     const { q, scopes } = harness([
       invoice(1),
       invoice(2, { status: 'partially_paid', amountPaidMinor: 250000n, dueDate: '2027-01-28' }),
@@ -97,32 +97,12 @@ describe('COM-03 DuesReminderQuery.openInvoicesDueOn', () => {
       invoice(7, { accountId: MEMBER_ACC, source: 'opening', number: null }),
     ]);
     const out = await q.openInvoicesDueOn(T, P, ['2027-01-31', '2027-01-28']);
+    // A15 (R44 m4): the published row no longer carries accountId or balanceMinor (Communications used neither).
     expect(out).toEqual([
-      {
-        invoiceId: INV(1),
-        accountId: ACC,
-        billToMemberId: MEMBER,
-        unitId: UNIT,
-        dueDate: '2027-01-31',
-        balanceMinor: '1250000',
-      },
-      {
-        invoiceId: INV(2),
-        accountId: ACC,
-        billToMemberId: MEMBER,
-        unitId: UNIT,
-        dueDate: '2027-01-28',
-        balanceMinor: '1000000',
-      },
+      { invoiceId: INV(1), billToMemberId: MEMBER, unitId: UNIT, dueDate: '2027-01-31' },
+      { invoiceId: INV(2), billToMemberId: MEMBER, unitId: UNIT, dueDate: '2027-01-28' },
       // OQ-337: an opening invoice is a real due and is reminded; a member account has no unit.
-      {
-        invoiceId: INV(7),
-        accountId: MEMBER_ACC,
-        billToMemberId: MEMBER,
-        unitId: null,
-        dueDate: '2027-01-31',
-        balanceMinor: '1250000',
-      },
+      { invoiceId: INV(7), billToMemberId: MEMBER, unitId: null, dueDate: '2027-01-31' },
     ]);
     for (const row of out) expect(Object.keys(row)).not.toContain('number');
     expect(scopes).toEqual([{ tenantId: T, propertyId: P, userId: null }]);
@@ -173,5 +153,45 @@ describe('BR-COM-03 InvoiceReminderStatus.forInvoices', () => {
     expect(scopes).toEqual([{ tenantId: T, propertyId: P, userId: null }]);
     expect(await q.forInvoices(T, P, [])).toEqual([]);
     expect(scopes).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------- contract tester additions (I7 slice 6) ---------------------
+describe('COM-03 / BR-COM-03 contract tester additions: the published read filters what a store over-answers', () => {
+  /** A store that answers too much (as a mis-indexed read would): every row of the property, whatever its state or date. */
+  function loose(rows: Inv[]) {
+    const tx = {
+      invoices: { getMany: async () => rows, openDueOn: async () => rows },
+      accounts: { getMany: async (ids: readonly string[]) => ids.map((id) => ({ id, unitId: UNIT, memberId: null })) },
+    } as unknown as ReceivablesTx;
+    const uow = {
+      run: async <X>(_s: unknown, fn: (t: ReceivablesTx) => Promise<X>) => fn(tx),
+    } as unknown as ReceivablesUnitOfWork;
+    return createDuesReminderQueries(uow);
+  }
+
+  it('BR-COM-03 / OQ-337: a draft, paid or cancelled row the store answered is never an open invoice', async () => {
+    const q = loose([
+      invoice(1),
+      invoice(2, { status: 'draft', number: null }),
+      invoice(3, { status: 'paid', amountPaidMinor: 1250000n }),
+      invoice(4, { status: 'cancelled' }),
+      invoice(5, { status: 'partially_paid', amountPaidMinor: 250000n }),
+    ]);
+    expect((await q.openInvoicesDueOn(T, P, ['2027-01-31'])).map((r) => r.invoiceId)).toEqual([INV(1), INV(5)]);
+  });
+
+  it('COM-03: a row due on a date nobody asked is never answered', async () => {
+    const q = loose([invoice(1), invoice(2, { dueDate: '2027-01-30' })]);
+    expect((await q.openInvoicesDueOn(T, P, ['2027-01-31'])).map((r) => r.invoiceId)).toEqual([INV(1)]);
+  });
+});
+
+// ---------------------------------------------------------------- I7 slice 6 fix pass (owner ruling R44 m4) -----------------
+describe('R44 m4 the published dues reminder row carries what Communications uses, nothing more', () => {
+  it('R44 m4 / ADR-0008: a row has exactly the invoice id, the bill-to member, the unit and the due date (no account, no amount)', async () => {
+    const { q } = harness([invoice(1)]);
+    const [row] = await q.openInvoicesDueOn(T, P, ['2027-01-31']);
+    expect(Object.keys(row!).sort()).toEqual(['billToMemberId', 'dueDate', 'invoiceId', 'unitId']);
   });
 });

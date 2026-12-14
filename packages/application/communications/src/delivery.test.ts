@@ -38,6 +38,8 @@ import {
   MESSAGE_FAILED_BUT_REPORTED_ALERT,
   EMAIL_COMPLAINT_METRIC,
   type StoredProviderCallback,
+  type StoredNotificationRule,
+  DuesReminderStatusUnavailable,
 } from './index';
 
 /**
@@ -120,9 +122,25 @@ interface World {
   /** I7 slice 4 (ADR-0018): the stored provider callbacks (matched or not) and the unmatched re-matches asked for. */
   callbacks: (StoredProviderCallback & { tenantId: string | null })[];
   rematches: string[];
+  /** I7 slice 6 fix (R43 / OQ-407): the dues reminder rules the property in scope sees (re-checked at send time). */
+  reminderRules: StoredNotificationRule[];
 }
 
 let w: World;
+
+/** The stored BRD default dues reminder rule (migration 0135): -3, 0, 3, 7 and 15 days, enabled. */
+const DEFAULT_REMINDER_RULE: StoredNotificationRule = {
+  id: ID(3000),
+  tenantId: null,
+  propertyId: null,
+  kind: 'dues_reminder',
+  offsetsDays: [-3, 0, 3, 7, 15],
+  sendTimeMinutes: 600,
+  channels: ['in_app', 'email', 'whatsapp'],
+  enabled: true,
+  version: 1,
+  updatedAt: new Date('2026-12-01T00:00:00Z'),
+};
 
 const template = (channel: 'email' | 'in_app'): StoredTemplate => ({
   id: channel === 'email' ? ID(40) : ID(41),
@@ -148,6 +166,7 @@ function txOf(tenantId: string): CommunicationsDeliveryTx {
   const ofRecipients = (rs: readonly { kind: string; id: string }[]) =>
     mine(w.inApp).filter((i) => rs.some((r) => r.kind === i.recipientKind && r.id === i.recipientId));
   return {
+    reminderRules: { listVisible: async () => w.reminderRules },
     inbox: {
       seen: async (c, e) => w.inbox.has(`${tenantId}|${c}|${e}`),
       record: async (c, e) => void w.inbox.add(`${tenantId}|${c}|${e}`),
@@ -492,6 +511,10 @@ function deps(): DeliveryDeps {
       alert: (name, attrs) => void w.alertsRaised.push({ name, attrs: { ...attrs } }),
     },
     webBaseUrl: 'https://app.propsquare.test',
+    // R44 m3: the BR-COM-03 re-check is a required port (a dues reminder's invoice is posted unless a test says otherwise).
+    invoiceStatus: {
+      forInvoices: async (_t, _p, ids) => ids.map((invoiceId) => ({ invoiceId, state: 'posted' })),
+    },
   };
 }
 
@@ -548,6 +571,7 @@ beforeEach(() => {
     refusedMoves: [],
     callbacks: [],
     rematches: [],
+    reminderRules: [DEFAULT_REMINDER_RULE],
   };
 });
 
@@ -2157,7 +2181,11 @@ describe('BR-COM-03 the send-time re-check of a dues reminder', () => {
   it('ADR-0018 / CLAUDE.md section 5: the state is read through the published query with the message’s tenant, property and invoice, outside any transaction', async () => {
     const m = await queuedReminder();
     await dispatch(m);
-    expect(statusReads).toEqual([{ tenantId: TENANT, propertyId: PROPERTY, ids: [INVOICE], openTx: 0 }]);
+    // A15 (R41 / OQ-406): intake reads the state too (before its transaction), so there are two reads, both outside one.
+    expect(statusReads).toEqual([
+      { tenantId: TENANT, propertyId: PROPERTY, ids: [INVOICE], openTx: 0 },
+      { tenantId: TENANT, propertyId: PROPERTY, ids: [INVOICE], openTx: 0 },
+    ]);
   });
 
   it('BR-COM-03 / BR-COM-04: no answer (or no query bound) is a transient failure invoice_unavailable: retried, never sent or cancelled on a guess', async () => {
@@ -2172,7 +2200,11 @@ describe('BR-COM-03 the send-time re-check of a dues reminder', () => {
     });
     const { invoiceStatus: _none, ...unbound } = reminderDeps();
     w.now = new Date(T0.getTime() + 3_600_000);
-    expect(await dispatch(m, unbound)).toMatchObject({ status: 'retry', code: 'invoice_unavailable' });
+    // R44 m3: the port is required by type; a composition that still binds none (defence in depth) fails closed the same way.
+    expect(await dispatch(m, unbound as unknown as DeliveryDeps)).toMatchObject({
+      status: 'retry',
+      code: 'invoice_unavailable',
+    });
     expect(w.sendLog).toEqual([]);
   });
 
@@ -2204,5 +2236,341 @@ describe('BR-COM-03 the send-time re-check of a dues reminder', () => {
     expect(w.messages).toHaveLength(1);
     expect(w.alertsRaised).toEqual([]);
     expect(w.outbox.filter((e) => e.type !== CommunicationsEvents.MessageQueued)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- contract tester additions (I7 slice 6) ---------------------
+describe('BR-COM-03 contract tester additions: the re-check answer', () => {
+  const KEY = `dues-reminder:${INVOICE}:7:email`;
+  const OTHER_INVOICE = ID(9877);
+  const duesTemplate = (channel: 'email' | 'in_app'): StoredTemplate => ({
+    ...template(channel),
+    id: channel === 'email' ? ID(44) : ID(45),
+    templateKey: 'receivables.dues.reminder',
+    subject: '{{term.maintenance}} due for {{account.label}}',
+    body: 'Dear {{recipient.name}}, a balance of {{invoice.balance}} on invoice {{invoice.number}} is due on {{invoice.dueDate}}: {{invoice.link}}',
+  });
+  const reminderUow = {
+    run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>): Promise<T> =>
+      uow.run(scope, (tx) =>
+        fn({
+          ...tx,
+          templates: {
+            ...tx.templates,
+            listVisible: async (f) =>
+              f?.templateKey === 'receivables.dues.reminder'
+                ? [duesTemplate('email'), duesTemplate('in_app')].filter((t) => !f.channel || t.channel === f.channel)
+                : tx.templates.listVisible(f),
+          },
+        }),
+      ),
+  };
+  // Adapted to R41 (OQ-406): intake now reads the state before it queues; the answer under test applies from dispatch on.
+  let atIntake = true;
+  const withStatus = (forInvoices: DeliveryDeps['invoiceStatus']['forInvoices']): DeliveryDeps => ({
+    ...deps(),
+    uow: reminderUow,
+    invoiceStatus: {
+      forInvoices: async (t, p, ids) =>
+        atIntake ? ids.map((invoiceId) => ({ invoiceId, state: 'posted' })) : forInvoices(t, p, ids),
+    },
+  });
+  const queue = async (d: DeliveryDeps): Promise<MessageRow> => {
+    await new IntakeService(d).duesReminderDue({
+      eventId: ID(9876),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      payload: {
+        requestKey: KEY,
+        invoiceId: INVOICE,
+        dueDate: '2026-12-15',
+        offsetDays: 7,
+        memberId: MEMBER,
+        unitId: UNIT,
+        channel: 'email',
+      },
+    });
+    const m = w.messages.find((x) => x.sourceEventId === KEY);
+    if (!m) throw new Error('setup: no queued reminder');
+    atIntake = false;
+    return m;
+  };
+  beforeEach(() => {
+    atIntake = true;
+  });
+
+  it('BR-COM-03 / BR-COM-04: Receivables failing (the published query throws) is invoice_unavailable, retried; never sent', async () => {
+    const d = withStatus(async () => {
+      throw new Error('receivables unavailable');
+    });
+    const m = await queue(d);
+    const out = await new DispatchService(d).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+    expect(out).toMatchObject({ status: 'retry', code: 'invoice_unavailable' });
+    expect(w.sendLog).toEqual([]);
+    expect(w.messages.find((x) => x.id === m.id)).toMatchObject({
+      status: 'queued',
+      failureCode: 'invoice_unavailable',
+    });
+  });
+
+  it('BR-COM-03: the decision uses the state of the reminder’s own invoice, never another row of the answer', async () => {
+    const d = withStatus(async () => [
+      { invoiceId: OTHER_INVOICE, state: 'paid' },
+      { invoiceId: INVOICE, state: 'posted' },
+    ]);
+    const m = await queue(d);
+    expect(
+      await new DispatchService(d).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id }),
+    ).toMatchObject({ status: 'sent' });
+    expect(w.sendLog).toHaveLength(1);
+  });
+
+  it('ADR-0018 / BR-COM-03: a settled invoice whose message another dispatcher took over meanwhile (a later attempt) is superseded, not cancelled by the stale attempt', async () => {
+    let id = '';
+    const d = withStatus(async () => {
+      // Another dispatcher claims the message after our lease while we read Receivables: its attempt count moves on.
+      const row = w.messages.find((x) => x.id === id)!;
+      Object.assign(row, { attempts: row.attempts + 1 });
+      return [{ invoiceId: INVOICE, state: 'paid' }];
+    });
+    const m = await queue(d);
+    id = m.id;
+    expect(await new DispatchService(d).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id })).toEqual({
+      status: 'superseded',
+    });
+    expect(w.messages.find((x) => x.id === m.id)).toMatchObject({ status: 'queued' });
+    expect(w.events.filter((e) => e.messageId === m.id && e.toStatus === 'cancelled')).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- I7 slice 6 fix pass (owner rulings R41, R43, R44) ---------
+describe('R41 / OQ-406 BR-COM-03 at intake: a settled invoice is reminded on no channel, in-app included', () => {
+  const KEY = `dues-reminder:${INVOICE}:0`;
+  let state: string | null = 'posted';
+  let throws = false;
+  const reads: number[] = [];
+  const intakeDeps = (): DeliveryDeps => ({
+    ...deps(),
+    invoiceStatus: {
+      forInvoices: async (_t, _p, ids) => {
+        reads.push(w.openTx);
+        if (throws) throw new Error('receivables unavailable');
+        return state === null ? [] : ids.map((invoiceId) => ({ invoiceId, state: state as string }));
+      },
+    },
+  });
+  const due = (d: DeliveryDeps) =>
+    new IntakeService(d).duesReminderDue({
+      eventId: ID(9700),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      payload: {
+        requestKey: KEY,
+        invoiceId: INVOICE,
+        dueDate: '2026-12-15',
+        offsetDays: 0,
+        memberId: MEMBER,
+        unitId: UNIT,
+        channel: null,
+      },
+    });
+  beforeEach(() => {
+    state = 'posted';
+    throws = false;
+    reads.length = 0;
+  });
+
+  it('R41 / BR-COM-03: an open invoice is reminded on every channel (control); the state is read once, outside any transaction', async () => {
+    expect(await due(intakeDeps())).toEqual({ duplicate: false, notifications: 1, messages: 1, inApp: 1 });
+    expect(reads).toEqual([0]);
+  });
+
+  for (const settled of ['paid', 'cancelled'] as const)
+    it(`R41 / BR-COM-03: a ${settled} invoice gets no message and no in-app item; the notification records invoice_settled on every channel`, async () => {
+      state = settled;
+      expect(await due(intakeDeps())).toEqual({ duplicate: false, notifications: 1, messages: 0, inApp: 0 });
+      expect(w.messages).toEqual([]);
+      expect(w.inApp).toEqual([]);
+      expect(w.notifications[0]!.decisions).toEqual([
+        { channel: '*', outcome: 'skipped', reason: 'invoice_settled', heldUntil: null },
+      ]);
+      expect(w.inbox.size).toBe(1);
+    });
+
+  it('R41 / BR-COM-04: Receivables failing, or giving no answer, fails the intake retryably (fail closed): nothing written, the event not marked seen', async () => {
+    throws = true;
+    await expect(due(intakeDeps())).rejects.toThrow(/receivables unavailable/);
+    throws = false;
+    state = null;
+    await expect(due(intakeDeps())).rejects.toBeInstanceOf(DuesReminderStatusUnavailable);
+    expect(w.notifications).toEqual([]);
+    expect(w.messages).toEqual([]);
+    expect(w.inApp).toEqual([]);
+    expect(w.inbox.size).toBe(0);
+    expect(w.monitor.filter((m) => m.metric === 'invoice_status_unavailable')).toEqual([
+      { metric: 'invoice_status_unavailable', attrs: { tenantId: TENANT, stage: 'intake' } },
+      { metric: 'invoice_status_unavailable', attrs: { tenantId: TENANT, stage: 'intake' } },
+    ]);
+    // Redelivered once Receivables answers: reminded.
+    state = 'posted';
+    expect(await due(intakeDeps())).toMatchObject({ duplicate: false, messages: 1, inApp: 1 });
+  });
+
+  it('R41: any other notice is never re-checked at intake', async () => {
+    await new IntakeService(intakeDeps()).handle(invoiceRequest());
+    expect(reads).toEqual([]);
+  });
+});
+
+describe('R43 / OQ-407 the rule is re-checked at send time: a disabled rule or a dropped offset cancels rule_disabled', () => {
+  const KEY = `dues-reminder:${INVOICE}:7:email`;
+  const duesTemplate: StoredTemplate = {
+    ...template('email'),
+    id: ID(46),
+    templateKey: 'receivables.dues.reminder',
+    subject: '{{term.maintenance}} due for {{account.label}}',
+    body: 'Dear {{recipient.name}}, a balance of {{invoice.balance}} on invoice {{invoice.number}} is due on {{invoice.dueDate}}: {{invoice.link}}',
+  };
+  const ruleDeps = (): DeliveryDeps => ({
+    ...deps(),
+    uow: {
+      run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>): Promise<T> =>
+        uow.run(scope, (tx) =>
+          fn({
+            ...tx,
+            templates: {
+              ...tx.templates,
+              listVisible: async (f) =>
+                f?.templateKey === 'receivables.dues.reminder' ? [duesTemplate] : tx.templates.listVisible(f),
+            },
+          }),
+        ),
+    },
+  });
+  const queued = async (): Promise<MessageRow> => {
+    await new IntakeService(ruleDeps()).duesReminderDue({
+      eventId: ID(9701),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      payload: {
+        requestKey: KEY,
+        invoiceId: INVOICE,
+        dueDate: '2026-12-15',
+        offsetDays: 7,
+        memberId: MEMBER,
+        unitId: UNIT,
+        channel: 'email',
+      },
+    });
+    const m = w.messages.find((x) => x.sourceEventId === KEY);
+    if (!m) throw new Error('setup: no queued reminder');
+    return m;
+  };
+  const dispatch = (m: MessageRow) =>
+    new DispatchService(ruleDeps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+
+  it('R43 / OQ-407: the rule disabled after the reminder was queued cancels it (rule_disabled); no provider call; the move is logged', async () => {
+    const m = await queued();
+    w.reminderRules = [{ ...DEFAULT_REMINDER_RULE, enabled: false }];
+    expect(await dispatch(m)).toEqual({ status: 'cancelled', reason: 'rule_disabled' });
+    expect(w.sendLog).toEqual([]);
+    expect(w.messages.find((x) => x.id === m.id)).toMatchObject({ status: 'cancelled', failureCode: 'rule_disabled' });
+    expect(w.events.filter((e) => e.messageId === m.id).map((e) => [e.fromStatus, e.toStatus, e.code])).toEqual([
+      [null, 'queued', null],
+      ['queued', 'cancelled', 'rule_disabled'],
+    ]);
+  });
+
+  it('R43 / OQ-407: the property’s own rule without the reminder’s offset (7) cancels it the same way', async () => {
+    const m = await queued();
+    w.reminderRules = [
+      DEFAULT_REMINDER_RULE,
+      { ...DEFAULT_REMINDER_RULE, id: ID(3001), tenantId: TENANT, propertyId: PROPERTY, offsetsDays: [0, 3] },
+    ];
+    expect(await dispatch(m)).toEqual({ status: 'cancelled', reason: 'rule_disabled' });
+    expect(w.sendLog).toEqual([]);
+  });
+
+  it('R43 / OQ-407: a held reminder (quiet hours) is re-checked when it is due; the rule still naming the offset sends it', async () => {
+    const m = await queued();
+    Object.assign(
+      w.messages.find((x) => x.id === m.id)!,
+      { notBefore: new Date(T0.getTime() + 60_000) },
+    );
+    w.now = new Date(T0.getTime() + 120_000);
+    expect(await dispatch(m)).toMatchObject({ status: 'sent' });
+    w.reminderRules = [{ ...DEFAULT_REMINDER_RULE, enabled: false }];
+    const held = await new IntakeService(ruleDeps()).duesReminderDue({
+      eventId: ID(9702),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      payload: {
+        requestKey: `dues-reminder:${INVOICE}:3:email`,
+        invoiceId: INVOICE,
+        dueDate: '2026-12-15',
+        offsetDays: 3,
+        memberId: MEMBER,
+        unitId: UNIT,
+        channel: 'email',
+      },
+    });
+    expect(held.messages).toBe(1);
+    const second = w.messages.find((x) => x.sourceEventId === `dues-reminder:${INVOICE}:3:email`)!;
+    Object.assign(second, { notBefore: new Date(w.now.getTime() + 60_000) });
+    w.now = new Date(w.now.getTime() + 120_000);
+    expect(await dispatch(second)).toEqual({ status: 'cancelled', reason: 'rule_disabled' });
+  });
+
+  it('R43 / OQ-407: any other notice is never re-checked against the rule', async () => {
+    w.reminderRules = [];
+    await new IntakeService(deps()).handle(invoiceRequest());
+    const m = w.messages[0]!;
+    expect(
+      await new DispatchService(deps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id }),
+    ).toMatchObject({
+      status: 'sent',
+    });
+  });
+});
+
+describe('R44 m2 a failing re-check at send time is counted, never silent', () => {
+  it('R44 m2: Receivables throwing at dispatch is counted invoice_status_unavailable (stage dispatch) and retried as invoice_unavailable', async () => {
+    const KEY = `dues-reminder:${INVOICE}:0:email`;
+    let atIntake = true;
+    const d = (): DeliveryDeps => ({
+      ...deps(),
+      invoiceStatus: {
+        forInvoices: async (_t, _p, ids) => {
+          if (atIntake) return ids.map((invoiceId) => ({ invoiceId, state: 'posted' }));
+          throw new Error('receivables unavailable');
+        },
+      },
+    });
+    await new IntakeService(d()).duesReminderDue({
+      eventId: ID(9703),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      payload: {
+        requestKey: KEY,
+        invoiceId: INVOICE,
+        dueDate: '2026-12-15',
+        offsetDays: 0,
+        memberId: MEMBER,
+        unitId: UNIT,
+        channel: 'email',
+      },
+    });
+    atIntake = false;
+    const m = w.messages.find((x) => x.sourceEventId === KEY)!;
+    expect(
+      await new DispatchService(d()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id }),
+    ).toMatchObject({
+      status: 'retry',
+      code: 'invoice_unavailable',
+    });
+    expect(w.monitor.filter((x) => x.metric === 'invoice_status_unavailable')).toEqual([
+      { metric: 'invoice_status_unavailable', attrs: { tenantId: TENANT, stage: 'dispatch' } },
+    ]);
+    expect(w.sendLog).toEqual([]);
   });
 });
