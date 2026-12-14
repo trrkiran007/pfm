@@ -614,6 +614,7 @@ export class PgCommunicationsAnnouncementUnitOfWork implements CommunicationsAnn
         inApp: new PgInAppItemRepository(client, tenantId, now),
         templates: new DrizzleNotificationTemplateRepository(db, propertyId, actor, this.d.clock),
         whatsappMappings: new DrizzleWhatsAppMappingRepository(db, actor),
+        quietHoursBypass: settings.quietHoursBypass,
         revisionTexts: new PgTemplateRevisionReader(client),
         preferences: settings.preferences,
         consent: settings.consent,

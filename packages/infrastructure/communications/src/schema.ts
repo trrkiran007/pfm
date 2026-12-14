@@ -139,6 +139,10 @@ export const propertyChannelSetting = communications.table('property_channel_set
   tenantId: uuid('tenant_id').notNull(),
   propertyId: uuid('property_id').notNull(),
   enabledChannels: text('enabled_channels').array().notNull(),
+  /** I7 slice 8 (COM-09, migration 0143): the property's quiet hours, default 22:00 to 07:00 off. */
+  quietHoursEnabled: boolean('quiet_hours_enabled').notNull().default(false),
+  quietHoursStart: text('quiet_hours_start').notNull().default('22:00'),
+  quietHoursEnd: text('quiet_hours_end').notNull().default('07:00'),
   ...common,
 });
 
@@ -235,6 +239,8 @@ export const message = communications.table('message', {
   providerMessageId: text('provider_message_id'),
   maskedDestination: text('masked_destination'),
   failureCode: text('failure_code'),
+  /** I7 slice 8 (COM-09, migration 0144): `quiet_hours` while not_before is a quiet-hours hold. */
+  heldFor: text('held_for'),
   ...common,
 });
 
@@ -368,5 +374,18 @@ export const announcementRecipient = communications.table('announcement_recipien
   announcementId: uuid('announcement_id').notNull(),
   memberId: uuid('member_id').notNull(),
   notifiedAt: ts('notified_at'),
+  ...common,
+});
+
+/** I7 slice 8 (COM-09, OQ-325): the table of migration 0143. */
+export const COMMUNICATIONS_QUIET_HOURS_TABLES = ['quiet_hours_bypass'] as const;
+
+/** OQ-325: what sends at once inside quiet hours (platform rows, tenant NULL; one type or one template key per row). */
+export const quietHoursBypass = communications.table('quiet_hours_bypass', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id'),
+  propertyId: uuid('property_id'),
+  notificationType: text('notification_type'),
+  templateKey: text('template_key'),
   ...common,
 });

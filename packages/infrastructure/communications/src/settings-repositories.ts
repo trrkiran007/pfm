@@ -7,6 +7,9 @@ import type {
   ConsentAppend,
   NotificationPreferenceRepository,
   PropertyChannelSettingRepository,
+  QuietHoldRelease,
+  QuietHoldRepository,
+  QuietHoursBypassReader,
   RecipientRef,
   StoredChannelSetting,
   StoredPreferenceSet,
@@ -14,7 +17,14 @@ import type {
   UsageRepository,
 } from '@propsquare/application-communications';
 import type { EventOutbox, OutboxEvent } from '@propsquare/application-kernel';
-import type { ChannelKind, ConsentRecord, NotificationType, PreferenceEntry } from '@propsquare/domain-communications';
+import type {
+  ChannelKind,
+  ConsentRecord,
+  NotificationType,
+  PreferenceEntry,
+  QuietHoursBypass,
+  QuietHoursSetting,
+} from '@propsquare/domain-communications';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import { appendOutboxEvent, withRequestTransaction, type PoolClient } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
@@ -251,15 +261,25 @@ interface ChannelSettingRow {
   enabled_channels: string[];
   version: number;
   updated_at: Date;
+  quiet_hours_enabled: boolean;
+  quiet_hours_start: string;
+  quiet_hours_end: string;
 }
 const settingOf = (r: ChannelSettingRow): StoredChannelSetting => ({
   id: r.id,
   enabledChannels: r.enabled_channels as ChannelKind[],
   version: r.version,
   updatedAt: r.updated_at,
+  quietHours: { enabled: r.quiet_hours_enabled, start: r.quiet_hours_start, end: r.quiet_hours_end },
 });
+const SETTING_COLUMNS =
+  'id, enabled_channels, version, updated_at, quiet_hours_enabled, quiet_hours_start, quiet_hours_end';
 
-/** COM-08: the row of the property in the transaction's RLS context (the scope always names one). */
+/**
+ * COM-08: the row of the property in the transaction's RLS context (the scope always names one). I7 slice 8 (COM-09): the quiet
+ * hours are columns of the same row (migration 0143), read always and written only when given (otherwise the column default on
+ * insert, kept on update).
+ */
 export class PgPropertyChannelSettingRepository implements PropertyChannelSettingRepository {
   constructor(
     private readonly client: PoolClient,
@@ -276,22 +296,37 @@ export class PgPropertyChannelSettingRepository implements PropertyChannelSettin
 
   async get(opts: { forUpdate?: boolean } = {}): Promise<StoredChannelSetting | null> {
     const { rows } = await this.client.query<ChannelSettingRow>(
-      `SELECT id, enabled_channels, version, updated_at FROM communications.property_channel_setting
+      `SELECT ${SETTING_COLUMNS} FROM communications.property_channel_setting
         WHERE property_id = $1 AND deleted_at IS NULL${opts.forUpdate ? ' FOR UPDATE' : ''}`,
       [this.property()],
     );
     return rows[0] ? settingOf(rows[0]) : null;
   }
 
-  async insert(id: string, enabledChannels: readonly ChannelKind[]): Promise<StoredChannelSetting | null> {
+  async insert(
+    id: string,
+    enabledChannels: readonly ChannelKind[],
+    quietHours?: QuietHoursSetting,
+  ): Promise<StoredChannelSetting | null> {
     const now = this.clock.now();
     const { rows } = await this.client.query<ChannelSettingRow>(
       `INSERT INTO communications.property_channel_setting
-         (id, tenant_id, property_id, enabled_channels, created_at, updated_at, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $5, $6, $6)
+         (id, tenant_id, property_id, enabled_channels, created_at, updated_at, created_by, updated_by,
+          quiet_hours_enabled, quiet_hours_start, quiet_hours_end)
+       VALUES ($1, $2, $3, $4, $5, $5, $6, $6, COALESCE($7, false), COALESCE($8, '22:00'), COALESCE($9, '07:00'))
        ON CONFLICT (tenant_id, property_id) DO NOTHING
-       RETURNING id, enabled_channels, version, updated_at`,
-      [id, this.tenantId, this.property(), [...enabledChannels], now, this.actor],
+       RETURNING ${SETTING_COLUMNS}`,
+      [
+        id,
+        this.tenantId,
+        this.property(),
+        [...enabledChannels],
+        now,
+        this.actor,
+        quietHours?.enabled ?? null,
+        quietHours?.start ?? null,
+        quietHours?.end ?? null,
+      ],
     );
     return rows[0] ? settingOf(rows[0]) : null;
   }
@@ -300,15 +335,86 @@ export class PgPropertyChannelSettingRepository implements PropertyChannelSettin
     id: string,
     enabledChannels: readonly ChannelKind[],
     expectedVersion: number,
+    quietHours?: QuietHoursSetting,
   ): Promise<StoredChannelSetting | null> {
     const { rows } = await this.client.query<ChannelSettingRow>(
       `UPDATE communications.property_channel_setting
-          SET enabled_channels = $2, version = version + 1, updated_at = $3, updated_by = $4
+          SET enabled_channels = $2, version = version + 1, updated_at = $3, updated_by = $4,
+              quiet_hours_enabled = COALESCE($6, quiet_hours_enabled),
+              quiet_hours_start = COALESCE($7, quiet_hours_start),
+              quiet_hours_end = COALESCE($8, quiet_hours_end)
         WHERE id = $1 AND version = $5 AND deleted_at IS NULL
-        RETURNING id, enabled_channels, version, updated_at`,
-      [id, [...enabledChannels], this.clock.now(), this.actor, expectedVersion],
+        RETURNING ${SETTING_COLUMNS}`,
+      [
+        id,
+        [...enabledChannels],
+        this.clock.now(),
+        this.actor,
+        expectedVersion,
+        quietHours?.enabled ?? null,
+        quietHours?.start ?? null,
+        quietHours?.end ?? null,
+      ],
     );
     return rows[0] ? settingOf(rows[0]) : null;
+  }
+}
+
+/** OQ-325: the stored quiet-hours bypass list the tenant sees (the platform rows of 0143 and any of its own). */
+export class PgQuietHoursBypassReader implements QuietHoursBypassReader {
+  constructor(private readonly client: PoolClient) {}
+
+  async get(): Promise<QuietHoursBypass> {
+    const { rows } = await this.client.query<{ notification_type: string | null; template_key: string | null }>(
+      `SELECT notification_type, template_key FROM communications.quiet_hours_bypass
+        WHERE deleted_at IS NULL ORDER BY notification_type NULLS LAST, template_key NULLS LAST`,
+    );
+    return {
+      notificationTypes: rows.flatMap((r) => (r.notification_type ? [r.notification_type as NotificationType] : [])),
+      templateKeys: rows.flatMap((r) => (r.template_key ? [r.template_key] : [])),
+    };
+  }
+}
+
+/**
+ * COM-09 (ADR-0018 Addendum G, OQ-451, OQ-452): the quiet-hours holds of queued messages. A hold moves not_before to the end of
+ * the window and clears the lease (no attempt spent). A release makes the still-held messages due now and clears the mark.
+ */
+export class PgQuietHoldRepository implements QuietHoldRepository {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly clock: Clock,
+  ) {}
+
+  async hold(messageId: string, until: Date): Promise<boolean> {
+    const { rowCount } = await this.client.query(
+      `UPDATE communications.message
+          SET not_before = $2, held_for = 'quiet_hours', claimed_until = NULL, updated_at = $3, version = version + 1
+        WHERE id = $1 AND status = 'queued'`,
+      [messageId, until, this.clock.now()],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  async release(now: Date, which: QuietHoldRelease): Promise<number> {
+    const scope =
+      which.kind === 'property'
+        ? { sql: 'AND m.property_id = $3', params: [which.propertyId] }
+        : which.kind === 'not_enabled'
+          ? {
+              sql: `AND NOT EXISTS (SELECT 1 FROM communications.property_channel_setting s
+                                     WHERE s.tenant_id = m.tenant_id AND s.property_id = m.property_id
+                                       AND s.deleted_at IS NULL AND s.quiet_hours_enabled)`,
+              params: [],
+            }
+          : { sql: '', params: [] };
+    const { rowCount } = await this.client.query(
+      `UPDATE communications.message m
+          SET not_before = $1, held_for = NULL, updated_at = $2, version = m.version + 1
+        WHERE m.held_for = 'quiet_hours' AND m.status = 'queued' AND m.not_before > $1 ${scope.sql}`,
+      [now, this.clock.now(), ...scope.params],
+    );
+    return rowCount ?? 0;
   }
 }
 
@@ -438,5 +544,7 @@ export function communicationsSettingsTx(
     inbox: new PgCommunicationsInbox(client),
     outbox: new CommunicationsOutbox(client, d),
     audit: new PgAuditRecorder(client, d),
+    quietHoursBypass: new PgQuietHoursBypassReader(client),
+    quietHolds: new PgQuietHoldRepository(client, d.clock),
   };
 }

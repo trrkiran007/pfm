@@ -50,12 +50,20 @@ const MEMBER_A = ids.next();
 const MEMBER_B = ids.next();
 const USER = ids.next();
 const INVOICE = ids.next();
+const UNIT = ids.next();
+/** The settings use case's own property (no quiet hours stored at first). */
+const PROPERTY_A3 = ids.next();
 const TYPES = ['invoice_posted', 'payment_received'];
 let flag = true;
 let email: FakeEmailChannel;
 const counted: { name: string; attrs: Record<string, string> }[] = [];
 
-const PROPS: Record<string, string> = { [PROPERTY_A]: TENANT_A, [PROPERTY_A2]: TENANT_A, [PROPERTY_B]: TENANT_B };
+const PROPS: Record<string, string> = {
+  [PROPERTY_A]: TENANT_A,
+  [PROPERTY_A2]: TENANT_A,
+  [PROPERTY_A3]: TENANT_A,
+  [PROPERTY_B]: TENANT_B,
+};
 
 function deps(): DeliveryDeps {
   return {
@@ -100,12 +108,12 @@ function deps(): DeliveryDeps {
           totalMinor: '1250000',
           balanceMinor: '1250000',
           dueDate: '2026-12-31',
-          unitId: null,
+          unitId: UNIT,
         })),
       receipts: async () => [],
       payments: async () => [],
       bookings: async () => [],
-      unitCodes: async () => new Map(),
+      unitCodes: async (_t, _p, list) => new Map(list.includes(UNIT) ? [[UNIT, 'A-101'] as const] : []),
       tenantName: async () => 'Synthetic Estates',
     },
     email,
@@ -325,21 +333,21 @@ describe('ADR-0018 Addendum G migration 0144: the hold mark of a queued message'
 describe('COM-09 the channel setting adapter and the settings use case keep the quiet hours', () => {
   it('COM-09: GET answers the stored window; PUT stores a new one at the next version, audited; a PUT without it keeps it', async () => {
     const s = new ChannelSettingsService(settingsDeps());
-    const ta = actor('TENANT_ADMIN', TENANT_A, PROPERTY_A2);
-    const g = await s.get(ta, PROPERTY_A2, meta);
+    const ta = actor('TENANT_ADMIN', TENANT_A, PROPERTY_A3);
+    const g = await s.get(ta, PROPERTY_A3, meta);
     expect(g.ok && g.value).toMatchObject({ version: 0, quietHours: { enabled: false, start: '22:00', end: '07:00' } });
     const quietHours = { enabled: false, start: '21:30', end: '06:45' };
-    const p = await s.put(ta, PROPERTY_A2, { version: 0, enabledChannels: ['in_app', 'email'], quietHours }, meta);
+    const p = await s.put(ta, PROPERTY_A3, { version: 0, enabledChannels: ['in_app', 'email'], quietHours }, meta);
     expect(p.ok && p.value).toMatchObject({ version: 1, quietHours });
-    const k = await s.put(ta, PROPERTY_A2, { version: 1, enabledChannels: ['in_app'] }, meta);
+    const k = await s.put(ta, PROPERTY_A3, { version: 1, enabledChannels: ['in_app'] }, meta);
     expect(k.ok && k.value).toMatchObject({ version: 2, enabledChannels: ['in_app'], quietHours });
     const audit = await superRows<{ after: unknown }>(
       `SELECT after FROM audit.audit_log WHERE entity_type = 'property_channel_setting' AND property_id = $1 ORDER BY occurred_at, id`,
-      [PROPERTY_A2],
+      [PROPERTY_A3],
     );
     expect(audit[0]?.after).toEqual({ enabledChannels: ['in_app', 'email'], quietHours });
     flag = false;
-    const off = await s.get(ta, PROPERTY_A2, meta);
+    const off = await s.get(ta, PROPERTY_A3, meta);
     expect(off.ok && 'quietHours' in off.value).toBe(false);
   });
 });
@@ -383,6 +391,8 @@ describe('COM-09 / BR-COM-05 intake, dispatch and the sweep on PostgreSQL', () =
   it('COM-09 / OQ-452: the flag off releases the held messages at the next sweep, inside the window; each is sent once', async () => {
     const id = await emailOf();
     flag = false;
+    // ADR-0018: the sweep picks a message queued over two minutes ago (the stranded rule); still inside the window.
+    now = new Date(INSIDE.getTime() + 3 * 60_000);
     const d = new DispatchService(deps());
     await d.sweep(TENANT_A);
     await d.sweep(TENANT_A);
@@ -429,7 +439,7 @@ describe('COM-09 / BR-COM-05 intake, dispatch and the sweep on PostgreSQL', () =
     now = new Date(WINDOW_END.getTime() + 60_000);
     email.failNext('transient');
     const r = await new DispatchService(deps()).dispatch({ tenantId: TENANT_A, propertyId: PROPERTY_A, messageId: id });
-    expect(r.status).toBe('retry_scheduled');
+    expect(r.status).toBe('retry');
     expect(await messageRow(id)).toMatchObject({ status: 'queued', attempts: 1, held_for: null });
   });
 

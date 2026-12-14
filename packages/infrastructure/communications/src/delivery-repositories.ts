@@ -134,8 +134,8 @@ export class PgMessageRepository implements MessageRepository {
     const { rowCount } = await this.client.query(
       `INSERT INTO communications.message
          (id, tenant_id, property_id, notification_id, source_event_id, recipient_kind, recipient_id, channel, template_key,
-          notification_type, unit_id, data, not_before, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
+          notification_type, unit_id, data, not_before, created_at, updated_at, held_for)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15)
        ON CONFLICT (tenant_id, source_event_id, recipient_kind, recipient_id, channel) DO NOTHING`,
       [
         m.id,
@@ -152,6 +152,8 @@ export class PgMessageRepository implements MessageRepository {
         JSON.stringify(m.data),
         m.notBefore,
         at,
+        // I7 slice 8 (COM-09, migration 0144): the quiet-hours mark of a held message (NULL otherwise).
+        m.heldFor ?? null,
       ],
     );
     return (rowCount ?? 0) === 1;
@@ -227,7 +229,8 @@ export class PgMessageRepository implements MessageRepository {
   async scheduleRetry(id: string, notBefore: Date, failureCode: string): Promise<void> {
     await this.client.query(
       `UPDATE communications.message
-          SET not_before = $2, claimed_until = NULL, failure_code = $3, version = version + 1, updated_at = $4
+          SET not_before = $2, claimed_until = NULL, failure_code = $3, version = version + 1, updated_at = $4,
+              held_for = NULL
         WHERE id = $1 AND status = 'queued'`,
       [id, notBefore, failureCode, this.now()],
     );
