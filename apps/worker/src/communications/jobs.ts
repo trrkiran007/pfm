@@ -1,4 +1,5 @@
 import type {
+  AnnouncementAttachmentPurge,
   AnnouncementScheduler,
   CallbackPurge,
   DispatchService,
@@ -43,6 +44,9 @@ const DUES_REMINDER_EVERY_MS = 5 * 60_000;
 /** I7 slice 7 (COM-04): the scheduled announcements (due ones fired, catch-up included; stopped fan-outs resumed). */
 export const ANNOUNCEMENT_JOB = 'communications.announcements';
 const ANNOUNCEMENT_EVERY_MS = 5 * 60_000;
+/** I7 slice 7 fix (R50 M1, OQ-422): the purge of announcement uploads never confirmed within 24 hours (hourly). */
+export const ANNOUNCEMENT_UPLOAD_PURGE_JOB = 'communications.announcement-upload-purge';
+const ANNOUNCEMENT_UPLOAD_PURGE_EVERY_MS = 3_600_000;
 
 export interface CommunicationsJobsConfig {
   readonly backfill: Pick<PreferenceBackfill, 'run'>;
@@ -64,6 +68,8 @@ export interface CommunicationsJobsConfig {
   readonly reminders?: Pick<DuesReminderScheduler, 'runTenant'>;
   /** I7 slice 7 (COM-04): the announcement scheduler (omitted by compositions without it; appended last). */
   readonly announcements?: Pick<AnnouncementScheduler, 'runTenant'>;
+  /** I7 slice 7 fix (R50 M1): the upload purge (omitted by compositions without an object store; appended last). */
+  readonly announcementUploads?: Pick<AnnouncementAttachmentPurge, 'runTenant'> | undefined;
 }
 
 /**
@@ -153,6 +159,19 @@ export function communicationsScheduledJobs(cfg: CommunicationsJobsConfig): Sche
         },
       ]
     : [];
+  // I7 slice 7 fix (R50 M1, OQ-422): a tenant job without a scheduler transaction, hourly: the child expires that tenant's upload
+  // requests older than 24 hours, property by property (its RLS scope), and removes their objects. A failure throws (retried).
+  const uploads = cfg.announcementUploads;
+  if (uploads)
+    announcementJobs.push({
+      kind: 'tenant',
+      transaction: 'none',
+      name: ANNOUNCEMENT_UPLOAD_PURGE_JOB,
+      everyMs: ANNOUNCEMENT_UPLOAD_PURGE_EVERY_MS,
+      run: async ({ tenantId }) => {
+        await uploads.runTenant(tenantId);
+      },
+    });
   if (!cfg.delivery) return [backfill, ...callbackJobs, ...reminderJobs, ...announcementJobs];
   const delivery = cfg.delivery;
   // Tenant jobs without a scheduler transaction: each send attempt opens its own transactions, and none is open at the provider.

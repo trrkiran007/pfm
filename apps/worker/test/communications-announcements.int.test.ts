@@ -27,7 +27,15 @@ const ids = new UuidV7Generator();
 const kek = randomBytes(32);
 let now = new Date('2027-01-10T04:30:00.000Z');
 const clock: Clock = { now: () => now };
-const ALL_TYPES = ['invoice_posted', 'payment_received', 'payment_failed', 'dues_reminder', 'announcement'];
+// R47: the property also offers the staff notices (its template's notificationTypes), so the author's auto-cancelled notice is sent.
+const ALL_TYPES = [
+  'invoice_posted',
+  'payment_received',
+  'payment_failed',
+  'dues_reminder',
+  'announcement',
+  'staff_operational',
+];
 const SEND = 'communications.announcement.send-requested.v1';
 const QUEUED = 'communications.message.queued.v1';
 

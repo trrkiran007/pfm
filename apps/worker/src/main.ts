@@ -9,6 +9,7 @@ import {
   loadEnv,
   LoggingAlertSink,
   redisConnectionFromUrl,
+  S3PostUploadSigner,
   startOutboxRelay,
   SystemClock,
   UuidV7Generator,
@@ -201,6 +202,21 @@ async function main(): Promise<void> {
     messaging,
     // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
     invoicePdf: documents,
+    // I7 slice 7 fix (R50 M1, OQ-422): the announcement uploads live in the API's signed-upload bucket (the same S3 settings);
+    // the hourly purge removes the objects of uploads never confirmed. Locally without S3 the API keeps uploads in memory, so
+    // there is nothing to purge and no port is bound.
+    ...(env.S3_ENDPOINT || (env.NODE_ENV !== 'development' && env.NODE_ENV !== 'test')
+      ? {
+          announcementObjects: new S3PostUploadSigner({
+            endpoint: env.S3_ENDPOINT,
+            region: env.S3_REGION,
+            bucket: env.S3_BUCKET,
+            accessKeyId: env.S3_ACCESS_KEY_ID,
+            secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+            serverSideEncryption: env.S3_SERVER_SIDE_ENCRYPTION,
+          }),
+        }
+      : {}),
     gatewayEvents: onlinePayments,
     // I5 slice 6 (RCT-08, OQ-120): only the receipt renderer unseals a receipt's token; the link is on the web origin.
     receiptTokens: new PgReceiptTokenRenderReader(appPool, new ReceiptTokenVault(receivablesKek)),
@@ -351,6 +367,8 @@ async function main(): Promise<void> {
           reminders: ports.reminders,
           // I7 slice 7 (COM-04): the scheduled announcements (per tenant, every 5 minutes; catch-up and stopped fan-outs).
           announcements: ports.announcements,
+          // I7 slice 7 fix (R50 M1, OQ-422): the hourly purge of uploads never confirmed within 24 hours.
+          announcementUploads: ports.announcementUploadPurge,
         });
       })(),
     ],

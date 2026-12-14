@@ -19,6 +19,7 @@ import { createPropertyRegistryQueries } from '@propsquare/application-property-
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
 import {
+  AnnouncementAttachmentPurge,
   AnnouncementFanOut,
   AnnouncementScheduler,
   createAnnouncementTitleQuery,
@@ -157,6 +158,11 @@ export interface WorkerDeps {
    * longer take a notification port: they write a notice request into their own outbox (OQ-342).
    */
   readonly messaging?: { readonly email: EmailChannel; readonly whatsapp: WhatsAppChannel };
+  /**
+   * I7 slice 7 fix (R50 M1, OQ-422): the object store of the announcement uploads (the API's signed-upload bucket), so the hourly
+   * purge removes the objects of uploads never confirmed. Omitted: no purge port is bound and the job is not scheduled.
+   */
+  readonly announcementObjects?: { deleteObject(key: string): Promise<void> };
   /**
    * R25 M4: the schedule queue a deferred intake asks for its tenant's preference backfill on (main.ts binds the scheduler's
    * BullMQ queue). Without it (tests that need no queue) the backfill runs in the asking intake before it defers.
@@ -379,6 +385,8 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     reminders: communications.intake,
     // I7 slice 7 (COM-04): the announcement fan-out (appended last).
     announcements: communications.announcementFanOut,
+    // I7 slice 7 fix (R47): the author's in-app notice of an auto-cancelled announcement (appended last).
+    announcementNotices: communications.intake,
   }))
     dispatcher.register(handler);
   return dispatcher;
@@ -500,6 +508,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   /** I7 slice 7 (COM-04): the announcement fan-out (send-requested consumer) and the scheduler behind its tenant job. */
   readonly announcementFanOut: AnnouncementFanOut;
   readonly announcements: AnnouncementScheduler;
+  /** I7 slice 7 fix (R50 M1): the upload purge behind its tenant job (only when an object store is bound). */
+  readonly announcementUploadPurge: AnnouncementAttachmentPurge | undefined;
 } {
   const tenancy = createTenancyQueries(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -556,9 +566,24 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   });
   const defaulters = createAnnouncementAudienceQueries(new PgReceivablesUnitOfWork(auditDeps));
   const announcementUow = new PgCommunicationsAnnouncementUnitOfWork(auditDeps);
+  const usage = new UsageService(settings);
+  // R48: a unit account's bill-to member is its primary occupant on the day, read through Residency (batched).
+  const announcementAudience = {
+    units: { getUnitFacts: (t: string, p: string) => registry.getUnitFacts(t, p, null) },
+    members: residencyAudience,
+    defaulters,
+    occupants: {
+      getPrimaryOccupants: (t: string, p: string, unitIds: readonly string[], asOf: Date) =>
+        residency.getPrimaryOccupants(t, p, [...unitIds], asOf),
+    },
+  };
+  const tenantProperties = {
+    properties: async (t: string) =>
+      (await tenancy.getProperties(t, null)).map((p) => ({ id: p.id, status: p.status, timezone: p.timezone })),
+  };
   return {
     consent,
-    usage: new UsageService(settings),
+    usage,
     seeder: new PreferenceSeeder(settings),
     backfill,
     intake: new IntakeService(delivery),
@@ -610,25 +635,31 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       directory: delivery.members,
       backfill: delivery.backfill,
       monitor: settings.monitor,
-      audience: {
-        units: { getUnitFacts: (t, p) => registry.getUnitFacts(t, p, null) },
-        members: residencyAudience,
-        defaulters,
-      },
+      audience: announcementAudience,
     }),
     // I7 slice 7 (COM-04, OQ-335, ADR-0006, NFR-08): the tenant child enumerates its own properties through Tenancy's published
     // query (under that tenant, on ps_app), skips archived ones and those with the module off, fires the due announcements
     // (catch-up included) and re-emits the trigger of a stopped fan-out, each property in its own RLS scope.
+    // R47 (OQ-417, OQ-434, OQ-435): when one falls due the plan (the month it fires in) and the audience are checked again.
     announcements: new AnnouncementScheduler({
       uow: announcementUow,
       clock: deps.clock,
-      properties: {
-        properties: async (t) =>
-          (await tenancy.getProperties(t, null)).map((p) => ({ id: p.id, status: p.status, timezone: p.timezone })),
-      },
+      properties: tenantProperties,
       modules: { isEnabled: (t, p) => tenancy.isModuleEnabled(t, p, 'communications') },
       monitor: settings.monitor,
+      quota: usage,
+      audience: announcementAudience,
     }),
+    // R50 M1 (OQ-422): the hourly purge of uploads never confirmed within 24 hours (rows expired first, then the objects).
+    announcementUploadPurge: deps.announcementObjects
+      ? new AnnouncementAttachmentPurge({
+          uow: announcementUow,
+          clock: deps.clock,
+          properties: tenantProperties,
+          storage: deps.announcementObjects,
+          monitor: settings.monitor,
+        })
+      : undefined,
   };
 }
 

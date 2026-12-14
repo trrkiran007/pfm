@@ -1,4 +1,5 @@
 import {
+  ANNOUNCEMENT_AUTO_CANCELLED_CONSUMER,
   ANNOUNCEMENT_FANOUT_CONSUMER,
   type AnnouncementFanOut,
   COMMUNICATIONS_INTAKE_CONSUMER,
@@ -10,7 +11,9 @@ import {
   type IntakeService,
 } from '@propsquare/application-communications';
 import {
+  ANNOUNCEMENT_AUTO_CANCELLED_V1,
   ANNOUNCEMENT_SEND_REQUESTED_V1,
+  AnnouncementAutoCancelledPayloadSchema,
   AnnouncementSendRequestedPayloadSchema,
   BOOKINGS_NOTIFICATION_REQUESTED_V1,
   DUES_REMINDER_DUE_V1,
@@ -35,6 +38,7 @@ type Intake = Pick<IntakeService, 'handle' | 'planLimitReached'>;
 type Dispatch = Pick<DispatchService, 'dispatch'>;
 type Callbacks = Pick<CallbackProcessor, 'process'>;
 type Reminders = Pick<IntakeService, 'duesReminderDue'>;
+type AnnouncementNotices = Pick<IntakeService, 'announcementAutoCancelled'>;
 type Announcements = Pick<AnnouncementFanOut, 'run'>;
 
 /**
@@ -183,6 +187,31 @@ export class AnnouncementSendRequestedHandler implements EventHandler {
   }
 }
 
+/**
+ * I7 slice 7 fix pass (owner ruling R47, OQ-434): `communications.announcement.auto-cancelled.v1` (the system cancelled a due
+ * scheduled announcement) becomes the author's in-app notice through intake, under its own inbox consumer. Parsed strictly (ids
+ * and the reason only); a malformed payload, or one without a property, throws (ids only), so the queue retries and dead-letters it.
+ */
+export class AnnouncementAutoCancelledHandler implements EventHandler {
+  readonly consumer = ANNOUNCEMENT_AUTO_CANCELLED_CONSUMER;
+  readonly eventType = ANNOUNCEMENT_AUTO_CANCELLED_V1;
+
+  constructor(private readonly notices: AnnouncementNotices) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = AnnouncementAutoCancelledPayloadSchema.safeParse(event.payload);
+    if (!parsed.success) throw new Error(`malformed ${ANNOUNCEMENT_AUTO_CANCELLED_V1} payload for event ${event.id}`);
+    if (event.propertyId === null)
+      throw new Error(`${ANNOUNCEMENT_AUTO_CANCELLED_V1} without a property: event ${event.id}`);
+    await this.notices.announcementAutoCancelled({
+      eventId: event.id,
+      tenantId: event.tenantId,
+      propertyId: event.propertyId,
+      payload: parsed.data,
+    });
+  }
+}
+
 export const deliveryHandlers = (s: {
   readonly intake: Intake;
   readonly dispatch: Dispatch;
@@ -192,6 +221,8 @@ export const deliveryHandlers = (s: {
   readonly reminders?: Reminders;
   /** I7 slice 7: the announcement fan-out consumer (appended last when given). */
   readonly announcements?: Announcements;
+  /** I7 slice 7 fix (R47): the author's notice of an auto-cancelled announcement (appended last when given). */
+  readonly announcementNotices?: AnnouncementNotices;
 }): EventHandler[] => [
   new NoticeRequestedHandler(BOOKINGS_NOTIFICATION_REQUESTED_V1, s.intake),
   new NoticeRequestedHandler(RECEIVABLES_NOTIFICATION_REQUESTED_V1, s.intake),
@@ -201,4 +232,5 @@ export const deliveryHandlers = (s: {
   ...(s.callbacks ? [new ProviderCallbackHandler(s.callbacks)] : []),
   ...(s.reminders ? [new DuesReminderDueHandler(s.reminders)] : []),
   ...(s.announcements ? [new AnnouncementSendRequestedHandler(s.announcements)] : []),
+  ...(s.announcementNotices ? [new AnnouncementAutoCancelledHandler(s.announcementNotices)] : []),
 ];
