@@ -809,11 +809,19 @@ export interface InvoiceRepository {
    */
   openDueOn(dueDates: readonly LocalDate[]): Promise<InvoiceRow[]>;
   /**
-   * I7 slice 7 (COM-04, OQ-327, BR-BIL-06): the distinct bill-to members of the property's open invoices (posted or partially paid,
-   * not deleted) due on or before `cutoff`, ascending by member id after `after`, at most `limit`; no row lock. Optional on the
-   * port so the stores of earlier slices' tests still compile; the published query fails loudly without it (R44 m3 pattern).
+   * I7 slice 7 fix (COM-04, OQ-327, BR-BIL-06, owner ruling R48): the property's billable accounts with an open, numbered invoice
+   * (posted or partially paid, not deleted) due on or before `cutoff`, with the account's party (exactly one of unit and member),
+   * ascending by account id after `after`, at most `limit`; no row lock. Optional on the port so the stores of earlier slices'
+   * tests still compile; the published query fails loudly without it (R44 m3 pattern).
    */
-  overdueBillToMembers?(cutoff: LocalDate, after: string | null, limit: number): Promise<string[]>;
+  overdueAccounts?(cutoff: LocalDate, after: string | null, limit: number): Promise<OverdueAccountRow[]>;
+}
+
+/** R48: an overdue account and its party, ids only. */
+export interface OverdueAccountRow {
+  readonly accountId: string;
+  readonly unitId: string | null;
+  readonly memberId: string | null;
 }
 
 /** One append-only ledger row (BR-MNY-03). `businessDate` is the property-local day of the change, given by the writer. */

@@ -1422,7 +1422,8 @@ describe('BR-ACC-01 / COM-04 /me/announcements', () => {
     if (!u.ok) throw new Error('upload');
     w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
     await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
-    await sendNow(a.id, 1);
+    // A15 (R50 m5): the confirm bumped the version to 2.
+    await sendNow(a.id, 2);
     await runFanOut(a.id);
     const got = await new MyAnnouncementService(serviceDeps()).get(resident, a.id, meta);
     // A15 (R50 M1): the final key.
@@ -1504,7 +1505,7 @@ describe('CT COM-04 / BR-ACC-01 AnnouncementService additions', () => {
   it('OQ-326: four files requested, the fourth while one still waits: the fourth confirm is refused (at most 3 confirmed)', async () => {
     const a = await draft();
     const s = new AnnouncementService(serviceDeps());
-    const ups = [];
+    const ups: { attachmentId: string; key: string }[] = [];
     const request = async () => {
       const u = await ctUpload(a.id);
       if (!u.ok) throw new Error('upload');
@@ -1529,7 +1530,8 @@ describe('CT COM-04 / BR-ACC-01 AnnouncementService additions', () => {
     w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
     const first = await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
     expect(first.ok).toBe(true);
-    await sendNow(a.id, 1, 'ct-send-conf-01');
+    // Adapted (R50 m5): the confirm bumped the version to 2, so the send is at 2.
+    expect((await sendNow(a.id, 2, 'ct-send-conf-01')).ok).toBe(true);
     const again = await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
     expect(again.ok && again.value).toEqual(first.ok && first.value);
   });
@@ -1783,7 +1785,8 @@ describe('CT COM-04 / BR-ACC-01 AnnouncementService additions', () => {
     w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
     await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
     await s.get(admin, PROPERTY, a.id, meta);
-    await sendNow(a.id, 1, 'ct-send-ttl-001');
+    // Adapted (R50 m5): the confirm bumped the version to 2.
+    await sendNow(a.id, 2, 'ct-send-ttl-001');
     await runFanOut(a.id);
     await new MyAnnouncementService({ ...deps, storage }).get(resident, a.id, meta);
     expect(uploads).toEqual([600]);

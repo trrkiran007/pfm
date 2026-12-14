@@ -93,6 +93,9 @@ export const AppErrorCodes = {
   NOTIFICATION_RULE_OVERRIDDEN: 'NOTIFICATION_RULE_OVERRIDDEN',
   // I7 slice 7 (COM-04): an announcement whose audience resolves to nobody cannot be previewed or sent. 422 (the default).
   AUDIENCE_EMPTY: 'AUDIENCE_EMPTY',
+  // I7 slice 7 fix (COM-04, owner ruling R50 M3): the property's stored timezone is not a valid zone, so an announcement cannot be
+  // previewed or sent (its property day is undefined). 422 (the default).
+  PROPERTY_TIMEZONE_INVALID: 'PROPERTY_TIMEZONE_INVALID',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 

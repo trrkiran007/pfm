@@ -187,8 +187,26 @@ export interface OccupancyRepository {
 }
 
 /** Everything one residency transaction can touch (its own schema only). */
+/**
+ * I7 slice 7 fix (R50 m3, OQ-429): one keyset page of an announcement audience, as ids. `day` is the property day an occupancy
+ * must be active on (start on or before it, end after it). Archived members never; another property's rows never.
+ */
+export type MemberAudienceRead =
+  | { readonly kind: 'property' }
+  | { readonly kind: 'units'; readonly unitIds: readonly string[]; readonly day: string }
+  | { readonly kind: 'occupancy_types'; readonly occupancyTypes: readonly string[]; readonly day: string };
+
+/** R50 m3 (OQ-429): the audience reads in SQL, ids only (no name, contact or other PII column is read). */
+export interface MemberAudienceRepository {
+  /** At most `limit` distinct member ids greater than `after`, ascending (`id > $after ORDER BY id LIMIT $limit`). */
+  memberIds(read: MemberAudienceRead, after: string | null, limit: number): Promise<string[]>;
+  /** Of these ids, the property's members that are not archived, ascending. */
+  activeIds(ids: readonly string[]): Promise<string[]>;
+}
+
 export interface ResidencyTx {
   readonly members: MemberRepository;
+  readonly audience: MemberAudienceRepository;
   readonly occupancies: OccupancyRepository;
   readonly joinCodes: JoinCodeRepository;
   readonly joinRequests: JoinRequestRepository;

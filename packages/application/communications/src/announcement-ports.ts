@@ -8,6 +8,7 @@ import type {
 } from '@propsquare/application-kernel';
 import type {
   AnnouncementAttachmentType,
+  AnnouncementCancelReason,
   AnnouncementStatus,
   AudienceOccupancyType,
   AudienceSpec,
@@ -27,6 +28,7 @@ import type {
   CommunicationsScope,
   NotificationTemplateRepository,
   PropertyMessagingFactsQuery,
+  WhatsAppMappingRepository,
 } from './ports';
 import type { NotificationQuotaQuery } from './public';
 import type { TenantPropertiesQuery } from './reminder-ports';
@@ -64,10 +66,40 @@ export interface StoredAnnouncement {
   /** The fan-out's first stage is done: every recipient row is written (the resume point of the second stage). */
   readonly recipientsResolvedAt: Date | null;
   readonly recipientCount: number | null;
+  /** R47: why the system cancelled it when it was due (null: cancelled by a person, or not cancelled). */
+  readonly cancelReason: AnnouncementCancelReason | null;
+  /** R50 M3: how many times the tenant job resumed a stopped fan-out of it (capped, ANNOUNCEMENT_FANOUT_MAX_RESUMES). */
+  readonly resumeCount: number;
   readonly createdBy: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly version: number;
+}
+
+/**
+ * R50 M3: thrown by the store when a stored audience no longer parses (a rule changed since it was written). The fan-out treats it
+ * as deterministic: it stops resuming that announcement and alerts once, never retrying it.
+ */
+export class StoredAudienceUnreadable extends Error {
+  constructor(readonly announcementId: string) {
+    super(`announcement ${announcementId}: the stored audience does not parse`);
+    this.name = 'StoredAudienceUnreadable';
+  }
+}
+
+/** R47: a scheduled announcement due at the tick (the job reads the whole row, and its audience, only when it handles it). */
+export interface DueAnnouncementRef {
+  readonly id: string;
+  readonly scheduledAt: Date;
+  readonly version: number;
+}
+
+/** R50 M3: a sending announcement whose fan-out stopped (no progress), with the resumes it already had. */
+export interface StaleAnnouncementRef {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly resumeCount: number;
 }
 
 export interface NewAnnouncement {
@@ -92,8 +124,16 @@ export interface AnnouncementRepository {
   getMany(ids: readonly string[]): Promise<StoredAnnouncement[]>;
   /** Newest first (created_at, id), keyset by the cursor. */
   page(filter: AnnouncementFilter, request: PageRequest): Promise<Page<StoredAnnouncement>>;
-  /** A draft's content at `expectedVersion` + 1; null on a stale version or when it is no longer a draft. */
-  updateContent(id: string, content: AnnouncementContent, expectedVersion: number): Promise<StoredAnnouncement | null>;
+  /**
+   * R49 (OQ-437): the content of a draft or a scheduled announcement at `expectedVersion` + 1, and a scheduled one's new time when
+   * given; the status never changes. Null on a stale version or when it is no longer a draft or scheduled.
+   */
+  updateContent(
+    id: string,
+    content: AnnouncementContent,
+    expectedVersion: number,
+    scheduledAt?: Date,
+  ): Promise<StoredAnnouncement | null>;
   /**
    * Moves the state along the machine (`AND status = from`, and `AND version = expectedVersion` when given), version + 1, with the
    * instants the move carries. Null when no row moved (another request moved it first, or a stale version).
@@ -106,6 +146,8 @@ export interface AnnouncementRepository {
       readonly sendStartedAt?: Date;
       readonly sentAt?: Date;
       readonly cancelledAt?: Date;
+      /** R47: set when the system cancels a due scheduled announcement. */
+      readonly cancelReason?: AnnouncementCancelReason;
     },
     expectedVersion?: number | null,
   ): Promise<StoredAnnouncement | null>;
@@ -114,9 +156,18 @@ export interface AnnouncementRepository {
   /** A sending announcement's progress mark (`updated_at`), so the scheduler resumes only a fan-out that stopped. */
   touch(id: string): Promise<void>;
   /** The property's scheduled announcements due at `now` (`scheduled_at <= now`), oldest first. */
-  dueScheduled(now: Date, limit: number): Promise<StoredAnnouncement[]>;
-  /** The property's announcements still sending whose last progress is older than `before` (a fan-out that stopped). */
-  staleSending(before: Date, limit: number): Promise<StoredAnnouncement[]>;
+  dueScheduled(now: Date, limit: number): Promise<DueAnnouncementRef[]>;
+  /**
+   * The property's announcements still sending whose last progress is older than `before` (a fan-out that stopped) and that are
+   * still resumed (R50 M3: `resume_count <= maxResumes`; past the cap nothing re-reads them).
+   */
+  staleSending(before: Date, limit: number, maxResumes?: number): Promise<StaleAnnouncementRef[]>;
+  /** R50 M3: one more resume of a stopped fan-out (or its stuck mark at the cap): resume_count + 1 and the progress mark. */
+  recordResume(id: string): Promise<void>;
+  /** R50 M3: a fan-out that can never succeed (its audience no longer parses) is never resumed again (count past the cap). */
+  stopResuming(id: string, cap: number): Promise<void>;
+  /** R50 m5: a change to the announcement's files is a change of the announcement (version + 1). */
+  bumpVersion(id: string): Promise<void>;
   /** The titles of announcements of the tenant in scope (the dispatcher and the in-app centre render with them). */
   titles(ids: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }
@@ -130,16 +181,24 @@ export interface StoredAttachment {
   readonly contentType: AnnouncementAttachmentType;
   readonly sizeBytes: number;
   readonly confirmedAt: Date | null;
+  /** R50 M1 (OQ-422): an upload request never confirmed within its lifetime; its pending object is purged. */
+  readonly expiredAt: Date | null;
   readonly createdAt: Date;
 }
 
 export interface AnnouncementAttachmentRepository {
-  insert(row: Omit<StoredAttachment, 'confirmedAt' | 'createdAt'>): Promise<void>;
+  insert(row: Omit<StoredAttachment, 'confirmedAt' | 'expiredAt' | 'createdAt'>): Promise<void>;
   get(id: string, announcementId: string): Promise<StoredAttachment | null>;
   /** The confirmed attachments of each announcement, oldest first. */
   confirmedOf(announcementIds: readonly string[]): Promise<ReadonlyMap<string, StoredAttachment[]>>;
-  /** Confirms an unconfirmed attachment; false when it was confirmed already. */
+  /** Confirms an unconfirmed, unexpired attachment; false when it was confirmed (or expired) already. */
   confirm(id: string, at: Date): Promise<boolean>;
+  /** R50 M1: the announcement's upload requests neither confirmed nor expired (the pending cap counts them). */
+  pendingCount(announcementId: string): Promise<number>;
+  /** R50 M1: the property's upload requests neither confirmed nor expired, requested before `before`, oldest first. */
+  expiredPending(before: Date, limit: number): Promise<StoredAttachment[]>;
+  /** R50 M1: marks an unconfirmed request expired; false when it was confirmed or expired meanwhile. */
+  expire(id: string, at: Date): Promise<boolean>;
 }
 
 export interface AnnouncementRecipientRepository {
@@ -174,6 +233,8 @@ export interface CommunicationsAnnouncementTx {
   readonly preferences: Pick<NotificationPreferenceRepository, 'entriesOf'>;
   readonly consent: Pick<ChannelConsentRepository, 'consented'>;
   readonly channelSettings: Pick<PropertyChannelSettingRepository, 'get'>;
+  /** R46: the WhatsApp mappings visible to the tenant (platform and its own), to know whether the linked one is approved. */
+  readonly whatsappMappings: Pick<WhatsAppMappingRepository, 'list'>;
   readonly inbox: CommunicationsInbox;
   readonly outbox: EventOutbox;
   readonly audit: AuditRecorder;
@@ -187,6 +248,14 @@ export interface CommunicationsAnnouncementUnitOfWork {
 /** `communications.announcement.send-requested.v1`: the fan-out trigger. Ids only. */
 export interface AnnouncementSendRequestedPayload extends Record<string, unknown> {
   readonly announcementId: string;
+}
+
+/** R47 `communications.announcement.auto-cancelled.v1`: the system cancelled a due scheduled announcement. Ids and a code. */
+export interface AnnouncementAutoCancelledPayload extends Record<string, unknown> {
+  readonly announcementId: string;
+  readonly cancelReason: AnnouncementCancelReason;
+  /** The author told in-app; null when the announcement has no author (the property's editors are told). */
+  readonly authorUserId: string | null;
 }
 
 // ---------------- Published interfaces of other contexts, declared structurally (ADR-0018 m9) ----------------
@@ -228,22 +297,43 @@ export interface AudienceMemberQuery {
   }): Promise<readonly string[]>;
 }
 
-/** Receivables' `DefaulterAudienceQuery`: the bill-to members of invoices at least N days overdue on `today` (ids only). */
+/** R48: an overdue account and its party (the unit of a unit account, the member of a member account). Ids only. */
+export interface OverdueAccountRef {
+  readonly accountId: string;
+  readonly unitId: string | null;
+  readonly memberId: string | null;
+}
+
+/**
+ * Receivables' `DefaulterAudienceQuery` (R48, OQ-327): the accounts with an open, numbered invoice at least N days overdue on
+ * `today`, keyset-paged by account id. Ids only.
+ */
 export interface AudienceDefaulterQuery {
-  defaulterMemberIds(input: {
+  defaulterAccounts(input: {
     readonly tenantId: string;
     readonly propertyId: string;
     readonly today: string;
     readonly minDaysOverdue: number;
     readonly after: string | null;
     readonly limit: number;
-  }): Promise<AudiencePage>;
+  }): Promise<{ readonly items: readonly OverdueAccountRef[]; readonly next: string | null }>;
+}
+
+/** Residency's `getPrimaryOccupants` (R48, OQ-145): the primary member of each unit active on `asOf`, batched. */
+export interface AudienceOccupantQuery {
+  getPrimaryOccupants(
+    tenantId: string,
+    propertyId: string,
+    unitIds: readonly string[],
+    asOf: Date,
+  ): Promise<readonly { readonly unitId: string; readonly memberId: string }[]>;
 }
 
 export interface AudienceDirectory {
   readonly units: AudienceUnitQuery;
   readonly members: AudienceMemberQuery;
   readonly defaulters: AudienceDefaulterQuery;
+  readonly occupants: AudienceOccupantQuery;
 }
 
 /**
@@ -260,6 +350,10 @@ export interface AnnouncementAttachmentStorage {
   inspectObject(key: string): Promise<{ readonly contentType: string; readonly sizeBytes: number } | null>;
   readPrefix(key: string, bytes: number): Promise<Uint8Array | null>;
   presignDownload(key: string, expiresInSeconds: number): Promise<string>;
+  /** R50 M1: the checked pending object copied to its final key (CopyObject); later posts to the pending key change nothing. */
+  copyObject(fromKey: string, toKey: string): Promise<void>;
+  /** R50 M1: removes an object; an absent one is no error. */
+  deleteObject(key: string): Promise<void>;
 }
 
 /** What audience resolution and the policy preview need. */
@@ -299,10 +393,21 @@ export interface AnnouncementFanOutDeps extends AudienceDeps {
   readonly chunkSize?: number;
 }
 
-export interface AnnouncementSchedulerDeps {
+export interface AnnouncementSchedulerDeps extends AudienceDeps {
   readonly uow: CommunicationsAnnouncementUnitOfWork;
   readonly clock: Clock;
   readonly properties: TenantPropertiesQuery;
   readonly modules: CommunicationsModuleGate;
+  readonly monitor: CommunicationsMonitor;
+  /** R47 (OQ-417, OQ-434): the plan's volume re-checked in the month a scheduled announcement fires in. */
+  readonly quota: NotificationQuotaQuery;
+}
+
+/** R50 M1 (OQ-422): the tenant job that purges upload requests never confirmed within their lifetime. */
+export interface AnnouncementAttachmentPurgeDeps {
+  readonly uow: CommunicationsAnnouncementUnitOfWork;
+  readonly clock: Clock;
+  readonly properties: TenantPropertiesQuery;
+  readonly storage: Pick<AnnouncementAttachmentStorage, 'deleteObject'>;
   readonly monitor: CommunicationsMonitor;
 }

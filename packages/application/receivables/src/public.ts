@@ -56,6 +56,7 @@ export {
 export {
   createAnnouncementAudienceQueries,
   DEFAULTER_AUDIENCE_MAX_PAGE,
+  type DefaulterAccountRef,
   type DefaulterAudiencePage,
   type DefaulterAudienceQuery,
 } from './announcement-audience-query';

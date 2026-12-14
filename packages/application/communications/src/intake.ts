@@ -1,4 +1,5 @@
 import {
+  ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY,
   DEFAULT_BACKFILL_WAIT_ALERT_MINUTES,
   DEFAULT_PROPERTY_CHANNELS,
   backfillWaitExceeded,
@@ -21,6 +22,7 @@ import {
 import type { ChannelDecisionRecord, CommunicationsDeliveryTx, DeliveryDeps, PersonRef } from './delivery-ports';
 import { personKey } from './delivery-ports';
 import { CommunicationsEvents } from './events';
+import type { AnnouncementAutoCancelledPayload } from './announcement-ports';
 import type { DuesReminderDuePayload } from './reminder-ports';
 import { DUES_REMINDER_TEMPLATE_KEY } from './reminders';
 import type { PropertyMessagingFacts } from './ports';
@@ -39,6 +41,10 @@ export const DUES_REMINDER_CONSUMER = 'communications.dues-reminder';
 export const PLAN_LIMIT_TEMPLATE_KEY = 'communications.plan_limit_reached';
 /** BR-COM-06 "the tenant admin is alerted": the permission only the tenant admin role holds (tenant-wide). */
 export const PLAN_LIMIT_AUDIENCE_PERMISSION = 'tenant.settings:update';
+/** R47 (OQ-434): the inbox consumer of the auto-cancelled announcement notice (stable: part of the dedupe key). */
+export const ANNOUNCEMENT_AUTO_CANCELLED_CONSUMER = 'communications.announcement-auto-cancelled';
+/** R47: an announcement without an author is reported to the property's staff who edit announcements. */
+export const ANNOUNCEMENT_AUTO_CANCELLED_AUDIENCE_PERMISSION = 'announcement:update';
 
 /** One `<context>.notification.requested.v1` as the worker parsed it (leniently, OQ-128). */
 export interface NoticeRequestInput {
@@ -155,6 +161,36 @@ export class IntakeService {
           limitCount: input.payload.limitCount,
           totalCount: input.payload.totalCount,
         },
+      },
+    });
+  }
+
+  /**
+   * R47 (OQ-434, OQ-435): the system cancelled a due scheduled announcement; its author is told in-app with the
+   * `communications.announcement.auto_cancelled` staff notice naming the announcement and the reason (the property's
+   * announcement editors when it has no author). Once per event (the inbox).
+   */
+  async announcementAutoCancelled(input: {
+    readonly eventId: string;
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly payload: AnnouncementAutoCancelledPayload;
+  }): Promise<IntakeOutcome> {
+    const author = input.payload.authorUserId;
+    return this.intake(ANNOUNCEMENT_AUTO_CANCELLED_CONSUMER, {
+      eventId: input.eventId,
+      eventType: CommunicationsEvents.AnnouncementAutoCancelled,
+      tenantId: input.tenantId,
+      propertyId: input.propertyId,
+      request: {
+        templateKey: ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY,
+        idempotencyKey: input.eventId,
+        recipient: author
+          ? { kind: 'user', userId: author }
+          : { kind: 'staff', permission: ANNOUNCEMENT_AUTO_CANCELLED_AUDIENCE_PERMISSION },
+        channel: 'in_app',
+        unitId: null,
+        data: { announcementId: input.payload.announcementId, cancelReason: input.payload.cancelReason },
       },
     });
   }

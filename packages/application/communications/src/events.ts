@@ -27,6 +27,13 @@ export const CommunicationsEvents = {
    * fan-out resumed); the fan-out's trigger, written with the state change in one transaction. Payload: the announcement id only.
    */
   AnnouncementSendRequested: 'communications.announcement.send-requested.v1',
+  /**
+   * I7 slice 7 fix (R47, OQ-434, OQ-435): the tenant job cancelled a due scheduled announcement (plan used up, empty audience, or
+   * more than 24 hours late), written with the cancel in one transaction; Communications' own intake turns it into the
+   * `communications.announcement.auto_cancelled` notice to the author. Payload: the announcement id, the reason code and the
+   * author's user id (null without one). Ids and a code only.
+   */
+  AnnouncementAutoCancelled: 'communications.announcement.auto-cancelled.v1',
 } as const;
 
 /** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */

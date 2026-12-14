@@ -14,6 +14,8 @@ import {
 } from '@propsquare/application-kernel';
 import {
   ANNOUNCEMENT_ATTACHMENTS_MAX,
+  ANNOUNCEMENT_FANOUT_MAX_RESUMES,
+  ANNOUNCEMENT_PENDING_UPLOAD_TTL_HOURS,
   ANNOUNCEMENT_TEMPLATE_KEY,
   ATTACHMENT_SNIFF_BYTES,
   DEFAULT_PROPERTY_CHANNELS,
@@ -23,12 +25,19 @@ import {
   countAudienceChannels,
   decideChannels,
   effectiveTemplates,
+  fanOutResumeDecision,
+  gateAnnouncementWhatsApp,
+  isAnnouncementEditable,
+  isAnnouncementWhatsAppReady,
   isExternalChannel,
   parseAudienceSpec,
+  scheduledFireDecision,
   validateAnnouncementChannels,
   validateAnnouncementContent,
   validateAttachmentRequest,
   validateScheduledAt,
+  type AnnouncementCancelReason,
+  type AnnouncementChannelDecision,
   type AnnouncementStatus,
   type AudienceChannelCounts,
   type AudienceSpec,
@@ -40,22 +49,27 @@ import {
 import {
   authorize,
   err,
+  isValidTimeZone,
   localDateInZone,
   ok,
   type Actor,
   type DomainError,
   type Permission,
 } from '@propsquare/shared-kernel';
-import type {
-  AnnouncementFanOutDeps,
-  AnnouncementSchedulerDeps,
-  AnnouncementServiceDeps,
-  AudienceDeps,
-  CommunicationsAnnouncementTx,
-  CommunicationsAnnouncementUnitOfWork,
-  ResidencyAudienceFilter,
-  StoredAnnouncement,
-  StoredAttachment,
+import {
+  StoredAudienceUnreadable,
+  type AnnouncementAttachmentPurgeDeps,
+  type AnnouncementFanOutDeps,
+  type AnnouncementSchedulerDeps,
+  type AnnouncementServiceDeps,
+  type AudienceDeps,
+  type CommunicationsAnnouncementTx,
+  type CommunicationsAnnouncementUnitOfWork,
+  type DueAnnouncementRef,
+  type OverdueAccountRef,
+  type ResidencyAudienceFilter,
+  type StoredAnnouncement,
+  type StoredAttachment,
 } from './announcement-ports';
 import type { AnnouncementTitleQuery, ChannelDecisionRecord, PersonRef } from './delivery-ports';
 import { CommunicationsEvents } from './events';
@@ -85,6 +99,19 @@ export const ANNOUNCEMENT_DOWNLOAD_EXPIRES_SECONDS = 300;
 export const ANNOUNCEMENT_TICK_LIMIT = 100;
 /** NFR-13 style: a stopped fan-out the tenant job resumed. */
 export const ANNOUNCEMENT_FANOUT_RESUMED = 'announcement_fanout_resumed';
+/** R50 M3: a fan-out stopped more than ANNOUNCEMENT_FANOUT_MAX_RESUMES times; nothing resumes it again (ADR-0018 Addendum F). */
+export const ANNOUNCEMENT_FANOUT_STUCK_ALERT = 'announcement_fanout_stuck';
+/** R47 (OQ-435): a scheduled announcement found more than 24 hours past its time; cancelled `too_late`, never sent. */
+export const ANNOUNCEMENT_SCHEDULE_MISSED_ALERT = 'announcement_schedule_missed';
+/** R50 M3: a stored audience that no longer parses; that announcement is never fired or resumed again. */
+export const ANNOUNCEMENT_AUDIENCE_UNREADABLE_ALERT = 'announcement_audience_unreadable';
+/** R48: an overdue account the defaulters audience could not address (no bill-to member now); counted, skipped. */
+export const ANNOUNCEMENT_DEFAULTER_NO_BILL_TO = 'announcement_defaulter_no_bill_to';
+/** R50 M3 / OQ-409 pattern: a property the tenant job skipped (its timezone is invalid). */
+export const ANNOUNCEMENT_SCHEDULER_SKIPPED = 'announcement_scheduler_skipped';
+/** R50 M1: an upload request the purge expired (and the metric of a removal that failed). */
+export const ANNOUNCEMENT_UPLOAD_EXPIRED = 'announcement_upload_expired';
+export const ANNOUNCEMENT_UPLOAD_PURGE_FAILED = 'announcement_upload_purge_failed';
 
 const ENTITY = 'announcement';
 const AUDIENCE_PAGE = 1000;
@@ -115,6 +142,8 @@ export interface AnnouncementView {
   readonly sendStartedAt: string | null;
   readonly sentAt: string | null;
   readonly cancelledAt: string | null;
+  /** R47: why the system cancelled it when it was due; null when a person cancelled it or it is not cancelled. */
+  readonly cancelReason: AnnouncementCancelReason | null;
   readonly recipientCount: number | null;
   readonly attachments: readonly AnnouncementAttachmentView[];
   readonly createdAt: string;
@@ -154,6 +183,8 @@ export interface AnnouncementUpdateInput {
   readonly body?: string | undefined;
   readonly audience?: unknown;
   readonly channels?: readonly string[] | undefined;
+  /** R49 (OQ-437): a scheduled announcement's new time (future, at most 90 days); refused on a draft. */
+  readonly scheduledAt?: Date | undefined;
 }
 
 export interface AnnouncementSendInput {
@@ -192,6 +223,7 @@ function announcementView(a: StoredAnnouncement, attachments: readonly Announcem
     sendStartedAt: iso(a.sendStartedAt),
     sentAt: iso(a.sentAt),
     cancelledAt: iso(a.cancelledAt),
+    cancelReason: a.cancelReason,
     recipientCount: a.recipientCount,
     attachments,
     createdAt: a.createdAt.toISOString(),
@@ -222,6 +254,16 @@ const planLimit = (): DomainError =>
   appError(AppErrorCodes.PLAN_LIMIT_REACHED, "The month's notification volume of the plan is used up", [
     { limit: 'monthlyNotifications' },
   ]);
+const timezoneInvalid = (): DomainError =>
+  appError(
+    AppErrorCodes.PROPERTY_TIMEZONE_INVALID,
+    "The property's timezone is not valid; correct it in the property",
+    [{ field: 'timezone' }],
+  );
+const notEditable = (status: AnnouncementStatus): DomainError =>
+  appError(AppErrorCodes.INVALID_STATE, `An announcement that is ${status} can no longer be changed`, [{ status }]);
+const uploadExpired = (): DomainError =>
+  appError(AppErrorCodes.INVALID_STATE, 'The upload request expired; request a new upload', [{ status: 'expired' }]);
 const moduleDisabled = (): DomainError =>
   appError(AppErrorCodes.MODULE_DISABLED, 'The communications module is not enabled for this property', [
     { module: 'communications' },
@@ -234,6 +276,21 @@ export const announcementAttachmentKey = (
   announcementId: string,
   attachmentId: string,
 ): string => `announcements/${tenantId}/${propertyId}/${announcementId}/${attachmentId}`;
+
+/**
+ * R50 M1 (OQ-422): where the signed upload writes, `announcements-pending/<tenant>/<property>/<announcement>/<attachment>`. The
+ * confirm copies the object to the final key and checks that copy, so a later post to the still-valid upload policy changes only
+ * the pending object; downloads sign the final key only. The purge removes pending objects of requests never confirmed.
+ */
+export const announcementPendingAttachmentKey = (
+  tenantId: string,
+  propertyId: string,
+  announcementId: string,
+  attachmentId: string,
+): string => `announcements-pending/${tenantId}/${propertyId}/${announcementId}/${attachmentId}`;
+
+const isUnreadable = (e: unknown): boolean =>
+  e instanceof StoredAudienceUnreadable || (e instanceof Error && e.name === 'StoredAudienceUnreadable');
 
 // ---------------------------------------------------------------- audience ----------------------------------------------------
 
@@ -254,7 +311,9 @@ async function pagedIds(
  * COM-04 / OQ-327: the member ids an audience resolves to now, through the published queries of property-registry, Residency and
  * Receivables, never inside one of our transactions. De-duplicated and ascending; archived members never; a member of another
  * property never. A structure node includes its descendants: a unit belongs to it when the node is in the unit's ancestry.
- * Defaulters are at least `minDaysOverdue` days overdue on the property's day (BR-BIL-06), the bill-to members of those invoices.
+ * Defaulters (R48): the accounts with an open, numbered invoice at least `minDaysOverdue` days overdue on the property's day
+ * (BR-BIL-06); each account's recipient is its bill-to member now (a member account its member, a unit account the unit's primary
+ * member through Residency, batched, OQ-145). An account with no bill-to member is counted (`noBillTo`) and skipped.
  */
 export async function resolveAudience(
   d: AudienceDeps,
@@ -263,7 +322,18 @@ export async function resolveAudience(
   spec: AudienceSpec,
   now: Date,
 ): Promise<string[]> {
+  return (await resolveAudienceDetail(d, tenantId, property, spec, now)).memberIds;
+}
+
+export async function resolveAudienceDetail(
+  d: AudienceDeps,
+  tenantId: string,
+  property: { readonly id: string; readonly timezone: string },
+  spec: AudienceSpec,
+  now: Date,
+): Promise<{ readonly memberIds: string[]; readonly noBillTo: number }> {
   const propertyId = property.id;
+  let noBillTo = 0;
   const members = (filter: ResidencyAudienceFilter) =>
     pagedIds((after) =>
       d.audience.members.audienceMemberIds({ tenantId, propertyId, asOf: now, filter, after, limit: AUDIENCE_PAGE }),
@@ -302,24 +372,39 @@ export async function resolveAudience(
       break;
     case 'defaulters': {
       const today = localDateInZone(now, property.timezone);
-      const billTo = await pagedIds((after) =>
-        d.audience.defaulters.defaulterMemberIds({
-          tenantId,
-          propertyId,
-          today,
-          minDaysOverdue: spec.minDaysOverdue,
-          after,
-          limit: AUDIENCE_PAGE,
-        }),
-      );
-      ids = await active(billTo);
+      const billTo: string[] = [];
+      let after: string | null = null;
+      for (;;) {
+        const page: { readonly items: readonly OverdueAccountRef[]; readonly next: string | null } =
+          await d.audience.defaulters.defaulterAccounts({
+            tenantId,
+            propertyId,
+            today,
+            minDaysOverdue: spec.minDaysOverdue,
+            after,
+            limit: AUDIENCE_PAGE,
+          });
+        const unitIds = [...new Set(page.items.flatMap((a) => (a.memberId === null && a.unitId ? [a.unitId] : [])))];
+        const primary = new Map<string, string>();
+        if (unitIds.length > 0)
+          for (const o of await d.audience.occupants.getPrimaryOccupants(tenantId, propertyId, unitIds, now))
+            primary.set(o.unitId, o.memberId);
+        for (const a of page.items) {
+          const member = a.memberId ?? (a.unitId ? primary.get(a.unitId) : undefined);
+          if (member) billTo.push(member);
+          else noBillTo += 1;
+        }
+        if (page.next === null || page.items.length === 0) break;
+        after = page.next;
+      }
+      ids = await active([...new Set(billTo)]);
       break;
     }
     case 'members':
       ids = await active(spec.memberIds);
       break;
   }
-  return [...new Set(ids)].sort();
+  return { memberIds: [...new Set(ids)].sort(), noBillTo };
 }
 
 // ---------------------------------------------------------------- staff use cases ----------------------------------------------
@@ -369,6 +454,27 @@ export class AnnouncementService {
     return ok({ tenantId: tid.value, property, permission, target });
   }
 
+  /**
+   * R49 (OQ-423): composing (edit, attach, confirm) someone else's announcement needs `announcement:update`; a holder of
+   * `announcement:create` only composes their own (`created_by` is them). The caller checks `ownOnly` against the row it reads.
+   */
+  private async enterEditor(
+    actor: Actor,
+    propertyId: string,
+    id: string,
+    meta: RequestMeta,
+  ): R<{ readonly e: Entered; readonly ownOnly: boolean }> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const target = { tenantId: tid.value, propertyId, entityType: ENTITY, entityId: id };
+    const staff = { ...actor, grants: actor.grants.filter((x) => x.role !== 'CONSUMER') };
+    const can = authorize(staff, ANNOUNCEMENT_UPDATE, target);
+    const ownOnly = !(can.ok && can.value.unrestricted);
+    const e = await this.enter(actor, propertyId, ownOnly ? ANNOUNCEMENT_CREATE : ANNOUNCEMENT_UPDATE, id, meta, true);
+    if (!e.ok) return e;
+    return ok({ e: e.value, ownOnly });
+  }
+
   private scope(e: Entered, actor: Actor) {
     return { tenantId: e.tenantId, propertyId: e.property.id, userId: actor.userId };
   }
@@ -412,6 +518,12 @@ export class AnnouncementService {
     });
   }
 
+  /**
+   * COM-04 / R49 (OQ-437): a draft or a scheduled announcement is edited at the version read; the status never changes. A new time
+   * of a scheduled announcement is validated (future, at most 90 days) and, as at the send, the plan limit is checked again
+   * (OQ-336); a new audience (or time) must still reach somebody (AUDIENCE_EMPTY). A time on a draft is refused: the send
+   * schedules it. OQ-423: someone else's announcement needs `announcement:update`.
+   */
   async update(
     actor: Actor,
     propertyId: string,
@@ -419,32 +531,65 @@ export class AnnouncementService {
     input: AnnouncementUpdateInput,
     meta: RequestMeta,
   ): R<AnnouncementView> {
-    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_UPDATE, id, meta, true);
-    if (!e.ok) return e;
+    const entered = await this.enterEditor(actor, propertyId, id, meta);
+    if (!entered.ok) return entered;
+    const { e, ownOnly } = entered.value;
+    const { tenantId, property } = e;
+    const now = this.d.clock.now();
+    // Published reads before our transaction (CLAUDE.md section 5), on the row as read; the lock re-checks its version.
+    const row = await this.d.uow.run(this.scope(e, actor), (tx) => tx.announcements.get(id));
+    if (!row) return notFoundLogged(this.d.denials, actor, e.permission, e.target, meta);
+    if (ownOnly && row.createdBy !== actor.userId) return err(forbidden(ANNOUNCEMENT_UPDATE));
+    if (!isAnnouncementEditable(row.status)) return err(notEditable(row.status));
+    if (row.version !== input.version) return err(versionConflict());
+    const content = validateAnnouncementContent({ title: input.title ?? row.title, body: input.body ?? row.body });
+    if (!content.ok) return content;
+    const audience = input.audience === undefined ? ok(row.audience) : parseAudienceSpec(input.audience);
+    if (!audience.ok) return audience;
+    const channels =
+      input.channels === undefined ? ok([...row.channels]) : validateAnnouncementChannels(input.channels);
+    if (!channels.ok) return channels;
+    if (input.scheduledAt !== undefined) {
+      if (row.status !== 'scheduled')
+        return err(
+          appError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+            {
+              field: 'scheduledAt',
+              message: 'only a scheduled announcement has a time; a draft is scheduled by the send',
+            },
+          ]),
+        );
+      const at = validateScheduledAt(input.scheduledAt, now);
+      if (!at.ok) return at;
+    }
+    if (row.status === 'scheduled') {
+      if (!isValidTimeZone(property.timezone)) return err(timezoneInvalid());
+      if (input.scheduledAt !== undefined && (await this.d.quota.isAnnouncementQuotaExhausted(tenantId, now)))
+        return err(planLimit());
+      if (
+        (input.audience !== undefined || input.scheduledAt !== undefined) &&
+        (await resolveAudience(this.d, tenantId, property, audience.value, now)).length === 0
+      )
+        return err(audienceEmpty());
+    }
     return abortable(() =>
-      this.d.uow.run(this.scope(e.value, actor), async (tx) => {
-        const row = await tx.announcements.get(id, { forUpdate: true });
-        if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
-        if (row.status !== 'draft') return err(invalidState(row.status, 'draft'));
-        if (row.version !== input.version) return err(versionConflict());
-        const content = validateAnnouncementContent({ title: input.title ?? row.title, body: input.body ?? row.body });
-        if (!content.ok) return content;
-        const audience = input.audience === undefined ? ok(row.audience) : parseAudienceSpec(input.audience);
-        if (!audience.ok) return audience;
-        const channels =
-          input.channels === undefined ? ok([...row.channels]) : validateAnnouncementChannels(input.channels);
-        if (!channels.ok) return channels;
+      this.d.uow.run(this.scope(e, actor), async (tx) => {
+        const current = await tx.announcements.get(id, { forUpdate: true });
+        if (!current) return notFoundLogged(this.d.denials, actor, e.permission, e.target, meta);
+        if (!isAnnouncementEditable(current.status)) return err(notEditable(current.status));
+        if (current.version !== input.version || current.status !== row.status) return err(versionConflict());
         const saved = await tx.announcements.updateContent(
           id,
           { ...content.value, audience: audience.value, channels: channels.value },
           input.version,
+          input.scheduledAt,
         );
         if (!saved) return err(versionConflict());
         await tx.audit.record({
-          ...this.audit(e.value, actor, meta),
+          ...this.audit(e, actor, meta),
           action: 'communications.announcement.updated',
           entityId: id,
-          before: auditValue(row),
+          before: auditValue(current),
           after: auditValue(saved),
         });
         const files = (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [];
@@ -507,6 +652,8 @@ export class AnnouncementService {
     const { tenantId, property } = e.value;
     const row = await this.d.uow.run(this.scope(e.value, actor), (tx) => tx.announcements.get(id));
     if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+    // R50 M3: no property day without a valid zone.
+    if (!isValidTimeZone(property.timezone)) return err(timezoneInvalid());
     const now = this.d.clock.now();
     const memberIds = await resolveAudience(this.d, tenantId, property, row.audience, now);
     if (memberIds.length === 0) return err(audienceEmpty());
@@ -514,7 +661,13 @@ export class AnnouncementService {
     const contacts = await contactsOf(this.d.directory, tenantId, property.id, memberIds);
     const decisions = await this.d.uow.run(this.scope(e.value, actor), async (tx) => {
       const facts = await channelFacts(tx, row.channels, memberIds);
-      return memberIds.map((m) => decideFor(row.channels, property, plan, facts, m, contacts.get(m) ?? null, now));
+      // R46: WhatsApp counts only once the linked mapping is approved.
+      return memberIds.map((m) =>
+        gateAnnouncementWhatsApp(
+          decideFor(row.channels, property, plan, facts, m, contacts.get(m) ?? null, now),
+          facts.whatsappReady,
+        ),
+      );
     });
     return ok(countAudienceChannels(decisions));
   }
@@ -544,10 +697,12 @@ export class AnnouncementService {
     // Published reads before our transaction (CLAUDE.md section 5); decided under the row lock after the key is claimed.
     const row = await this.d.uow.run(this.scope(e.value, actor), (tx) => tx.announcements.get(id));
     if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
-    const empty =
-      row.status === 'draft' && (await resolveAudience(this.d, tenantId, property, row.audience, now)).length === 0;
-    const exhausted = row.status === 'draft' && (await this.d.quota.isAnnouncementQuotaExhausted(tenantId, now));
     const to: AnnouncementStatus = input.scheduledAt === null ? 'sending' : 'scheduled';
+    // R49 (OQ-432): a scheduled announcement may be sent now; it is checked like a draft (plan, audience) before it moves.
+    const startable = announcementMachine.canTransition(row.status, to);
+    if (startable && !isValidTimeZone(property.timezone)) return err(timezoneInvalid());
+    const empty = startable && (await resolveAudience(this.d, tenantId, property, row.audience, now)).length === 0;
+    const exhausted = startable && (await this.d.quota.isAnnouncementQuotaExhausted(tenantId, now));
     return abortable(() =>
       this.d.uow.run(this.scope(e.value, actor), async (tx) => {
         const claim = {
@@ -561,12 +716,13 @@ export class AnnouncementService {
           const current = await tx.announcements.get(id, { forUpdate: true });
           if (!current) return abort({ code: 'NOT_FOUND', message: 'Not found' });
           if (!announcementMachine.canTransition(current.status, to)) return abort(invalidState(current.status, to));
-          if (current.version !== input.version) return abort(versionConflict());
+          // Only a version really stale answers VERSION_CONFLICT (R49): the checks above were made on this very version.
+          if (current.version !== input.version || current.version !== row.version) return abort(versionConflict());
           if (exhausted) return abort(planLimit());
           if (empty) return abort(audienceEmpty());
           const saved = await tx.announcements.transition(
             id,
-            { from: 'draft', to },
+            { from: current.status, to },
             to === 'sending' ? { sendStartedAt: now } : { scheduledAt: input.scheduledAt },
             input.version,
           );
@@ -636,8 +792,10 @@ export class AnnouncementService {
   }
 
   /**
-   * OQ-326 / API-07: a signed upload link for one file of a draft (PDF, PNG or JPEG, at most 5 MB, at most 3 confirmed files) under
-   * a UUID key. The file counts once confirmed. Composing a draft is part of creating it (OQ-338: `announcement:create`).
+   * OQ-326 / API-07: a signed upload link for one file of a draft or a scheduled announcement (PDF, PNG or JPEG, at most 5 MB, at
+   * most 3 confirmed files) under a UUID key. The file counts once confirmed. R50 M1 (OQ-422): the link writes to the pending key;
+   * at most ANNOUNCEMENT_PENDING_UPLOADS_MAX requests wait for their confirm. R49 (OQ-423): someone else's announcement needs
+   * `announcement:update`; a holder of `announcement:create` attaches to their own.
    */
   async requestAttachmentUpload(
     actor: Actor,
@@ -646,26 +804,32 @@ export class AnnouncementService {
     input: { readonly contentType: string; readonly sizeBytes: number; readonly fileName: string },
     meta: RequestMeta,
   ): R<AttachmentUploadView> {
-    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_CREATE, id, meta, true);
-    if (!e.ok) return e;
-    const { tenantId } = e.value;
+    const entered = await this.enterEditor(actor, propertyId, id, meta);
+    if (!entered.ok) return entered;
+    const { e, ownOnly } = entered.value;
+    const { tenantId } = e;
     const attachmentId = this.d.ids.next();
-    const key = announcementAttachmentKey(tenantId, propertyId, id, attachmentId);
-    const written = await this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+    const key = announcementPendingAttachmentKey(tenantId, propertyId, id, attachmentId);
+    const written = await this.d.uow.run(this.scope(e, actor), async (tx) => {
       const row = await tx.announcements.get(id, { forUpdate: true });
-      if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
-      if (row.status !== 'draft') return err(invalidState(row.status, 'draft'));
+      if (!row) return notFoundLogged(this.d.denials, actor, e.permission, e.target, meta);
+      if (ownOnly && row.createdBy !== actor.userId) return err(forbidden(ANNOUNCEMENT_UPDATE));
+      if (!isAnnouncementEditable(row.status)) return err(invalidState(row.status, 'draft'));
       const confirmed = (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [];
-      const checked = validateAttachmentRequest({ ...input, confirmedCount: confirmed.length });
+      const checked = validateAttachmentRequest({
+        ...input,
+        confirmedCount: confirmed.length,
+        pendingCount: await tx.announcementAttachments.pendingCount(id),
+      });
       if (!checked.ok) return checked;
       await tx.announcementAttachments.insert({
         id: attachmentId,
         announcementId: id,
-        storageKey: key,
+        storageKey: announcementAttachmentKey(tenantId, propertyId, id, attachmentId),
         ...checked.value,
       });
       await tx.audit.record({
-        ...this.audit(e.value, actor, meta),
+        ...this.audit(e, actor, meta),
         action: 'communications.announcement.attachment_requested',
         entityId: id,
         before: null,
@@ -684,8 +848,11 @@ export class AnnouncementService {
   }
 
   /**
-   * OQ-326 (confirm): the stored object must exist (404 otherwise), carry the declared type, be within the limit, and its leading
-   * bytes must show that type (400 VALIDATION_FAILED, field `file`, otherwise). Confirming twice answers the same file.
+   * OQ-326 (confirm): the uploaded object must exist (404 otherwise). R50 M1 (OQ-422): it is copied to the final key first and
+   * the copy is checked: the declared type, within the limit, and its leading bytes showing that type (400 VALIDATION_FAILED, field
+   * `file`, otherwise); a post to the upload policy after the copy changes only the pending object. A request older than its
+   * lifetime (24 hours) or purged is 409. Confirming twice answers the same file. R50 m5: a confirm is a change of the announcement
+   * (version + 1). R49 (OQ-423): someone else's announcement needs `announcement:update`.
    */
   async confirmAttachment(
     actor: Actor,
@@ -694,17 +861,26 @@ export class AnnouncementService {
     attachmentId: string,
     meta: RequestMeta,
   ): R<AnnouncementAttachmentView> {
-    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_CREATE, id, meta, true);
-    if (!e.ok) return e;
-    const target = { ...e.value.target, entityType: 'announcement_attachment', entityId: attachmentId };
-    const read = await this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+    const entered = await this.enterEditor(actor, propertyId, id, meta);
+    if (!entered.ok) return entered;
+    const { e, ownOnly } = entered.value;
+    const target = { ...e.target, entityType: 'announcement_attachment', entityId: attachmentId };
+    const read = await this.d.uow.run(this.scope(e, actor), async (tx) => {
       const row = await tx.announcements.get(id);
       const file = row ? await tx.announcementAttachments.get(attachmentId, id) : null;
       return row && file ? { row, file } : null;
     });
-    if (!read) return notFoundLogged(this.d.denials, actor, e.value.permission, target, meta);
+    if (!read) return notFoundLogged(this.d.denials, actor, e.permission, target, meta);
+    if (ownOnly && read.row.createdBy !== actor.userId) return err(forbidden(ANNOUNCEMENT_UPDATE));
     if (read.file.confirmedAt) return ok(attachmentView(read.file));
-    if (read.row.status !== 'draft') return err(invalidState(read.row.status, 'draft'));
+    if (!isAnnouncementEditable(read.row.status)) return err(invalidState(read.row.status, 'draft'));
+    const now = this.d.clock.now();
+    const expiresAt = read.file.createdAt.getTime() + ANNOUNCEMENT_PENDING_UPLOAD_TTL_HOURS * 3_600_000;
+    if (read.file.expiredAt || now.getTime() >= expiresAt) return err(uploadExpired());
+    const pending = announcementPendingAttachmentKey(e.tenantId, propertyId, id, attachmentId);
+    if (!(await this.d.storage.inspectObject(pending)))
+      return err({ code: 'NOT_FOUND', message: 'No file was uploaded for this attachment' });
+    await this.d.storage.copyObject(pending, read.file.storageKey);
     const stored = await this.d.storage.inspectObject(read.file.storageKey);
     const prefix = stored ? await this.d.storage.readPrefix(read.file.storageKey, ATTACHMENT_SNIFF_BYTES) : null;
     const check = checkStoredAttachment(read.file, stored, prefix);
@@ -716,11 +892,10 @@ export class AnnouncementService {
           { field: 'file', message: `the uploaded file does not match its declared ${check.reason}` },
         ]),
       );
-    const now = this.d.clock.now();
-    return this.d.uow.run(this.scope(e.value, actor), async (tx) => {
+    const done = await this.d.uow.run(this.scope(e, actor), async (tx) => {
       const row = await tx.announcements.get(id, { forUpdate: true });
-      if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, target, meta);
-      if (row.status !== 'draft') return err(invalidState(row.status, 'draft'));
+      if (!row) return notFoundLogged(this.d.denials, actor, e.permission, target, meta);
+      if (!isAnnouncementEditable(row.status)) return err(invalidState(row.status, 'draft'));
       const confirmed = (await tx.announcementAttachments.confirmedOf([id])).get(id) ?? [];
       if (confirmed.some((f) => f.id === attachmentId)) return ok(attachmentView(read.file));
       if (confirmed.length >= ANNOUNCEMENT_ATTACHMENTS_MAX)
@@ -729,21 +904,28 @@ export class AnnouncementService {
             { field: 'attachments', message: `an announcement carries at most ${ANNOUNCEMENT_ATTACHMENTS_MAX} files` },
           ]),
         );
-      if (await tx.announcementAttachments.confirm(attachmentId, now))
-        await tx.audit.record({
-          ...this.audit(e.value, actor, meta),
-          action: 'communications.announcement.attachment_confirmed',
-          entityId: id,
-          before: null,
-          after: { attachmentId, contentType: read.file.contentType, sizeBytes: read.file.sizeBytes },
-        });
+      if (!(await tx.announcementAttachments.confirm(attachmentId, now))) return err(uploadExpired());
+      await tx.announcements.bumpVersion(id);
+      await tx.audit.record({
+        ...this.audit(e, actor, meta),
+        action: 'communications.announcement.attachment_confirmed',
+        entityId: id,
+        before: null,
+        after: { attachmentId, contentType: read.file.contentType, sizeBytes: read.file.sizeBytes },
+      });
       return ok(attachmentView(read.file));
     });
+    // The pending object is no longer needed once confirmed (best effort: the purge never touches a confirmed request).
+    if (done.ok) await this.d.storage.deleteObject(pending).catch(() => undefined);
+    return done;
   }
 }
 
 /** The fan-out's trigger, in the transaction that moved the announcement to `sending` (or resumed it). */
-async function requestFanOut(tx: CommunicationsAnnouncementTx, a: StoredAnnouncement): Promise<void> {
+async function requestFanOut(
+  tx: CommunicationsAnnouncementTx,
+  a: { readonly id: string; readonly tenantId: string; readonly propertyId: string },
+): Promise<void> {
   await tx.outbox.append({
     type: CommunicationsEvents.AnnouncementSendRequested,
     tenantId: a.tenantId,
@@ -774,6 +956,8 @@ interface ChannelFacts {
   readonly propertyChannels: readonly string[];
   readonly prefs: ReadonlyMap<string, readonly PreferenceEntry[]>;
   readonly consented: ReadonlySet<string>;
+  /** R46: an approved WhatsApp mapping of the announcement carries the link (read once per chunk). */
+  readonly whatsappReady: boolean;
 }
 
 /** R25 m1: one preference read and one consent read for the whole chunk, with the property's channels. */
@@ -787,6 +971,7 @@ async function channelFacts(
     propertyChannels: (await tx.channelSettings.get())?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS,
     prefs: await tx.preferences.entriesOf(persons),
     consented: channels.includes('whatsapp') ? await tx.consent.consented(persons, 'whatsapp') : new Set<string>(),
+    whatsappReady: channels.includes('whatsapp') && isAnnouncementWhatsAppReady(await tx.whatsappMappings.list()),
   };
 }
 
@@ -813,7 +998,7 @@ function decideFor(
   });
 }
 
-const recordOf = (d: ChannelDecision): ChannelDecisionRecord =>
+const recordOf = (d: AnnouncementChannelDecision): ChannelDecisionRecord =>
   d.outcome === 'skipped'
     ? { channel: d.channel, outcome: 'skipped', reason: d.reason, heldUntil: null }
     : d.outcome === 'held'
@@ -827,7 +1012,9 @@ export type AnnouncementFanOutOutcome =
   | { readonly kind: 'not_sending'; readonly status: AnnouncementStatus }
   /** Another worker holds the remaining recipients; it finishes, or the tenant job resumes a stopped fan-out. */
   | { readonly kind: 'in_progress'; readonly notified: number }
-  | { readonly kind: 'sent'; readonly recipients: number; readonly notified: number };
+  | { readonly kind: 'sent'; readonly recipients: number; readonly notified: number }
+  /** R50 M3: its stored audience no longer parses; it is never resumed (alerted once, ADR-0018 Addendum F). */
+  | { readonly kind: 'stuck' };
 
 /**
  * COM-04 / BR-COM-02 (I7.md "Announcements"): the fan-out of one sending announcement, run by the worker on
@@ -858,7 +1045,16 @@ export class AnnouncementFanOut {
     const { tenantId, propertyId, announcementId: id } = input;
     const scope = { tenantId, propertyId, userId: null };
     const chunk = this.d.chunkSize ?? ANNOUNCEMENT_CHUNK_SIZE;
-    const row = await this.d.uow.run(scope, (tx) => tx.announcements.get(id));
+    let row: StoredAnnouncement | null;
+    try {
+      row = await this.d.uow.run(scope, (tx) => tx.announcements.get(id));
+    } catch (e) {
+      if (!isUnreadable(e)) throw e;
+      // R50 M3: deterministic, so never retried: stop resuming it and alert once.
+      await this.d.uow.run(scope, (tx) => tx.announcements.stopResuming(id, ANNOUNCEMENT_FANOUT_MAX_RESUMES));
+      this.d.monitor.alert(ANNOUNCEMENT_AUDIENCE_UNREADABLE_ALERT, { tenantId });
+      return { kind: 'stuck' };
+    }
     if (!row) return { kind: 'missing' };
     if (row.status !== 'sending') return { kind: 'not_sending', status: row.status };
 
@@ -871,15 +1067,23 @@ export class AnnouncementFanOut {
 
     // ---- stage 1: the recipients, resolved when sending starts ----
     if (!row.recipientsResolvedAt) {
-      const memberIds = property
-        ? await resolveAudience(this.d, tenantId, property, row.audience, row.sendStartedAt ?? now)
-        : [];
+      const resolved = property
+        ? await resolveAudienceDetail(this.d, tenantId, property, row.audience, row.sendStartedAt ?? now)
+        : { memberIds: [], noBillTo: 0 };
+      for (let i = 0; i < resolved.noBillTo; i += 1)
+        this.d.monitor.count(ANNOUNCEMENT_DEFAULTER_NO_BILL_TO, { tenantId });
+      const memberIds = resolved.memberIds;
       for (let i = 0; i < memberIds.length; i += chunk) {
         const part = memberIds.slice(i, i + chunk);
-        await this.d.uow.run(scope, async (tx) => {
+        // R50 m1: each chunk locks the row and writes only while it is sending and its recipients are not yet resolved.
+        const wrote = await this.d.uow.run(scope, async (tx) => {
+          const current = await tx.announcements.get(id, { forUpdate: true });
+          if (!current || current.status !== 'sending' || current.recipientsResolvedAt) return false;
           await tx.announcementRecipients.insertMany(id, part);
           await tx.announcements.touch(id);
+          return true;
         });
+        if (!wrote) break;
       }
       await this.d.uow.run(scope, async (tx) =>
         tx.announcements.markRecipientsResolved(id, await tx.announcementRecipients.count(id), now),
@@ -968,7 +1172,11 @@ export class AnnouncementFanOut {
     const facts = await channelFacts(tx, a.channels, memberIds);
     const inAppRevision = a.channels.includes('in_app') ? await inAppRevisionOf(tx) : null;
     for (const memberId of memberIds) {
-      const decisions = decideFor(a.channels, property, plan, facts, memberId, contacts.get(memberId) ?? null, now);
+      // R46: WhatsApp is recorded skipped `template_not_approved` (no message, no alert) until the linked mapping is approved.
+      const decisions = gateAnnouncementWhatsApp(
+        decideFor(a.channels, property, plan, facts, memberId, contacts.get(memberId) ?? null, now),
+        facts.whatsappReady,
+      );
       const notificationId = this.d.ids.next();
       const inserted = await tx.notifications.insert({
         id: notificationId,
@@ -1044,82 +1252,242 @@ async function inAppRevisionOf(tx: CommunicationsAnnouncementTx): Promise<string
 
 // ---------------------------------------------------------------- the scheduled send ----------------------------------------
 
+export interface AnnouncementTickResult {
+  readonly properties: number;
+  readonly fired: number;
+  readonly resumed: number;
+  /** R47: scheduled announcements the system cancelled at the tick (plan used up, empty audience, too late). */
+  readonly cancelled: number;
+}
+
 /**
  * COM-04 (I7.md "Announcements": scheduled send) on the worker's 5-minute tenant job (ADR-0006: the parent enumerates the active
- * tenants on ps_system and fans out; this child runs under the tenant only). Per property, skipped when archived or when its
- * communications module is disabled (R43 pattern: read with no transaction open; a due one fires once enabled again):
+ * tenants on ps_system and fans out; this child runs under the tenant only), so a scheduled send fires up to 5 minutes after its
+ * time. Per property, skipped when archived, when its communications module is disabled (R43 pattern: read with no transaction
+ * open; a due one fires once enabled again), or when its timezone is invalid (R50 M3, OQ-409 pattern: counted):
  *
- * - each scheduled announcement due at the tick (`scheduled_at <= now`, catch-up included: a worker that was down fires it at the
- *   next tick) moves scheduled -> sending with the fan-out's event in the same transaction; a cancelled one is never due;
  * - each announcement still sending without progress for ANNOUNCEMENT_SEND_RESUME_AFTER_MINUTES (a worker died mid-batch) gets its
- *   event again and its progress mark, so the fan-out resumes once.
+ *   event again, at most ANNOUNCEMENT_FANOUT_MAX_RESUMES times (R50 M3); the next stop raises `announcement_fanout_stuck` once and
+ *   nothing re-emits it (it stays sending for an operator, ADR-0018 Addendum F);
+ * - each scheduled announcement due at the tick (`scheduled_at <= now`) is decided on what it is (R47): more than 24 hours late it
+ *   is cancelled `too_late` and alerted (`announcement_schedule_missed`), never sent; otherwise the plan's volume is checked for the
+ *   month it fires in and its audience resolved again (published reads, no transaction open): used up or empty, it is cancelled
+ *   `plan_limit_reached` or `audience_empty`; else scheduled -> sending with the fan-out's event. A system cancel is audited and
+ *   writes `communications.announcement.auto-cancelled.v1` (the author is told in-app) in the same transaction. A row changed
+ *   since it was read waits for the next tick. An audience that no longer parses is never fired (alerted once).
  *
- * The plan limit is not checked again at the tick (OQ-336 is decided when the send is requested). A failure of one property never
- * stops the others; the job then throws, so the queue retries it.
+ * A failure of one property never stops the others; the job then throws, so the queue retries it.
  */
 export class AnnouncementScheduler {
   constructor(private readonly d: AnnouncementSchedulerDeps) {}
 
-  async runTenant(
-    tenantId: string,
-  ): Promise<{ readonly properties: number; readonly fired: number; readonly resumed: number }> {
+  async runTenant(tenantId: string): Promise<AnnouncementTickResult> {
     const properties = await this.d.properties.properties(tenantId);
     let fired = 0;
     let resumed = 0;
+    let cancelled = 0;
     const failures: unknown[] = [];
     for (const property of properties) {
       try {
         if (property.status === 'archived') continue;
         if (!(await this.d.modules.isEnabled(tenantId, property.id))) continue;
-        const out = await this.runProperty(this.d.uow, tenantId, property.id);
+        if (!isValidTimeZone(property.timezone)) {
+          this.d.monitor.count(ANNOUNCEMENT_SCHEDULER_SKIPPED, { tenantId, reason: 'invalid_timezone' });
+          continue;
+        }
+        const out = await this.runProperty(tenantId, { id: property.id, timezone: property.timezone });
         fired += out.fired;
         resumed += out.resumed;
+        cancelled += out.cancelled;
       } catch (e) {
         failures.push(e);
       }
     }
     if (failures.length > 0) throw failures[0];
-    return { properties: properties.length, fired, resumed };
+    return { properties: properties.length, fired, resumed, cancelled };
   }
 
   private async runProperty(
-    uow: CommunicationsAnnouncementUnitOfWork,
     tenantId: string,
-    propertyId: string,
-  ): Promise<{ fired: number; resumed: number }> {
+    property: { readonly id: string; readonly timezone: string },
+  ): Promise<{ fired: number; resumed: number; cancelled: number }> {
     const now = this.d.clock.now();
+    const propertyId = property.id;
+    const scope = { tenantId, propertyId, userId: null };
     const staleBefore = new Date(now.getTime() - ANNOUNCEMENT_SEND_RESUME_AFTER_MINUTES * 60_000);
-    return uow.run({ tenantId, propertyId, userId: null }, async (tx) => {
-      let fired = 0;
-      let resumed = 0;
-      for (const a of await tx.announcements.staleSending(staleBefore, ANNOUNCEMENT_TICK_LIMIT)) {
-        await tx.announcements.touch(a.id);
-        await requestFanOut(tx, a);
-        resumed += 1;
+    const { resumed, due } = await this.d.uow.run(scope, async (tx) => {
+      let n = 0;
+      const stale = await tx.announcements.staleSending(
+        staleBefore,
+        ANNOUNCEMENT_TICK_LIMIT,
+        ANNOUNCEMENT_FANOUT_MAX_RESUMES,
+      );
+      for (const a of stale) {
+        const decision = fanOutResumeDecision(a.resumeCount);
+        if (decision === 'stopped') continue;
+        await tx.announcements.recordResume(a.id);
+        if (decision === 'stuck') {
+          this.d.monitor.alert(ANNOUNCEMENT_FANOUT_STUCK_ALERT, { tenantId });
+          continue;
+        }
+        await requestFanOut(tx, { id: a.id, tenantId, propertyId });
+        n += 1;
         this.d.monitor.count(ANNOUNCEMENT_FANOUT_RESUMED, { tenantId });
       }
-      for (const a of await tx.announcements.dueScheduled(now, ANNOUNCEMENT_TICK_LIMIT)) {
+      return { resumed: n, due: await tx.announcements.dueScheduled(now, ANNOUNCEMENT_TICK_LIMIT) };
+    });
+    let fired = 0;
+    let cancelled = 0;
+    for (const ref of due) {
+      const decision = scheduledFireDecision(ref.scheduledAt, now);
+      if (decision === 'not_due') continue;
+      if (decision === 'too_late') {
+        if (await this.autoCancel(scope, ref, 'too_late', now)) {
+          cancelled += 1;
+          this.d.monitor.alert(ANNOUNCEMENT_SCHEDULE_MISSED_ALERT, { tenantId });
+        }
+        continue;
+      }
+      const row = await this.readable(scope, (tx) => tx.announcements.get(ref.id), ref.id);
+      if (!row || row.status !== 'scheduled' || row.version !== ref.version) continue;
+      const exhausted = await this.d.quota.isAnnouncementQuotaExhausted(tenantId, now);
+      const empty = !exhausted && (await resolveAudience(this.d, tenantId, property, row.audience, now)).length === 0;
+      if (exhausted || empty) {
+        if (await this.autoCancel(scope, ref, exhausted ? 'plan_limit_reached' : 'audience_empty', now)) cancelled += 1;
+        continue;
+      }
+      const started = await this.d.uow.run(scope, async (tx) => {
+        const current = await tx.announcements.get(ref.id, { forUpdate: true });
+        if (!current || current.status !== 'scheduled' || current.version !== ref.version) return false;
         const saved = await tx.announcements.transition(
-          a.id,
+          ref.id,
           { from: 'scheduled', to: 'sending' },
           { sendStartedAt: now },
+          ref.version,
         );
-        if (!saved) continue;
+        if (!saved) return false;
         await requestFanOut(tx, saved);
         await tx.audit.record({
           ...systemAudit,
           action: 'communications.announcement.send_started',
           entityType: ENTITY,
-          entityId: a.id,
+          entityId: ref.id,
           tenantId,
           propertyId,
-          before: { status: 'scheduled', scheduledAt: iso(a.scheduledAt) },
+          before: { status: 'scheduled', scheduledAt: iso(current.scheduledAt) },
           after: { status: 'sending', sendStartedAt: now.toISOString() },
         });
-        fired += 1;
+        return true;
+      });
+      if (started) fired += 1;
+    }
+    return { fired, resumed, cancelled };
+  }
+
+  /** R50 M3: a read that meets an audience that no longer parses stops that announcement (alerted once) and answers null. */
+  private async readable<T>(
+    scope: { tenantId: string; propertyId: string; userId: null },
+    fn: (tx: CommunicationsAnnouncementTx) => Promise<T>,
+    id: string,
+  ): Promise<T | null> {
+    try {
+      return await this.d.uow.run(scope, fn);
+    } catch (e) {
+      if (!isUnreadable(e)) throw e;
+      await this.d.uow.run(scope, (tx) => tx.announcements.stopResuming(id, ANNOUNCEMENT_FANOUT_MAX_RESUMES));
+      this.d.monitor.alert(ANNOUNCEMENT_AUDIENCE_UNREADABLE_ALERT, { tenantId: scope.tenantId });
+      return null;
+    }
+  }
+
+  /** R47: scheduled -> cancelled by the system with its reason, audited, and the author's notice requested (one transaction). */
+  private async autoCancel(
+    scope: { tenantId: string; propertyId: string; userId: null },
+    ref: DueAnnouncementRef,
+    reason: AnnouncementCancelReason,
+    now: Date,
+  ): Promise<boolean> {
+    const done = await this.readable(
+      scope,
+      async (tx) => {
+        const current = await tx.announcements.get(ref.id, { forUpdate: true });
+        if (!current || current.status !== 'scheduled' || current.version !== ref.version) return false;
+        const saved = await tx.announcements.transition(
+          ref.id,
+          { from: 'scheduled', to: 'cancelled' },
+          { cancelledAt: now, cancelReason: reason },
+          ref.version,
+        );
+        if (!saved) return false;
+        await tx.outbox.append({
+          type: CommunicationsEvents.AnnouncementAutoCancelled,
+          tenantId: scope.tenantId,
+          propertyId: scope.propertyId,
+          aggregateId: ref.id,
+          payload: { announcementId: ref.id, cancelReason: reason, authorUserId: current.createdBy },
+        });
+        await tx.audit.record({
+          ...systemAudit,
+          action: 'communications.announcement.auto_cancelled',
+          entityType: ENTITY,
+          entityId: ref.id,
+          tenantId: scope.tenantId,
+          propertyId: scope.propertyId,
+          before: auditValue(current),
+          after: { ...auditValue(saved), cancelReason: reason },
+        });
+        return true;
+      },
+      ref.id,
+    );
+    return done === true;
+  }
+}
+
+/** R50 M1 (OQ-422): upload requests per property the purge handles per tick (the rest wait for the next tick). */
+export const ANNOUNCEMENT_PURGE_LIMIT = 500;
+
+/**
+ * R50 M1 (OQ-422) on the worker's tenant job: upload requests never confirmed within ANNOUNCEMENT_PENDING_UPLOAD_TTL_HOURS are
+ * marked expired first (a confirm racing it then fails, so a confirmed file is never removed), then their pending object and any
+ * unconfirmed copy at the final key are removed. Rows are never deleted (the purge needs no delete grant). A removal that fails is
+ * counted; one failing property never stops the others, and the job then throws so the queue retries it.
+ */
+export class AnnouncementAttachmentPurge {
+  constructor(private readonly d: AnnouncementAttachmentPurgeDeps) {}
+
+  async runTenant(tenantId: string): Promise<{ readonly properties: number; readonly expired: number }> {
+    const properties = await this.d.properties.properties(tenantId);
+    const now = this.d.clock.now();
+    const before = new Date(now.getTime() - ANNOUNCEMENT_PENDING_UPLOAD_TTL_HOURS * 3_600_000);
+    let expired = 0;
+    const failures: unknown[] = [];
+    for (const property of properties) {
+      try {
+        const scope = { tenantId, propertyId: property.id, userId: null };
+        const gone = await this.d.uow.run(scope, async (tx) => {
+          const out: StoredAttachment[] = [];
+          for (const a of await tx.announcementAttachments.expiredPending(before, ANNOUNCEMENT_PURGE_LIMIT))
+            if (await tx.announcementAttachments.expire(a.id, now)) out.push(a);
+          return out;
+        });
+        for (const a of gone) {
+          expired += 1;
+          this.d.monitor.count(ANNOUNCEMENT_UPLOAD_EXPIRED, { tenantId });
+          for (const key of [
+            announcementPendingAttachmentKey(tenantId, property.id, a.announcementId, a.id),
+            a.storageKey,
+          ])
+            await this.d.storage
+              .deleteObject(key)
+              .catch(() => this.d.monitor.count(ANNOUNCEMENT_UPLOAD_PURGE_FAILED, { tenantId }));
+        }
+      } catch (e) {
+        failures.push(e);
       }
-      return { fired, resumed };
-    });
+    }
+    if (failures.length > 0) throw failures[0];
+    return { properties: properties.length, expired };
   }
 }
 
