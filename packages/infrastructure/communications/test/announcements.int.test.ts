@@ -45,8 +45,8 @@ interface Member {
   propertyId: string;
   unitId: string;
 }
-let members: Member[] = [];
-let units: { id: string; tenantId: string; propertyId: string; ancestry: string[]; unitTypeId: string }[] = [];
+const members: Member[] = [];
+const units: { id: string; tenantId: string; propertyId: string; ancestry: string[]; unitTypeId: string }[] = [];
 let quotaExhausted = false;
 const denials: { permission: string }[] = [];
 const storage = new FakeUploadSigner();

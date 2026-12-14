@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { HeadObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { createS3Client } from './s3-client';
 
@@ -68,11 +68,38 @@ export class S3PostUploadSigner {
       throw e;
     }
   }
+
+  /**
+   * I7 slice 7 (OQ-326): the first `bytes` bytes of the stored object (a ranged GET, never the whole file), for the magic-byte
+   * check of a confirm step; null when no object exists under the key.
+   */
+  async readPrefix(key: string, bytes: number): Promise<Uint8Array | null> {
+    try {
+      const got = await this.s3.send(
+        new GetObjectCommand({ Bucket: this.cfg.bucket, Key: key, Range: `bytes=0-${Math.max(0, bytes - 1)}` }),
+      );
+      const body = got.Body as { transformToByteArray?: () => Promise<Uint8Array> } | undefined;
+      if (!body?.transformToByteArray) return new Uint8Array();
+      return (await body.transformToByteArray()).slice(0, bytes);
+    } catch (e) {
+      const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+      const name = (e as { name?: string }).name;
+      if (status === 404 || name === 'NotFound' || name === 'NoSuchKey') return null;
+      throw e;
+    }
+  }
 }
+
+/** The leading bytes of an honest upload of each type the fake knows (OQ-326 magic bytes). */
+const FAKE_SIGNATURES: Readonly<Record<string, readonly number[]>> = {
+  'application/pdf': [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37],
+  'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  'image/jpeg': [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46],
+};
 
 /** Test/dev fake: deterministic URLs, no network. `stored` plays the browser's upload into the fake store. */
 export class FakeUploadSigner {
-  private readonly objects = new Map<string, { contentType: string; sizeBytes: number }>();
+  private readonly objects = new Map<string, { contentType: string; sizeBytes: number; head?: Uint8Array }>();
 
   async presignUpload(input: { key: string; contentType: string; maxBytes: number; expiresInSeconds: number }) {
     return {
@@ -85,7 +112,15 @@ export class FakeUploadSigner {
     return `https://downloads.invalid/${key}`;
   }
   async inspectObject(key: string): Promise<{ contentType: string; sizeBytes: number } | null> {
-    return this.objects.get(key) ?? null;
+    const o = this.objects.get(key);
+    return o ? { contentType: o.contentType, sizeBytes: o.sizeBytes } : null;
+  }
+  /** OQ-326: the head bytes the test stored, else the declared type's signature (an honest upload), else null (no object). */
+  async readPrefix(key: string, bytes: number): Promise<Uint8Array | null> {
+    const o = this.objects.get(key);
+    if (!o) return null;
+    const head = o.head ?? Uint8Array.from(FAKE_SIGNATURES[o.contentType] ?? []);
+    return head.slice(0, bytes);
   }
   /**
    * I5 slice 6 fix (m2): the fingerprint of the fake object (the fake keeps no bytes, so it fingerprints the key, type and size
@@ -100,7 +135,7 @@ export class FakeUploadSigner {
     };
   }
   /** Test helper: the object now exists in the store under `key`. */
-  stored(key: string, object: { contentType: string; sizeBytes: number }): void {
+  stored(key: string, object: { contentType: string; sizeBytes: number; head?: Uint8Array }): void {
     this.objects.set(key, { ...object });
   }
 }

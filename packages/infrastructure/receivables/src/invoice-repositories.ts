@@ -758,6 +758,23 @@ export class PgInvoiceRepository implements InvoiceRepository {
     return rows.map(toInvoice);
   }
 
+  /**
+   * I7 slice 7 (COM-04, OQ-327, BR-BIL-06): the distinct bill-to members of the property's open, numbered invoices due on or before
+   * `cutoff` (the open-invoice due-date index of 0136), ascending after `after`; ids only, no row lock.
+   */
+  async overdueBillToMembers(cutoff: LocalDate, after: string | null, limit: number): Promise<string[]> {
+    const { rows } = await this.client.query<{ member_id: string }>(
+      `SELECT DISTINCT bill_to_member_id::text AS member_id FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND due_date <= $3::date
+          AND status IN ('posted', 'partially_paid') AND deleted_at IS NULL AND number IS NOT NULL
+          AND bill_to_member_id IS NOT NULL AND ($4::uuid IS NULL OR bill_to_member_id > $4::uuid)
+        ORDER BY 1
+        LIMIT $5`,
+      [this.tenantId, this.propertyId, cutoff, after, limit],
+    );
+    return rows.map((r) => r.member_id);
+  }
+
   async liveOfBooking(bookingId: string): Promise<InvoiceRow | null> {
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice

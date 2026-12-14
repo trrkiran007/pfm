@@ -110,7 +110,7 @@ describe('COM-04 / OQ-327 DefaulterAudienceQuery.defaulterMemberIds against Post
   it('BR-BIL-06: at the boundary of the minimum days; paid and cancelled never; partially paid yes; each member once; one unlocked statement', async () => {
     const w = world();
     const ids = Array.from({ length: 5 }, () => w.deps.ids.next()).sort();
-    const [m1, m2, m3, m4, m5] = ids as [string, string, string, string, string];
+    const [m1, m2, m3, m4, m5] = ids as unknown as [string, string, string, string, string];
     const { property, invoices } = await seed(w, [
       { dueDate: '2026-12-04', memberId: m1 }, // 10 days overdue on 14-12
       { dueDate: '2026-11-01', memberId: m1 }, // the same member again

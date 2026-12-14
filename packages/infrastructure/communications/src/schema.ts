@@ -313,3 +313,54 @@ export const reminderOccurrence = communications.table('reminder_occurrence', {
   sourceKey: text('source_key').notNull(),
   ...common,
 });
+
+/** I7 slice 7 (COM-04, BR-COM-02, OQ-326): the tables of migration 0138, in creation order. */
+export const COMMUNICATIONS_ANNOUNCEMENT_TABLES = [
+  'announcement',
+  'announcement_attachment',
+  'announcement_recipient',
+] as const;
+
+/** COM-04: the property's announcement (OQ-335 machine; never deleted). */
+export const announcement = communications.table('announcement', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  title: text('title').notNull(),
+  body: text('body').notNull(),
+  audience: jsonb('audience').notNull(),
+  channels: text('channels').array().notNull(),
+  status: text('status').notNull().default('draft'),
+  scheduledAt: ts('scheduled_at'),
+  sendStartedAt: ts('send_started_at'),
+  sentAt: ts('sent_at'),
+  cancelledAt: ts('cancelled_at'),
+  recipientsResolvedAt: ts('recipients_resolved_at'),
+  recipientCount: integer('recipient_count'),
+  ...common,
+});
+
+/** OQ-326: one file of an announcement (UUID storage key), counted once confirmed. */
+export const announcementAttachment = communications.table('announcement_attachment', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  announcementId: uuid('announcement_id').notNull(),
+  storageKey: text('storage_key').notNull(),
+  fileName: text('file_name').notNull(),
+  contentType: text('content_type').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  confirmedAt: ts('confirmed_at'),
+  ...common,
+});
+
+/** BR-COM-02: one recipient per (announcement, member); `notified_at` is the fan-out's resume point. */
+export const announcementRecipient = communications.table('announcement_recipient', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  announcementId: uuid('announcement_id').notNull(),
+  memberId: uuid('member_id').notNull(),
+  notifiedAt: ts('notified_at'),
+  ...common,
+});
