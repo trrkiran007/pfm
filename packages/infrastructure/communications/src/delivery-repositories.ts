@@ -21,6 +21,7 @@ import type { ChannelKind, MessageStatus, NoticeData, NotificationType } from '@
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import { checkedCursor, withRequestTransaction, type CursorKind, type PoolClient } from '@propsquare/platform';
 import { PgProviderCallbackRepository } from './callback-repositories';
+import { PgNotificationRuleRepository } from './reminder-repositories';
 import { DrizzleNotificationTemplateRepository, DrizzleWhatsAppMappingRepository } from './repositories';
 import { communicationsSettingsTx } from './settings-repositories';
 import type { CommunicationsInfraDeps } from './unit-of-work';
@@ -531,6 +532,8 @@ export class PgCommunicationsDeliveryUnitOfWork implements CommunicationsDeliver
         revisionTexts: new PgTemplateRevisionReader(client),
         whatsapp: new DrizzleWhatsAppMappingRepository(db, actor),
         callbacks: new PgProviderCallbackRepository(client, tenantId, now),
+        // R43 / OQ-407: the dues reminder rule re-read at send time (the default and the property's own rule).
+        reminderRules: new PgNotificationRuleRepository(client, tenantId, propertyId, actor, this.d.clock),
       }),
     );
   }

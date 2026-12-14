@@ -295,6 +295,8 @@ export const reminderRun = communications.table('reminder_run', {
   ruleVersion: integer('rule_version').notNull(),
   openedAt: ts('opened_at').notNull(),
   occurrences: integer('occurrences'),
+  /** Migration 0137 (R40 / R43): run, missed, disabled or module_disabled. */
+  outcome: text('outcome').notNull().default('run'),
   ...common,
 });
 

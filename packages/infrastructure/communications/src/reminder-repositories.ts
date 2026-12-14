@@ -5,7 +5,10 @@ import type {
   NotificationRuleRepository,
   NotificationRuleValue,
   ReminderOccurrenceRepository,
+  ReminderRunRecordOutcome,
   ReminderRunRepository,
+  ReminderRunRow,
+  ReminderRunState,
   StoredNotificationRule,
 } from '@propsquare/application-communications';
 import type { ChannelKind } from '@propsquare/domain-communications';
@@ -15,7 +18,7 @@ import { communicationsSettingsTx } from './settings-repositories';
 import type { CommunicationsInfraDeps } from './unit-of-work';
 
 /**
- * I7 slice 6 (COM-03, BR-COM-02, BR-COM-03): the adapters of the dues reminders. Migration 0135 is authoritative. Every query
+ * I7 slice 6 (COM-03, BR-COM-02, BR-COM-03): the adapters of the dues reminders. Migrations 0135 and 0137 are authoritative. Every query
  * runs in the caller's transaction with its RLS context; tenant and property come from that context (the WITH CHECK of the
  * policies refuses anything else), and the explicit tenant filters repeat it (defence in depth, ADR-0004).
  */
@@ -148,6 +151,18 @@ export class PgNotificationRuleRepository implements NotificationRuleRepository 
     );
     return rows[0] ? toRule(rows[0]) : null;
   }
+
+  /** R42 / OQ-400: the reset (soft delete) of the tenant's own rule at its version; the default is never the tenant's. */
+  async softDelete(id: string, expectedVersion: number): Promise<boolean> {
+    const at = this.clock.now();
+    const { rowCount } = await this.client.query(
+      `UPDATE communications.notification_rule
+          SET deleted_at = $4, updated_at = $4, updated_by = $5, version = version + 1
+        WHERE id = $1 AND tenant_id = $2 AND version = $3 AND deleted_at IS NULL`,
+      [id, this.tenantId, expectedVersion, at, this.actor],
+    );
+    return (rowCount ?? 0) === 1;
+  }
 }
 
 export class PgReminderRunRepository implements ReminderRunRepository {
@@ -164,37 +179,102 @@ export class PgReminderRunRepository implements ReminderRunRepository {
     return this.propertyId;
   }
 
-  async exists(localDate: string): Promise<boolean> {
-    const { rows } = await this.client.query(
-      `SELECT 1 FROM communications.reminder_run WHERE tenant_id = $1 AND property_id = $2 AND local_date = $3::date`,
-      [this.tenantId, this.property(), localDate],
+  async states(localDates: readonly string[]): Promise<ReminderRunState[]> {
+    if (localDates.length === 0) return [];
+    const { rows } = await this.client.query<{
+      id: string;
+      local_date: string;
+      outcome: ReminderRunRecordOutcome;
+      finished: boolean;
+      opened_at: Date;
+    }>(
+      `SELECT id::text, local_date::text, outcome, occurrences IS NOT NULL AS finished, opened_at
+         FROM communications.reminder_run
+        WHERE tenant_id = $1 AND property_id = $2 AND local_date = ANY($3::date[])
+        ORDER BY local_date`,
+      [this.tenantId, this.property(), [...localDates]],
     );
-    return rows.length > 0;
+    return rows.map((r) => ({
+      id: r.id,
+      localDate: r.local_date,
+      outcome: r.outcome,
+      finished: r.finished,
+      openedAt: r.opened_at,
+    }));
   }
 
-  async open(run: {
-    readonly id: string;
-    readonly localDate: string;
-    readonly ruleId: string;
-    readonly ruleVersion: number;
-    readonly openedAt: Date;
-  }): Promise<boolean> {
-    const { rowCount } = await this.client.query(
+  async latestBefore(localDate: string): Promise<string | null> {
+    const { rows } = await this.client.query<{ d: string | null }>(
+      `SELECT max(local_date)::text AS d FROM communications.reminder_run
+        WHERE tenant_id = $1 AND property_id = $2 AND local_date < $3::date`,
+      [this.tenantId, this.property(), localDate],
+    );
+    return rows[0]?.d ?? null;
+  }
+
+  /**
+   * The guard of every replica and tick: a new run row, or a recorded skip of the date (rule or module disabled) turned into a run
+   * under the row lock of `ON CONFLICT DO UPDATE` (a second caller re-reads the run and updates nothing). The run's id, or null.
+   */
+  async open(run: ReminderRunRow): Promise<string | null> {
+    const { rows } = await this.client.query<{ id: string }>(
       `INSERT INTO communications.reminder_run
          (id, tenant_id, property_id, local_date, rule_id, rule_version, opened_at, created_by, updated_by)
        VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $8)
+       ON CONFLICT (tenant_id, property_id, local_date) DO UPDATE
+         SET outcome = 'run', occurrences = NULL, rule_id = EXCLUDED.rule_id, rule_version = EXCLUDED.rule_version,
+             opened_at = EXCLUDED.opened_at, updated_at = $9, updated_by = EXCLUDED.updated_by,
+             version = communications.reminder_run.version + 1
+         WHERE communications.reminder_run.outcome IN ('disabled', 'module_disabled')
+       RETURNING id::text`,
+      [
+        run.id,
+        this.tenantId,
+        this.property(),
+        run.localDate,
+        run.ruleId,
+        run.ruleVersion,
+        run.openedAt,
+        this.actor,
+        this.clock.now(),
+      ],
+    );
+    return rows[0]?.id ?? null;
+  }
+
+  async record(run: ReminderRunRow & { readonly outcome: Exclude<ReminderRunRecordOutcome, 'run'> }): Promise<boolean> {
+    const { rowCount } = await this.client.query(
+      `INSERT INTO communications.reminder_run
+         (id, tenant_id, property_id, local_date, rule_id, rule_version, opened_at, occurrences, outcome, created_by, updated_by)
+       VALUES ($1, $2, $3, $4::date, $5, $6, $7, 0, $8, $9, $9)
        ON CONFLICT (tenant_id, property_id, local_date) DO NOTHING`,
-      [run.id, this.tenantId, this.property(), run.localDate, run.ruleId, run.ruleVersion, run.openedAt, this.actor],
+      [
+        run.id,
+        this.tenantId,
+        this.property(),
+        run.localDate,
+        run.ruleId,
+        run.ruleVersion,
+        run.openedAt,
+        run.outcome,
+        this.actor,
+      ],
     );
     return (rowCount ?? 0) === 1;
   }
 
-  async finish(id: string, occurrences: number): Promise<void> {
-    await this.client.query(
-      `UPDATE communications.reminder_run SET occurrences = $3, updated_at = $4, updated_by = $5, version = version + 1
-        WHERE id = $1 AND tenant_id = $2`,
-      [id, this.tenantId, occurrences, this.clock.now(), this.actor],
+  /** R43 m6: the run's occurrences counted over every chunk (resumed or not). */
+  async finish(id: string): Promise<number> {
+    const { rows } = await this.client.query<{ occurrences: number }>(
+      `UPDATE communications.reminder_run r
+          SET occurrences = (SELECT count(*)::int FROM communications.reminder_occurrence o
+                              WHERE o.tenant_id = r.tenant_id AND o.run_id = r.id),
+              updated_at = $3, updated_by = $4, version = r.version + 1
+        WHERE r.id = $1 AND r.tenant_id = $2
+       RETURNING r.occurrences`,
+      [id, this.tenantId, this.clock.now(), this.actor],
     );
+    return rows[0]?.occurrences ?? 0;
   }
 }
 
