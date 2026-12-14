@@ -251,3 +251,54 @@ describe('COM-04 the announcement fan-out consumer', () => {
     expect(announcements.run).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * I7 slice 7 fix pass (owner ruling R47, OQ-434): `communications.announcement.auto-cancelled.v1` becomes the author's in-app
+ * notice through intake, under its own inbox consumer. Parsed strictly; a malformed payload or one without a property throws.
+ */
+describe('R47 the auto-cancelled announcement consumer', () => {
+  const AUTO = 'communications.announcement.auto-cancelled.v1';
+  const A = '0196f3e2-0000-7aaa-8bbb-000000000005';
+  const U = '0196f3e2-0000-7aaa-8bbb-000000000006';
+  const withNotices = () => {
+    const base = services();
+    const announcements = { run: vi.fn(async () => ({ kind: 'sent' as const, recipients: 0, notified: 0 })) };
+    const announcementNotices = { announcementAutoCancelled: vi.fn(async () => OUT) };
+    const handlers = deliveryHandlers({
+      intake: base.intake,
+      dispatch: base.dispatch,
+      announcements,
+      announcementNotices,
+    });
+    return { handlers, announcementNotices, handler: handlers.find((h) => h.eventType === AUTO) };
+  };
+
+  it('R47: appended last when the composition binds it, under its own consumer; absent otherwise', () => {
+    const { handlers, handler } = withNotices();
+    expect(handlers.at(-1)).toBe(handler);
+    expect([handler?.consumer, handler?.eventType]).toEqual(['communications.announcement-auto-cancelled', AUTO]);
+    expect(services().handlers.some((h) => h.eventType === AUTO)).toBe(false);
+  });
+
+  it('R47: intake is asked with the envelope ids and the payload (the author, or null)', async () => {
+    const { announcementNotices, handler } = withNotices();
+    const payload = { announcementId: A, cancelReason: 'too_late', authorUserId: U };
+    await handler!.handle(envelope(AUTO, payload));
+    await handler!.handle(envelope(AUTO, { ...payload, authorUserId: null }));
+    expect(announcementNotices.announcementAutoCancelled.mock.calls).toEqual([
+      [{ eventId: E, tenantId: T, propertyId: P, payload }],
+      [{ eventId: E, tenantId: T, propertyId: P, payload: { ...payload, authorUserId: null } }],
+    ]);
+  });
+
+  it('R47: a malformed payload or a missing property throws (ids only); intake is not asked', async () => {
+    const { announcementNotices, handler } = withNotices();
+    const payload = { announcementId: A, cancelReason: 'too_late', authorUserId: U };
+    await expect(handler!.handle(envelope(AUTO, { ...payload, cancelReason: 'cancelled' }))).rejects.toThrow(
+      new RegExp(`malformed ${AUTO} payload for event ${E}`),
+    );
+    await expect(handler!.handle(envelope(AUTO, { ...payload, title: 'x' }))).rejects.toThrow(/malformed/);
+    await expect(handler!.handle(envelope(AUTO, payload, null))).rejects.toThrow(/property/);
+    expect(announcementNotices.announcementAutoCancelled).not.toHaveBeenCalled();
+  });
+});

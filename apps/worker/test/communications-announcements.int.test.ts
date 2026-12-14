@@ -1,12 +1,16 @@
 import { PREFERENCE_BACKFILL_CONSUMER } from '@propsquare/application-communications';
 import type { EventEnvelope } from '@propsquare/contracts';
 import { FakeEmailChannel, FakeWhatsAppChannel } from '@propsquare/infrastructure-communications';
-import { UuidV7Generator } from '@propsquare/platform';
+import { FakeUploadSigner, UuidV7Generator } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildDispatcher, communicationsWorkerPorts, type WorkerDeps } from '../src/composition/build';
-import { ANNOUNCEMENT_JOB, communicationsScheduledJobs } from '../src/communications/jobs';
+import {
+  ANNOUNCEMENT_JOB,
+  ANNOUNCEMENT_UPLOAD_PURGE_JOB,
+  communicationsScheduledJobs,
+} from '../src/communications/jobs';
 import { seedProductionProperty, seedTenantRow } from './support/composition';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import { workerDeps } from './support/deps';
@@ -330,5 +334,250 @@ describe('@isolation NFR-08 the announcement job and fan-out across tenants', ()
     await h.tick(a.tenantId);
     await h.pump(a.tenantId);
     expect((await stateOf(ofA)).status).toBe('sent');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Contract-test proposals (I7 slice 7, CT). Target: apps/worker/test/communications-announcements.int.test.ts (append at end).
+// The worker composition's audience wiring (property-registry units, Residency occupancies, Receivables defaulters) and the
+// scheduler's archived-property skip, through the real composition (mutants W06, W07, W09 and the rest in mutants.md).
+// ---------------------------------------------------------------------------------------------------------------------------
+async function ctAnnouncement(
+  w: { tenantId: string; propertyId: string },
+  audience: Record<string, unknown>,
+  scheduledAt: Date,
+): Promise<string> {
+  const id = ids.next();
+  await db.superPool.query(
+    `INSERT INTO communications.announcement (id, tenant_id, property_id, title, body, audience, channels, status, scheduled_at,
+       updated_at)
+     VALUES ($1, $2, $3, 'Lift maintenance', 'Synthetic notice body.', $4::jsonb, ARRAY['in_app'], 'scheduled', $5, $5)`,
+    [id, w.tenantId, w.propertyId, JSON.stringify(audience), scheduledAt],
+  );
+  return id;
+}
+
+describe('CT COM-04 the worker resolves each audience kind through the real published queries', () => {
+  it('COM-04: a unit-type and an occupancy-type audience reach exactly the owner of the seeded flat (not the three members without an occupancy)', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const owner = (
+      await db.superPool.query<{ member_id: string; unit_type_id: string }>(
+        `SELECT o.member_id::text, u.unit_type_id::text FROM residency.occupancy o
+           JOIN property_registry.unit u ON u.id = o.unit_id
+          WHERE o.property_id = $1 AND o.type = 'owner'`,
+        [w.propertyId],
+      )
+    ).rows;
+    expect(owner).toHaveLength(1);
+    const byType = await ctAnnouncement(w, { kind: 'unit_types', unitTypeIds: [owner[0]!.unit_type_id] }, now);
+    const byOccupancy = await ctAnnouncement(w, { kind: 'occupancy_types', occupancyTypes: ['owner'] }, now);
+    const tenants = await ctAnnouncement(w, { kind: 'occupancy_types', occupancyTypes: ['tenant_occupant'] }, now);
+    await h.tick(w.tenantId);
+    await h.pump(w.tenantId);
+    for (const a of [byType, byOccupancy]) {
+      expect(await stateOf(a)).toMatchObject({ status: 'sent', recipient_count: 1 });
+      expect((await deliveriesOf(w.tenantId, a)).inApp).toEqual([owner[0]!.member_id]);
+    }
+    // Adapted (owner ruling R47, OQ-434): an audience empty when it falls due is cancelled by the system, never sent to nobody.
+    expect(
+      (
+        await db.superPool.query(`SELECT status, cancel_reason FROM communications.announcement WHERE id = $1`, [
+          tenants,
+        ])
+      ).rows,
+    ).toEqual([{ status: 'cancelled', cancel_reason: 'audience_empty' }]);
+  });
+
+  it("OQ-327: the fan-out's defaulters read is Receivables' published query (it validates its input; no stand-in)", async () => {
+    const h = harness();
+    const w = await seedWorld();
+    // Adapted (owner ruling R48): Receivables publishes the overdue accounts (`defaulterAccounts`), no longer bill-to members.
+    const d = (
+      h.ports.announcementFanOut as unknown as {
+        d: { audience: { defaulters: { defaulterAccounts: (i: unknown) => Promise<unknown> } } };
+      }
+    ).d;
+    await expect(
+      d.audience.defaulters.defaulterAccounts({
+        tenantId: w.tenantId,
+        propertyId: w.propertyId,
+        today: 'not-a-date',
+        minDaysOverdue: 1,
+        after: null,
+        limit: 10,
+      }),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      d.audience.defaulters.defaulterAccounts({
+        tenantId: w.tenantId,
+        propertyId: w.propertyId,
+        today: '2027-01-10',
+        minDaysOverdue: 1,
+        after: null,
+        limit: 10,
+      }),
+    ).resolves.toEqual({ items: [], next: null });
+  });
+
+  it('ORG-07: the tenant job fires nothing on an archived property (read through Tenancy), and fires once it is active again', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const a = await ctAnnouncement(w, { kind: 'property' }, new Date(now.getTime() - 60_000));
+    await db.superPool.query(`UPDATE tenancy.property SET status = 'archived', archived_at = $2 WHERE id = $1`, [
+      w.propertyId,
+      now,
+    ]);
+    await h.tick(w.tenantId);
+    await h.pump(w.tenantId);
+    expect((await stateOf(a)).status).toBe('scheduled');
+    await db.superPool.query(`UPDATE tenancy.property SET status = 'active', archived_at = NULL WHERE id = $1`, [
+      w.propertyId,
+    ]);
+    now = new Date(now.getTime() + 5 * 60_000);
+    await h.tick(w.tenantId);
+    await h.pump(w.tenantId);
+    expect((await stateOf(a)).status).toBe('sent');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 7 fix pass (owner rulings R47, R48, R50; 2026-12-14) through the real worker composition.
+// ---------------------------------------------------------------------------------------------------------------------------
+const AUTO = 'communications.announcement.auto-cancelled.v1';
+
+describe('R47 / OQ-434 / OQ-435 the system cancels a due scheduled announcement and tells its author in-app', () => {
+  it('R47: an audience empty at fire time, and one reached more than 24 hours late, are cancelled with their reason; the author gets the in-app notice once', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const author = ids.next();
+    const empty = await ctAnnouncement(
+      w,
+      { kind: 'members', memberIds: [w.archived] },
+      new Date(now.getTime() - 60_000),
+    );
+    const late = await ctAnnouncement(w, { kind: 'property' }, new Date(now.getTime() - 25 * 3_600_000));
+    const exactly = await ctAnnouncement(w, { kind: 'property' }, new Date(now.getTime() - 24 * 3_600_000));
+    await db.superPool.query(`UPDATE communications.announcement SET created_by = $2 WHERE id = ANY($1::uuid[])`, [
+      [empty, late],
+      author,
+    ]);
+    await h.tick(w.tenantId);
+    await h.pump(w.tenantId, [SEND, QUEUED, AUTO]);
+    await h.pump(w.tenantId, [SEND, QUEUED, AUTO]);
+    const rows = (
+      await db.superPool.query<{ id: string; status: string; cancel_reason: string | null }>(
+        `SELECT id::text, status, cancel_reason FROM communications.announcement WHERE id = ANY($1::uuid[])`,
+        [[empty, late, exactly]],
+      )
+    ).rows;
+    const byId = new Map(rows.map((r) => [r.id, [r.status, r.cancel_reason]]));
+    expect([byId.get(empty), byId.get(late), byId.get(exactly)]).toEqual([
+      ['cancelled', 'audience_empty'],
+      ['cancelled', 'too_late'],
+      ['sent', null],
+    ]);
+    const notices = (
+      await db.superPool.query<{ recipient_kind: string; recipient_id: string; data: Record<string, unknown> }>(
+        `SELECT recipient_kind, recipient_id::text, data FROM communications.in_app_item
+          WHERE tenant_id = $1 AND template_key = 'communications.announcement.auto_cancelled' ORDER BY created_at, id`,
+        [w.tenantId],
+      )
+    ).rows;
+    expect(
+      notices.map((n) => [n.recipient_kind, n.recipient_id, n.data.announcementId, n.data.cancelReason]).sort(),
+    ).toEqual(
+      [
+        ['user', author, empty, 'audience_empty'],
+        ['user', author, late, 'too_late'],
+      ].sort(),
+    );
+    // A second delivery of the same events adds nothing (the inbox).
+    for (const e of await outboxOf(w.tenantId, [AUTO])) await h.dispatcher.deliver(e, 2, async () => undefined);
+    expect(
+      (
+        await db.superPool.query(
+          `SELECT 1 FROM communications.in_app_item WHERE tenant_id = $1 AND template_key = 'communications.announcement.auto_cancelled'`,
+          [w.tenantId],
+        )
+      ).rowCount,
+    ).toBe(2);
+  });
+});
+
+describe('R50 M1 / OQ-422 the upload purge job', () => {
+  it('OQ-422: an upload not confirmed within 24 hours is expired and its pending and final objects removed; a confirmed one and a young one are kept', async () => {
+    const objects = new FakeUploadSigner();
+    const base = harness();
+    const ports = communicationsWorkerPorts({ ...base.deps, announcementObjects: objects });
+    const job = communicationsScheduledJobs({
+      backfill: ports.backfill,
+      announcements: ports.announcements,
+      announcementUploads: ports.announcementUploadPurge,
+    }).at(-1);
+    expect([job?.name, job?.kind, job && 'transaction' in job ? job.transaction : undefined]).toEqual([
+      ANNOUNCEMENT_UPLOAD_PURGE_JOB,
+      'tenant',
+      'none',
+    ]);
+    if (!job || job.kind !== 'tenant' || job.transaction !== 'none') throw new Error('no purge job');
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const a = await ctAnnouncement(w, { kind: 'property' }, new Date(now.getTime() + 3_600_000));
+    const file = async (ageHours: number, confirmed: boolean) => {
+      const id = ids.next();
+      const finalKey = `announcements/${w.tenantId}/${w.propertyId}/${a}/${id}`;
+      const pendingKey = `announcements-pending/${w.tenantId}/${w.propertyId}/${a}/${id}`;
+      const at = new Date(now.getTime() - ageHours * 3_600_000);
+      await db.superPool.query(
+        `INSERT INTO communications.announcement_attachment
+           (id, tenant_id, property_id, announcement_id, storage_key, file_name, content_type, size_bytes, confirmed_at,
+            created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 'a.png', 'image/png', 8, $6, $7, $7)`,
+        [id, w.tenantId, w.propertyId, a, finalKey, confirmed ? at : null, at],
+      );
+      for (const k of [pendingKey, finalKey]) objects.stored(k, { contentType: 'image/png', sizeBytes: 8 });
+      return { id, finalKey, pendingKey };
+    };
+    const old = await file(25, false);
+    const young = await file(1, false);
+    const kept = await file(48, true);
+    await job.run({ tenantId: w.tenantId, now, slot: now });
+    const expired = (
+      await db.superPool.query<{ id: string; expired: boolean }>(
+        `SELECT id::text, expired_at IS NOT NULL AS expired FROM communications.announcement_attachment
+          WHERE announcement_id = $1 ORDER BY id`,
+        [a],
+      )
+    ).rows;
+    expect(new Map(expired.map((r) => [r.id, r.expired]))).toEqual(
+      new Map([
+        [old.id, true],
+        [young.id, false],
+        [kept.id, false],
+      ]),
+    );
+    expect(await objects.inspectObject(old.pendingKey)).toBeNull();
+    expect(await objects.inspectObject(old.finalKey)).toBeNull();
+    for (const k of [young.pendingKey, young.finalKey, kept.finalKey])
+      expect(await objects.inspectObject(k), k).not.toBeNull();
+    // Idempotent: a second run changes nothing.
+    await job.run({ tenantId: w.tenantId, now, slot: now });
+    expect(await objects.inspectObject(kept.finalKey)).not.toBeNull();
+  });
+
+  it('OQ-422: a composition without an object store binds no purge port (the job is not scheduled)', () => {
+    const ports = communicationsWorkerPorts(harness().deps);
+    expect(ports.announcementUploadPurge).toBeUndefined();
+    expect(
+      communicationsScheduledJobs({
+        backfill: ports.backfill,
+        announcements: ports.announcements,
+        announcementUploads: ports.announcementUploadPurge,
+      }).some((j) => j.name === ANNOUNCEMENT_UPLOAD_PURGE_JOB),
+    ).toBe(false);
   });
 });
