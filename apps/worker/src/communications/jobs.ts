@@ -1,4 +1,5 @@
 import type {
+  AnnouncementScheduler,
   CallbackPurge,
   DispatchService,
   DuesReminderScheduler,
@@ -39,6 +40,9 @@ const SECRET_MESSAGE_PURGE_EVERY_MS = 24 * 3_600_000;
 /** I7 slice 6 (COM-03): the dues reminder scheduler; each property runs once a day at its local send time (its run row). */
 export const DUES_REMINDER_JOB = 'communications.dues-reminders';
 const DUES_REMINDER_EVERY_MS = 5 * 60_000;
+/** I7 slice 7 (COM-04): the scheduled announcements (due ones fired, catch-up included; stopped fan-outs resumed). */
+export const ANNOUNCEMENT_JOB = 'communications.announcements';
+const ANNOUNCEMENT_EVERY_MS = 5 * 60_000;
 
 export interface CommunicationsJobsConfig {
   readonly backfill: Pick<PreferenceBackfill, 'run'>;
@@ -58,6 +62,8 @@ export interface CommunicationsJobsConfig {
   readonly secretMessages?: { readonly purge: { run(): Promise<unknown> } };
   /** I7 slice 6 (COM-03): the dues reminder scheduler (omitted by compositions without reminders; appended last). */
   readonly reminders?: Pick<DuesReminderScheduler, 'runTenant'>;
+  /** I7 slice 7 (COM-04): the announcement scheduler (omitted by compositions without it; appended last). */
+  readonly announcements?: Pick<AnnouncementScheduler, 'runTenant'>;
 }
 
 /**
@@ -130,7 +136,24 @@ export function communicationsScheduledJobs(cfg: CommunicationsJobsConfig): Sche
         },
       ]
     : [];
-  if (!cfg.delivery) return [backfill, ...callbackJobs, ...reminderJobs];
+  // I7 slice 7 (COM-04, OQ-335, ADR-0006): a tenant job without a scheduler transaction, every 5 minutes: the child fires the due
+  // announcements of that tenant's properties (catch-up included, the module gate applied) and resumes a stopped fan-out by
+  // re-emitting its trigger, each property under its own RLS scope. A failure throws (retried).
+  const announcements = cfg.announcements;
+  const announcementJobs: TenantIdJobDefinition[] = announcements
+    ? [
+        {
+          kind: 'tenant',
+          transaction: 'none',
+          name: ANNOUNCEMENT_JOB,
+          everyMs: ANNOUNCEMENT_EVERY_MS,
+          run: async ({ tenantId }) => {
+            await announcements.runTenant(tenantId);
+          },
+        },
+      ]
+    : [];
+  if (!cfg.delivery) return [backfill, ...callbackJobs, ...reminderJobs, ...announcementJobs];
   const delivery = cfg.delivery;
   // Tenant jobs without a scheduler transaction: each send attempt opens its own transactions, and none is open at the provider.
   const sweep: TenantIdJobDefinition = {
@@ -151,5 +174,5 @@ export function communicationsScheduledJobs(cfg: CommunicationsJobsConfig): Sche
       await delivery.usage.run(tenantId);
     },
   };
-  return [backfill, sweep, usage, ...callbackJobs, ...reminderJobs];
+  return [backfill, sweep, usage, ...callbackJobs, ...reminderJobs, ...announcementJobs];
 }

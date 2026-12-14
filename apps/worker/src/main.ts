@@ -349,6 +349,8 @@ async function main(): Promise<void> {
           secretMessages: { purge: ports.secretMessagePurge },
           // I7 slice 6 (COM-03): the dues reminders (per tenant, every 5 minutes; each property once a day at its send time).
           reminders: ports.reminders,
+          // I7 slice 7 (COM-04): the scheduled announcements (per tenant, every 5 minutes; catch-up and stopped fan-outs).
+          announcements: ports.announcements,
         });
       })(),
     ],

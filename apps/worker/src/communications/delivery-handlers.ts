@@ -1,4 +1,6 @@
 import {
+  ANNOUNCEMENT_FANOUT_CONSUMER,
+  type AnnouncementFanOut,
   COMMUNICATIONS_INTAKE_CONSUMER,
   DUES_REMINDER_CONSUMER,
   PLAN_LIMIT_NOTICE_CONSUMER,
@@ -8,6 +10,8 @@ import {
   type IntakeService,
 } from '@propsquare/application-communications';
 import {
+  ANNOUNCEMENT_SEND_REQUESTED_V1,
+  AnnouncementSendRequestedPayloadSchema,
   BOOKINGS_NOTIFICATION_REQUESTED_V1,
   DUES_REMINDER_DUE_V1,
   DuesReminderDuePayloadSchema,
@@ -31,6 +35,7 @@ type Intake = Pick<IntakeService, 'handle' | 'planLimitReached'>;
 type Dispatch = Pick<DispatchService, 'dispatch'>;
 type Callbacks = Pick<CallbackProcessor, 'process'>;
 type Reminders = Pick<IntakeService, 'duesReminderDue'>;
+type Announcements = Pick<AnnouncementFanOut, 'run'>;
 
 /**
  * I7 slice 3 (COM-01, OQ-128, OQ-341, OQ-342): one producing context's `notification.requested.v1`, parsed leniently (keys of a
@@ -152,6 +157,32 @@ export class DuesReminderDueHandler implements EventHandler {
   }
 }
 
+/**
+ * I7 slice 7 (COM-04, BR-COM-02): `communications.announcement.send-requested.v1` runs the fan-out of one sending announcement
+ * under its own inbox consumer. Parsed strictly (the announcement id only); a malformed payload, or one without a property, throws
+ * (ids only), so the queue retries and dead-letters it. The fan-out is resumable: a deferral (preference backfill) is retried by the
+ * queue; `in_progress` (another worker holds the remaining recipients) returns, that worker finishes or the tenant job resumes it.
+ */
+export class AnnouncementSendRequestedHandler implements EventHandler {
+  readonly consumer = ANNOUNCEMENT_FANOUT_CONSUMER;
+  readonly eventType = ANNOUNCEMENT_SEND_REQUESTED_V1;
+
+  constructor(private readonly announcements: Announcements) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = AnnouncementSendRequestedPayloadSchema.safeParse(event.payload);
+    if (!parsed.success) throw new Error(`malformed ${ANNOUNCEMENT_SEND_REQUESTED_V1} payload for event ${event.id}`);
+    if (event.propertyId === null)
+      throw new Error(`${ANNOUNCEMENT_SEND_REQUESTED_V1} without a property: event ${event.id}`);
+    await this.announcements.run({
+      tenantId: event.tenantId,
+      propertyId: event.propertyId,
+      announcementId: parsed.data.announcementId,
+      eventId: event.id,
+    });
+  }
+}
+
 export const deliveryHandlers = (s: {
   readonly intake: Intake;
   readonly dispatch: Dispatch;
@@ -159,6 +190,8 @@ export const deliveryHandlers = (s: {
   readonly callbacks?: Callbacks;
   /** I7 slice 6: the dues reminder consumer (appended last when given). */
   readonly reminders?: Reminders;
+  /** I7 slice 7: the announcement fan-out consumer (appended last when given). */
+  readonly announcements?: Announcements;
 }): EventHandler[] => [
   new NoticeRequestedHandler(BOOKINGS_NOTIFICATION_REQUESTED_V1, s.intake),
   new NoticeRequestedHandler(RECEIVABLES_NOTIFICATION_REQUESTED_V1, s.intake),
@@ -167,4 +200,5 @@ export const deliveryHandlers = (s: {
   new MessageQueuedHandler(s.dispatch),
   ...(s.callbacks ? [new ProviderCallbackHandler(s.callbacks)] : []),
   ...(s.reminders ? [new DuesReminderDueHandler(s.reminders)] : []),
+  ...(s.announcements ? [new AnnouncementSendRequestedHandler(s.announcements)] : []),
 ];

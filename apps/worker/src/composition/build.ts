@@ -12,10 +12,16 @@ import {
 import {
   InvitationLinker,
   MemberInvitationCorrelator,
+  createResidencyAudienceQueries,
   createResidencyQueries,
 } from '@propsquare/application-residency';
+import { createPropertyRegistryQueries } from '@propsquare/application-property-registry';
+import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
 import {
+  AnnouncementFanOut,
+  AnnouncementScheduler,
+  createAnnouncementTitleQuery,
   CallbackProcessor,
   DispatchService,
   DuesReminderScheduler,
@@ -37,6 +43,7 @@ import {
 import {
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
+  PgCommunicationsAnnouncementUnitOfWork,
   PgCommunicationsDeliveryUnitOfWork,
   PgCommunicationsReminderUnitOfWork,
   PgCommunicationsOpsSettings,
@@ -55,6 +62,7 @@ import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import {
   BookingRefunds,
   BookingSettlement,
+  createAnnouncementAudienceQueries,
   createDuesReminderQueries,
   createNoticeDisplayQueries,
   type DuesReminderQueries,
@@ -369,6 +377,8 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     dispatch: communications.dispatch,
     callbacks: communications.callbacks,
     reminders: communications.intake,
+    // I7 slice 7 (COM-04): the announcement fan-out (appended last).
+    announcements: communications.announcementFanOut,
   }))
     dispatcher.register(handler);
   return dispatcher;
@@ -487,6 +497,9 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   readonly secretMessagePurge: SecretMessagePurge;
   /** I7 slice 6 (COM-03): the dues reminder scheduler behind the communications.dues-reminders job. */
   readonly reminders: DuesReminderScheduler;
+  /** I7 slice 7 (COM-04): the announcement fan-out (send-requested consumer) and the scheduler behind its tenant job. */
+  readonly announcementFanOut: AnnouncementFanOut;
+  readonly announcements: AnnouncementScheduler;
 } {
   const tenancy = createTenancyQueries(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -531,6 +544,18 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
     new PgReceivablesUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
   );
   const delivery = deliveryDepsOf(deps, { tenancy, residency, settings, consent, backfill, opsSettings, dues });
+  // I7 slice 7 (COM-04, OQ-327, ADR-0018 m9): the audience through the published queries of property-registry, residency and
+  // receivables, each in its own transaction (read between ours, never inside one).
+  const auditDeps = { pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock };
+  const registry = createPropertyRegistryQueries(new PgPropertyRegistryUnitOfWork(auditDeps));
+  const residencyAudience = createResidencyAudienceQueries(new PgResidencyUnitOfWork(auditDeps), {
+    timezones: async (t, list) =>
+      list.length === 0
+        ? new Map()
+        : new Map((await tenancy.getProperties(t, list)).map((b) => [b.id, b.timezone] as const)),
+  });
+  const defaulters = createAnnouncementAudienceQueries(new PgReceivablesUnitOfWork(auditDeps));
+  const announcementUow = new PgCommunicationsAnnouncementUnitOfWork(auditDeps);
   return {
     consent,
     usage: new UsageService(settings),
@@ -572,6 +597,37 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       monitor: settings.monitor,
       // R43 / OQ-403: a property whose communications module is disabled is skipped (Tenancy's published gate).
       modules: { isEnabled: (t, p) => tenancy.isModuleEnabled(t, p, 'communications') },
+    }),
+    // I7 slice 7 (COM-04, BR-COM-02, BR-COM-05): the fan-out decides each channel as intake does (preferences, consent, quiet
+    // hours, contacts read through Residency between transactions) and writes resumable chunks keyed (announcement, member,
+    // channel); the backfill gate defers it like intake.
+    announcementFanOut: new AnnouncementFanOut({
+      uow: announcementUow,
+      ids: deps.ids,
+      clock: deps.clock,
+      properties: delivery.properties,
+      plans: delivery.plans,
+      directory: delivery.members,
+      backfill: delivery.backfill,
+      monitor: settings.monitor,
+      audience: {
+        units: { getUnitFacts: (t, p) => registry.getUnitFacts(t, p, null) },
+        members: residencyAudience,
+        defaulters,
+      },
+    }),
+    // I7 slice 7 (COM-04, OQ-335, ADR-0006, NFR-08): the tenant child enumerates its own properties through Tenancy's published
+    // query (under that tenant, on ps_app), skips archived ones and those with the module off, fires the due announcements
+    // (catch-up included) and re-emits the trigger of a stopped fan-out, each property in its own RLS scope.
+    announcements: new AnnouncementScheduler({
+      uow: announcementUow,
+      clock: deps.clock,
+      properties: {
+        properties: async (t) =>
+          (await tenancy.getProperties(t, null)).map((p) => ({ id: p.id, status: p.status, timezone: p.timezone })),
+      },
+      modules: { isEnabled: (t, p) => tenancy.isModuleEnabled(t, p, 'communications') },
+      monitor: settings.monitor,
     }),
   };
 }
@@ -660,6 +716,8 @@ function deliveryDepsOf(
     alertWindows: new PgSharedAlertWindows(deps.pool),
     // I7 slice 6 (BR-COM-03): a dues reminder is re-checked at send time through Receivables' published settlement state.
     invoiceStatus: q.invoiceStatus ?? { forInvoices: (t, p, i) => c.dues.forInvoices(t, p, i) },
+    // I7 slice 7 (COM-04): the announcement title of an announcement notice (a fact read on render, never stored with it).
+    announcementTitles: createAnnouncementTitleQuery(new PgCommunicationsAnnouncementUnitOfWork(auditDeps)),
   };
 }
 
