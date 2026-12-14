@@ -42,15 +42,22 @@ function domainPaths(): string[] {
 describe('R33 (M4) the notice links resolve to real pages', () => {
   it('R33: every LINKS and STAFF_LINKS path of the domain has a redirect route', () => {
     const paths = domainPaths();
-    expect(paths.length).toBe(9);
+    // A15 (R50 B1): the announcement link (I7 slice 7) is the tenth path.
+    expect(paths.length).toBe(10);
     expect([...paths].sort()).toEqual(Object.keys(NOTICE_ROUTES).sort());
   });
 
   it.each(Object.keys(NOTICE_ROUTES))('R33: /%s/{id} is a page that redirects to an existing /app page', (path) => {
     expect(pageFor(`/${path}/${ID}`), `route /${path}/[id]`).not.toBeNull();
     const target = noticeRedirect(path, ID);
-    expect(target.startsWith('/app/')).toBe(true);
+    // A15 (R50 B1): only the announcement link lands on the app home itself (no consumer announcement page in the MVP web).
+    expect(target === '/app' ? path === 'me/announcements' : target.startsWith('/app/'), target).toBe(true);
     expect(pageFor(target), `target ${target}`).not.toBeNull();
+  });
+
+  it('R50 B1 / COM-04: /me/announcements/{id} lands on the app home (no consumer announcement page yet)', () => {
+    expect(noticeRedirect('me/announcements', ID)).toBe('/app');
+    expect(pageFor(`/me/announcements/${ID}`)).not.toBeNull();
   });
 
   it('ADR-0008: only a UUID is carried; anything else lands on the app home', () => {
