@@ -1,8 +1,11 @@
 import {
   afterFailedAttempt,
   catalogueEntry,
+  duesReminderRuleDecision,
   duesReminderSendDecision,
+  DUES_REMINDER_RULE_KIND,
   isReceiptPdf,
+  parseReminderSourceKey,
   MAX_SEND_ATTEMPTS,
   supersedingWhatsAppMapping,
   effectivePreference,
@@ -28,7 +31,7 @@ import type { EmailAttachment } from './ports';
 import { resolveNotices } from './notice-facts';
 import type { StoredWhatsAppMapping } from './ports';
 import { meterAcceptedSend, type MeteringOutcome } from './settings-services';
-import { DUES_REMINDER_TEMPLATE_KEY } from './reminders';
+import { DUES_REMINDER_TEMPLATE_KEY, effectiveRule } from './reminders';
 
 /** I7 slice 5 (OQ-322): the receipt notices whose email attaches the receipt PDF (the copy's for a duplicate). */
 export const RECEIPT_ATTACHMENT_KEYS: ReadonlySet<string> = new Set([
@@ -169,6 +172,13 @@ export class DispatchService {
         return { cancelled: reason, channel: row.channel } as const;
       };
       if (property?.status === 'archived') return cancel('property_archived');
+      // R43 / OQ-407: a queued or held dues reminder is sent only while the property's effective rule is enabled and still
+      // names its offset; otherwise it is cancelled (rule_disabled). In-app items already written stay.
+      if (row.templateKey === DUES_REMINDER_TEMPLATE_KEY) {
+        const rule = effectiveRule(await tx.reminderRules.listVisible(DUES_REMINDER_RULE_KIND));
+        const offset = parseReminderSourceKey(row.sourceEventId)?.offsetDays ?? null;
+        if (duesReminderRuleDecision(rule, offset).kind === 'cancel') return cancel('rule_disabled');
+      }
       if (row.notificationType) {
         const prefs = (await tx.preferences.get({ kind: row.recipientKind, id: row.recipientId }))?.entries ?? [];
         if (!effectivePreference(prefs, row.notificationType, row.channel)) return cancel('opted_out');
@@ -304,9 +314,11 @@ export class DispatchService {
   private async duesDecision(tenantId: string, row: MessageRow): Promise<DuesReminderSendDecision> {
     const invoiceId = row.data.invoiceId;
     if (!this.d.invoiceStatus || !row.propertyId || !isUuid(invoiceId)) return { kind: 'unavailable' };
-    const states = await this.d.invoiceStatus
-      .forInvoices(tenantId, row.propertyId, [invoiceId as string])
-      .catch(() => [] as const);
+    const states = await this.d.invoiceStatus.forInvoices(tenantId, row.propertyId, [invoiceId as string]).catch(() => {
+      // R44 m2: never silent; the attempt is still retried (invoice_unavailable).
+      this.d.monitor.count('invoice_status_unavailable', { tenantId, stage: 'dispatch' });
+      return [] as const;
+    });
     return duesReminderSendDecision(states.find((s) => s.invoiceId === invoiceId)?.state ?? null);
   }
 

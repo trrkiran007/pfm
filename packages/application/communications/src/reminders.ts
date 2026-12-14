@@ -12,10 +12,11 @@ import {
   DUES_REMINDER_RULE_KIND,
   MvpChannels,
   formatSendTime,
+  missedReminderDates,
   reminderDueDates,
   reminderOccurrenceKey,
   reminderRequestKey,
-  reminderRunDue,
+  reminderRunWindow,
   validateDuesReminderRule,
   type ChannelKind,
 } from '@propsquare/domain-communications';
@@ -26,7 +27,9 @@ import type {
   DuesReminderDuePayload,
   DuesReminderSchedulerDeps,
   NotificationRuleDeps,
+  OpenInvoiceForReminder,
   ReminderPropertyFacts,
+  ReminderRunState,
   StoredNotificationRule,
 } from './reminder-ports';
 
@@ -46,7 +49,7 @@ export function effectiveRule(rows: readonly StoredNotificationRule[]): StoredNo
 export type ReminderRunOutcome =
   | {
       readonly kind: 'skipped';
-      readonly reason: 'archived' | 'disabled' | 'no_rule' | 'not_due';
+      readonly reason: 'archived' | 'disabled' | 'no_rule' | 'not_due' | 'module_disabled' | 'invalid_timezone';
       readonly localDate: string | null;
     }
   | { readonly kind: 'already_run'; readonly localDate: string }
@@ -59,21 +62,45 @@ export type ReminderRunOutcome =
     };
 
 /**
+ * The outcome of one property on one tick: today's, plus (R40 / OQ-405) yesterday's catch-up when it ran and the dates older than
+ * yesterday found missed (recorded and alerted once, never sent). Each extra key is present only when there is something to say.
+ */
+export type ReminderPropertyOutcome = ReminderRunOutcome & {
+  readonly catchUp?: ReminderRunOutcome;
+  readonly missed?: readonly string[];
+};
+
+/** R43 m6: occurrences (with their events) written per transaction of a run. */
+export const REMINDER_RUN_CHUNK_SIZE = 500;
+
+/** NFR-13 style (R40 / OQ-405): a local date older than yesterday whose run never happened (alerted once per property and date). */
+export const DUES_REMINDER_RUN_MISSED = 'dues_reminder_run_missed';
+
+type RunState = ReminderRunState | undefined;
+type Scope = { readonly tenantId: string; readonly propertyId: string; readonly userId: null };
+
+/**
  * COM-03 / OQ-337 (I7.md "Dues reminders"): the scheduler of one tenant, run by the worker's tenant job every 5 minutes (ADR-0006:
  * the parent enumerates the active tenants on ps_system and fans out; this child runs under the tenant only). It reads the tenant's
  * properties through Tenancy's published query (under that tenant) and runs each property under its own RLS scope:
  *
- * 1. In one read transaction: the effective rule (the property's own, else the platform default); nothing when it is disabled,
- *    the property archived, the local send time not reached today in the property timezone, or today's run already opened.
- * 2. With no transaction open: Receivables' `openInvoicesDueOn` for today minus each offset (one batched read).
- * 3. In one communications transaction: the run row of (property, local date) (`ON CONFLICT DO NOTHING`: a second replica or
- *    tick writes nothing), one occurrence per (invoice, offset) (unique; the BR-COM-02 key), and per occurrence the event
- *    `communications.dues-reminder.due.v1` for the bill-to member (written with the occurrence; Communications' own intake turns
- *    it into the notice, as the plan-limit event): one, every channel, when the rule names every MVP channel, otherwise one per
- *    named channel (`<key>:<channel>`). Intake then applies BR-COM-01 and dispatch re-checks BR-COM-03.
+ * 1. Skipped: an archived property; an invalid timezone (OQ-409: counted `invalid_timezone`, the other properties still run); a
+ *    property whose communications module is disabled (R43 / OQ-403: the due date recorded `module_disabled` and counted once).
+ * 2. In one read transaction: the effective rule (the property's own, else the platform default), the run rows of yesterday and
+ *    today, and the latest earlier row. A disabled rule records the due date `disabled` (counted once); a later enable that day
+ *    still runs it.
+ * 3. R40 / OQ-405: the dates to run are today once its local send time (on the 5-minute grid) is reached, and yesterday when it
+ *    never ran (a tick after midnight runs the date whose last tick was missed). A property that never ran starts with today.
+ *    The dates after the last row and before yesterday are missed: recorded, alerted once (`dues_reminder_run_missed`), never sent.
+ * 4. Per date, with no transaction open: Receivables' `openInvoicesDueOn` for the date minus each offset (one batched read). Then
+ *    the run row (`ON CONFLICT`: a second replica or tick writes nothing), and the occurrences with their
+ *    `communications.dues-reminder.due.v1` events in transactions of at most `chunkSize` (R43 m6); one per (invoice, offset), the
+ *    BR-COM-02 key; one event, every channel, when the rule names every MVP channel, otherwise one per named channel. A crash
+ *    between chunks leaves the run unfinished; the next tick resumes it (the occurrence key keeps every write once). Finishing
+ *    counts the run's occurrences.
  *
- * A failure rolls the property's transaction back, so the next tick runs the date again; the other properties still run and the
- * job then throws, so the queue retries it (ADR-0006). No escalation (OQ-323).
+ * A failure of one property never stops the others; the job then throws, so the queue retries it (ADR-0006). No escalation
+ * (OQ-323). Intake then applies BR-COM-01 and re-checks BR-COM-03 (R41); dispatch re-checks BR-COM-03 and the rule (R43).
  */
 export class DuesReminderScheduler {
   constructor(private readonly d: DuesReminderSchedulerDeps) {}
@@ -88,10 +115,11 @@ export class DuesReminderScheduler {
     for (const property of properties) {
       try {
         const out = await this.runProperty(tenantId, property);
-        if (out.kind === 'run') {
-          runs += 1;
-          occurrences += out.occurrences;
-        }
+        for (const o of [out.catchUp, out])
+          if (o?.kind === 'run') {
+            runs += 1;
+            occurrences += o.occurrences;
+          }
       } catch (e) {
         failures.push(e);
       }
@@ -100,103 +128,199 @@ export class DuesReminderScheduler {
     return { properties: properties.length, runs, occurrences };
   }
 
-  async runProperty(tenantId: string, property: ReminderPropertyFacts): Promise<ReminderRunOutcome> {
+  async runProperty(tenantId: string, property: ReminderPropertyFacts): Promise<ReminderPropertyOutcome> {
     if (property.status === 'archived') return { kind: 'skipped', reason: 'archived', localDate: null };
     const now = this.d.clock.now();
-    const scope = { tenantId, propertyId: property.id, userId: null };
+    const clock = reminderRunWindow(now, property.timezone, 0);
+    if (!clock.ok) {
+      this.d.monitor.count('dues_reminder_skipped', { tenantId, reason: 'invalid_timezone' });
+      return { kind: 'skipped', reason: 'invalid_timezone', localDate: null };
+    }
+    const { today, yesterday } = clock.value;
+    // CLAUDE.md section 5: Tenancy's gate is read with no transaction of ours open.
+    const moduleOn = await this.d.modules.isEnabled(tenantId, property.id);
+    const scope: Scope = { tenantId, propertyId: property.id, userId: null };
     const plan = await this.d.uow.run(scope, async (tx) => {
       const rule = effectiveRule(await tx.rules.listVisible(DUES_REMINDER_RULE_KIND));
-      if (!rule) return { kind: 'skipped', reason: 'no_rule', localDate: null } as const;
-      if (!rule.enabled) return { kind: 'skipped', reason: 'disabled', localDate: null } as const;
-      const due = reminderRunDue(now, property.timezone, rule.sendTimeMinutes);
-      if (!due.due) return { kind: 'skipped', reason: 'not_due', localDate: due.localDate } as const;
-      if (await tx.reminderRuns.exists(due.localDate))
-        return { kind: 'already_run', localDate: due.localDate } as const;
-      return { kind: 'go', rule, localDate: due.localDate } as const;
+      if (!rule) return null;
+      const states = await tx.reminderRuns.states([yesterday, today]);
+      const last = await tx.reminderRuns.latestBefore(yesterday);
+      return { rule, states, last };
     });
-    if (plan.kind !== 'go') return plan;
-    const { rule, localDate } = plan;
-    const pairs = reminderDueDates(localDate, rule.offsetsDays);
-    const offsetOf = new Map(pairs.map((p) => [p.dueDate, p.offsetDays] as const));
-    // CLAUDE.md section 5: the published query runs in Receivables' own transaction, never inside ours.
-    const invoices = await this.d.dues.openInvoicesDueOn(
-      tenantId,
-      property.id,
-      pairs.map((p) => p.dueDate),
-    );
-    const everyChannel = MvpChannels.every((c) => rule.channels.includes(c));
-    const channels: readonly (ChannelKind | null)[] = everyChannel ? [null] : rule.channels;
-    const outcome = await this.d.uow.run(scope, async (tx): Promise<ReminderRunOutcome> => {
-      const runId = this.d.ids.next();
-      const opened = await tx.reminderRuns.open({
-        id: runId,
+    if (!plan) return { kind: 'skipped', reason: 'no_rule', localDate: null };
+    const { rule, last } = plan;
+    const stateOf = (date: string): RunState => plan.states.find((st) => st.localDate === date);
+    const window = reminderRunWindow(now, property.timezone, rule.sendTimeMinutes);
+    const todayDue = window.ok && window.value.todayDue;
+    const yState = stateOf(yesterday);
+    const tState = stateOf(today);
+    // Yesterday: only a property that ran before catches up, and only a date with no row (or a run left unfinished).
+    const yesterdayDue = (yState === undefined && last !== null) || (yState?.outcome === 'run' && !yState.finished);
+
+    if (!moduleOn || !rule.enabled) {
+      const reason = !moduleOn ? 'module_disabled' : 'disabled';
+      for (const [date, due, st] of [
+        [yesterday, yesterdayDue && yState === undefined, yState],
+        [today, todayDue, tState],
+      ] as const)
+        if (due && st === undefined && (await this.record(scope, rule, date, reason, now)))
+          this.d.monitor.count('dues_reminder_skipped', { tenantId, reason });
+      return { kind: 'skipped', reason, localDate: null };
+    }
+
+    const missed = missedReminderDates(last, yesterday);
+    const newlyMissed: string[] = [];
+    for (const date of missed)
+      if (await this.record(scope, rule, date, 'missed', now)) {
+        newlyMissed.push(date);
+        this.d.monitor.count(DUES_REMINDER_RUN_MISSED, { tenantId });
+        this.d.monitor.alert(DUES_REMINDER_RUN_MISSED, { tenantId, propertyId: property.id, localDate: date });
+      }
+
+    const catchUp = yesterdayDue ? await this.runDate(tenantId, scope, rule, yesterday, yState, now) : undefined;
+    let outcome: ReminderRunOutcome;
+    if (!todayDue) outcome = { kind: 'skipped', reason: 'not_due', localDate: today };
+    else outcome = await this.runDate(tenantId, scope, rule, today, tState, now);
+    return {
+      ...outcome,
+      ...(catchUp ? { catchUp } : {}),
+      ...(newlyMissed.length ? { missed: newlyMissed } : {}),
+    };
+  }
+
+  private record(
+    scope: Scope,
+    rule: StoredNotificationRule,
+    localDate: string,
+    outcome: 'missed' | 'disabled' | 'module_disabled',
+    now: Date,
+  ): Promise<boolean> {
+    return this.d.uow.run(scope, (tx) =>
+      tx.reminderRuns.record({
+        id: this.d.ids.next(),
         localDate,
         ruleId: rule.id,
         ruleVersion: rule.version,
         openedAt: now,
-      });
+        outcome,
+      }),
+    );
+  }
+
+  /** One local date of one property: read the open invoices, open (or resume) its run, write the occurrences in chunks, finish. */
+  private async runDate(
+    tenantId: string,
+    scope: Scope,
+    rule: StoredNotificationRule,
+    localDate: string,
+    state: RunState,
+    now: Date,
+  ): Promise<ReminderRunOutcome> {
+    const resume = state?.outcome === 'run' && !state.finished;
+    if (state && !resume && state.outcome !== 'disabled' && state.outcome !== 'module_disabled')
+      return { kind: 'already_run', localDate };
+    const pairs = reminderDueDates(localDate, rule.offsetsDays);
+    const offsetOf = new Map(pairs.map((p) => [p.dueDate, p.offsetDays] as const));
+    // CLAUDE.md section 5: the published query runs in Receivables' own transaction, never inside ours.
+    const invoices = await this.d.dues.openInvoicesDueOn(
+      scope.tenantId,
+      scope.propertyId,
+      pairs.map((p) => p.dueDate),
+    );
+    let runId: string;
+    if (resume) runId = state.id;
+    else {
+      const opened = await this.d.uow.run(scope, (tx) =>
+        tx.reminderRuns.open({
+          id: this.d.ids.next(),
+          localDate,
+          ruleId: rule.id,
+          ruleVersion: rule.version,
+          openedAt: now,
+        }),
+      );
       if (!opened) return { kind: 'already_run', localDate };
-      let occurrences = 0;
-      let requests = 0;
-      let skippedNoRecipient = 0;
-      for (const invoice of invoices) {
-        const offsetDays = offsetOf.get(invoice.dueDate);
-        if (offsetDays === undefined) continue;
-        if (!invoice.billToMemberId) {
-          skippedNoRecipient += 1;
-          continue;
-        }
-        const sourceKey = reminderOccurrenceKey(invoice.invoiceId, offsetDays);
-        const occurrenceId = this.d.ids.next();
-        const inserted = await tx.reminderOccurrences.insert({
-          id: occurrenceId,
-          runId,
-          invoiceId: invoice.invoiceId,
-          offsetDays,
-          dueDate: invoice.dueDate,
-          memberId: invoice.billToMemberId,
-          sourceKey,
-        });
-        if (!inserted) continue; // BR-COM-02: this invoice's reminder at this offset exists already.
-        occurrences += 1;
-        for (const channel of channels) {
-          const payload: DuesReminderDuePayload = {
-            requestKey: channel ? reminderRequestKey(sourceKey, channel) : sourceKey,
-            invoiceId: invoice.invoiceId,
-            dueDate: invoice.dueDate,
-            offsetDays,
-            memberId: invoice.billToMemberId,
-            unitId: invoice.unitId,
-            channel,
-          };
-          await tx.outbox.append({
-            type: CommunicationsEvents.DuesReminderDue,
-            tenantId,
-            propertyId: property.id,
-            aggregateId: occurrenceId,
-            payload,
-          });
-          requests += 1;
-        }
+      runId = opened;
+    }
+    const everyChannel = MvpChannels.every((c) => rule.channels.includes(c));
+    const channels: readonly (ChannelKind | null)[] = everyChannel ? [null] : rule.channels;
+    let skippedNoRecipient = 0;
+    const work: { readonly invoice: OpenInvoiceForReminder; readonly offsetDays: number; readonly memberId: string }[] =
+      [];
+    for (const invoice of invoices) {
+      const offsetDays = offsetOf.get(invoice.dueDate);
+      if (offsetDays === undefined) continue;
+      if (!invoice.billToMemberId) {
+        skippedNoRecipient += 1;
+        continue;
       }
-      await tx.reminderRuns.finish(runId, occurrences);
-      return { kind: 'run', localDate, occurrences, requests, skippedNoRecipient };
-    });
-    if (outcome.kind === 'run')
-      this.d.monitor.count('dues_reminder_run', { tenantId, occurrences: String(outcome.occurrences) });
-    return outcome;
+      work.push({ invoice, offsetDays, memberId: invoice.billToMemberId });
+    }
+    const size = Math.max(1, this.d.chunkSize ?? REMINDER_RUN_CHUNK_SIZE);
+    let occurrences = 0;
+    let requests = 0;
+    for (let i = 0; i < work.length; i += size) {
+      const chunk = work.slice(i, i + size);
+      const written = await this.d.uow.run(scope, async (tx) => {
+        let o = 0;
+        let r = 0;
+        for (const { invoice, offsetDays, memberId } of chunk) {
+          const sourceKey = reminderOccurrenceKey(invoice.invoiceId, offsetDays);
+          const occurrenceId = this.d.ids.next();
+          const inserted = await tx.reminderOccurrences.insert({
+            id: occurrenceId,
+            runId,
+            invoiceId: invoice.invoiceId,
+            offsetDays,
+            dueDate: invoice.dueDate,
+            memberId,
+            sourceKey,
+          });
+          if (!inserted) continue; // BR-COM-02: this invoice's reminder at this offset exists already.
+          o += 1;
+          for (const channel of channels) {
+            const payload: DuesReminderDuePayload = {
+              requestKey: channel ? reminderRequestKey(sourceKey, channel) : sourceKey,
+              invoiceId: invoice.invoiceId,
+              dueDate: invoice.dueDate,
+              offsetDays,
+              memberId,
+              unitId: invoice.unitId,
+              channel,
+            };
+            await tx.outbox.append({
+              type: CommunicationsEvents.DuesReminderDue,
+              tenantId,
+              propertyId: scope.propertyId,
+              aggregateId: occurrenceId,
+              payload,
+            });
+            r += 1;
+          }
+        }
+        return { o, r };
+      });
+      occurrences += written.o;
+      requests += written.r;
+    }
+    await this.d.uow.run(scope, (tx) => tx.reminderRuns.finish(runId));
+    this.d.monitor.count('dues_reminder_run', { tenantId, occurrences: String(occurrences) });
+    return { kind: 'run', localDate, occurrences, requests, skippedNoRecipient };
   }
 }
 
 // ---------------------------------------------------------------- the notification-rule endpoints -------------------------
 
 /**
- * COM-03 (I7.md "Endpoints": tenant admin, property manager, accountant): the permission only these three roles hold unrestricted
- * among the staff roles (front desk and auditor read invoices; the consumer reads their own). The read is guarded by it too, as
- * the property's communication settings are guarded by property update (I7 slice 2).
+ * COM-03 / OQ-408 (owner ruling R43 m1): the schedule's own resource, granted to the tenant admin, the property manager and the
+ * accountant (exactly the roles that held the borrowed invoice:update). Reads check read, writes check update.
  */
-export const NOTIFICATION_RULE_PERMISSION: Permission = 'invoice:update';
+export const NOTIFICATION_RULE_READ: Permission = 'notification_rule:read';
+export const NOTIFICATION_RULE_UPDATE: Permission = 'notification_rule:update';
+/** The write permission (kept as the slice 6 name). */
+export const NOTIFICATION_RULE_PERMISSION: Permission = NOTIFICATION_RULE_UPDATE;
 const ENTITY = 'notification_rule';
+const RESET_AUDIT_ACTION = 'communications.notification-rule.reset';
 
 export interface NotificationRuleView {
   readonly id: string;
@@ -223,10 +347,25 @@ export interface NotificationRuleUpdate {
 
 const versionConflict = (): DomainError =>
   appError(AppErrorCodes.VERSION_CONFLICT, 'The reminder schedule changed meanwhile; reload and retry');
-const forbidden = (): DomainError =>
-  appError(AppErrorCodes.FORBIDDEN, 'You do not have permission for this action', [
-    { permission: NOTIFICATION_RULE_PERMISSION },
+const forbidden = (permission: Permission): DomainError =>
+  appError(AppErrorCodes.FORBIDDEN, 'You do not have permission for this action', [{ permission }]);
+const overridden = (ruleId: string): DomainError =>
+  appError(
+    AppErrorCodes.NOTIFICATION_RULE_OVERRIDDEN,
+    'The property has its own reminder schedule; read or change that rule instead',
+    [{ ruleId }],
+  );
+const badCursor = (): DomainError =>
+  appError(AppErrorCodes.VALIDATION_FAILED, 'The cursor is not valid for this list', [
+    { field: 'cursor', code: 'invalid' },
   ]);
+
+/** R42 / API-08: the rule list is ordered by kind; the cursor is the kind of the last rule answered (a known kind only). */
+const RULE_KINDS: readonly string[] = [DUES_REMINDER_RULE_KIND];
+const ruleCursor = {
+  encode: (kind: string): string => kind,
+  decode: (cursor: string): string | null => (RULE_KINDS.includes(cursor) ? cursor : null),
+};
 
 function ruleView(row: StoredNotificationRule): NotificationRuleView {
   return {
@@ -262,19 +401,23 @@ export class NotificationRuleService {
   private async enter(
     actor: Actor,
     propertyId: string,
-    ruleId: string,
+    ruleId: string | null,
     meta: RequestMeta,
     write: boolean,
-  ): R<{ tenantId: string; target: { tenantId: string; propertyId: string; entityType: string; entityId: string } }> {
+  ): R<{
+    tenantId: string;
+    permission: Permission;
+    target: { tenantId: string; propertyId: string; entityType: string; entityId: string | null };
+  }> {
     const tid = activeTenant(actor);
     if (!tid.ok) return tid;
+    const permission = write ? NOTIFICATION_RULE_UPDATE : NOTIFICATION_RULE_READ;
     const target = { tenantId: tid.value, propertyId, entityType: ENTITY, entityId: ruleId };
-    const g = await guard(this.d.denials, actor, NOTIFICATION_RULE_PERMISSION, target, meta);
+    const g = await guard(this.d.denials, actor, permission, target, meta);
     if (!g.ok) return g;
-    if (!g.value.unrestricted) return err(forbidden());
+    if (!g.value.unrestricted) return err(forbidden(permission));
     const [facts] = await this.d.properties.facts(tid.value, [propertyId]);
-    if (!facts || facts.id !== propertyId)
-      return notFoundLogged(this.d.denials, actor, NOTIFICATION_RULE_PERMISSION, target, meta);
+    if (!facts || facts.id !== propertyId) return notFoundLogged(this.d.denials, actor, permission, target, meta);
     if (!(await this.d.modules.isEnabled(tid.value, propertyId)))
       return err(
         appError(AppErrorCodes.MODULE_DISABLED, 'The communications module is not enabled for this property', [
@@ -283,7 +426,45 @@ export class NotificationRuleService {
       );
     if (write && facts.status === 'archived')
       return err(appError(AppErrorCodes.PROPERTY_ARCHIVED, 'The property is archived'));
-    return ok({ tenantId: tid.value, target });
+    return ok({ tenantId: tid.value, permission, target });
+  }
+
+  /**
+   * R42 / OQ-400 (`GET .../notification-rules`): the effective rule of each kind for the property (its own, else the platform
+   * default) and the platform default's id, ordered by kind and paged by `limit` and `cursor` (a cursor not from this list is 400).
+   */
+  async list(
+    actor: Actor,
+    propertyId: string,
+    page: { readonly limit: number; readonly cursor?: string | undefined },
+    meta: RequestMeta,
+  ): R<{
+    readonly items: NotificationRuleView[];
+    readonly nextCursor: string | null;
+    readonly defaultId: string | null;
+  }> {
+    const e = await this.enter(actor, propertyId, null, meta, false);
+    if (!e.ok) return e;
+    let after: string | null = null;
+    if (page.cursor !== undefined) {
+      after = ruleCursor.decode(page.cursor);
+      if (after === null) return err(badCursor());
+    }
+    return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const rows = await tx.rules.listVisible(DUES_REMINDER_RULE_KIND);
+      const defaultId = rows.find((r) => r.tenantId === null)?.id ?? null;
+      const effective = [effectiveRule(rows)].filter((r): r is StoredNotificationRule => r !== null);
+      const all = effective
+        .sort((a, b) => a.kind.localeCompare(b.kind))
+        .filter((r) => after === null || r.kind > after);
+      const items = all.slice(0, Math.max(1, page.limit));
+      const more = all.length > items.length;
+      return ok({
+        items: items.map(ruleView),
+        nextCursor: more && items.length ? ruleCursor.encode(items.at(-1)!.kind) : null,
+        defaultId,
+      });
+    });
   }
 
   async get(actor: Actor, propertyId: string, ruleId: string, meta: RequestMeta): R<NotificationRuleView> {
@@ -291,9 +472,49 @@ export class NotificationRuleService {
     if (!e.ok) return e;
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const row = await tx.rules.get(ruleId);
-      if (!row) return notFoundLogged(this.d.denials, actor, NOTIFICATION_RULE_PERMISSION, e.value.target, meta);
+      if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
       return ok(ruleView(row));
     });
+  }
+
+  /**
+   * R42 / OQ-400 (`POST .../notification-rules/{ruleId}/reset`): removes the property's own rule (soft delete, with its version),
+   * audited; the platform default applies again and is answered. The default itself has nothing to reset (409 INVALID_STATE).
+   * No outbox event: nothing outside Communications reacts to a rule change.
+   */
+  async reset(
+    actor: Actor,
+    propertyId: string,
+    ruleId: string,
+    input: { readonly version: number },
+    meta: RequestMeta,
+  ): R<NotificationRuleView> {
+    const e = await this.enter(actor, propertyId, ruleId, meta, true);
+    if (!e.ok) return e;
+    const tenantId = e.value.tenantId;
+    return abortable(() =>
+      this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
+        const row = await tx.rules.get(ruleId, { forUpdate: true });
+        if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+        if (row.tenantId === null)
+          return err(appError(AppErrorCodes.INVALID_STATE, 'The platform default has no override to reset'));
+        if (row.version !== input.version) return err(versionConflict());
+        if (!(await tx.rules.softDelete(row.id, input.version))) return err(versionConflict());
+        const fallback = (await tx.rules.listVisible(row.kind)).find((r) => r.tenantId === null) ?? null;
+        await tx.audit.record({
+          entityType: ENTITY,
+          tenantId,
+          propertyId,
+          ...auditBy(actor, meta),
+          action: RESET_AUDIT_ACTION,
+          entityId: row.id,
+          before: auditValue(row),
+          after: { defaultId: fallback?.id ?? null },
+        });
+        if (!fallback) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+        return ok(ruleView(fallback));
+      }),
+    );
   }
 
   async put(
@@ -312,12 +533,13 @@ export class NotificationRuleService {
     return abortable(() =>
       this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
         const row = await tx.rules.get(ruleId, { forUpdate: true });
-        if (!row) return notFoundLogged(this.d.denials, actor, NOTIFICATION_RULE_PERMISSION, e.value.target, meta);
+        if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
         if (row.version !== input.version) return err(versionConflict());
         const audit = { entityType: ENTITY, tenantId, propertyId, ...auditBy(actor, meta) };
         if (row.tenantId === null) {
-          // The property has its own rule already: the default is no longer the one to change (as a template, OQ-348).
-          if ((await tx.rules.listVisible(row.kind)).some((r) => r.tenantId !== null)) return err(versionConflict());
+          // R42 / OQ-400: the property has its own rule already: the default is no longer the one to change; name the override.
+          const own = (await tx.rules.listVisible(row.kind)).find((r) => r.tenantId !== null);
+          if (own) return err(overridden(own.id));
           const saved = await tx.rules.insertOverride({ id: this.d.ids.next(), kind: row.kind, ...value });
           if (!saved) return err(versionConflict());
           await tx.audit.record({

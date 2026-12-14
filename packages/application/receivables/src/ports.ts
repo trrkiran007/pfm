@@ -807,7 +807,7 @@ export interface InvoiceRepository {
    * I7 slice 6 (COM-03, OQ-337): the open invoices (posted or partially paid, not deleted) of the property in scope due on any of
    * these dates, in one read on the open-invoice due-date index (migrations 0134 and 0136), no row lock. Opening invoices included.
    */
-  openDueOn?(dueDates: readonly LocalDate[]): Promise<InvoiceRow[]>;
+  openDueOn(dueDates: readonly LocalDate[]): Promise<InvoiceRow[]>;
 }
 
 /** One append-only ledger row (BR-MNY-03). `businessDate` is the property-local day of the change, given by the writer. */

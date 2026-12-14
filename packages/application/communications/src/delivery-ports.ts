@@ -19,7 +19,7 @@ import type {
   WhatsAppMappingRepository,
 } from './ports';
 import type { CommunicationsOpsSettings, ProviderCallbackRepository } from './callback-ports';
-import type { InvoiceReminderStatusQuery } from './reminder-ports';
+import type { InvoiceReminderStatusQuery, NotificationRuleRepository } from './reminder-ports';
 import type {
   CommunicationsMonitor,
   CommunicationsSettingsTx,
@@ -227,6 +227,8 @@ export interface CommunicationsDeliveryTx extends CommunicationsSettingsTx {
   readonly whatsapp: WhatsAppMappingRepository;
   /** I7 slice 4 (ADR-0018 "Webhooks"): the provider callbacks of the tenant in scope. */
   readonly callbacks: ProviderCallbackRepository;
+  /** I7 slice 6 fix (R43 / OQ-407): the dues reminder rules the property in scope sees, re-checked at send time. */
+  readonly reminderRules: Pick<NotificationRuleRepository, 'listVisible'>;
 }
 
 export interface CommunicationsDeliveryUnitOfWork {
@@ -410,10 +412,10 @@ export interface DeliveryDeps {
   /** OQ-384 (R35): the backfill-wait alert window shared across workers. Absent: per process only (R29 m4). */
   readonly alertWindows?: SharedAlertWindows;
   /**
-   * I7 slice 6 (BR-COM-03): Receivables' `InvoiceReminderStatus.forInvoices`, read at send time for a dues reminder. Absent in
-   * compositions that bind none: a dues reminder then fails closed (`invoice_unavailable`, retried), never sent unchecked.
+   * I7 slice 6 (BR-COM-03): Receivables' `InvoiceReminderStatus.forInvoices`, read at intake (R41) and at send time for a dues
+   * reminder. Required (R44 m3); a dues reminder without an answer fails closed (retried), never sent unchecked.
    */
-  readonly invoiceStatus?: InvoiceReminderStatusQuery;
+  readonly invoiceStatus: InvoiceReminderStatusQuery;
 }
 
 /** The API's view of the in-app centre and the delivery log. */

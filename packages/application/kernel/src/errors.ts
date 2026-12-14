@@ -89,6 +89,8 @@ export const AppErrorCodes = {
   ACTIVE_PROPERTY_REQUIRED: 'ACTIVE_PROPERTY_REQUIRED',
   // I7 slice 4 (COM-07, ADR-0018): a messaging provider callback whose signature does not verify. 401.
   MESSAGING_WEBHOOK_SIGNATURE_INVALID: 'MESSAGING_WEBHOOK_SIGNATURE_INVALID',
+  // I7 slice 6 fix (COM-03, OQ-400, owner ruling R42): a PUT on the platform default once the property has its own rule. 409.
+  NOTIFICATION_RULE_OVERRIDDEN: 'NOTIFICATION_RULE_OVERRIDDEN',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -174,5 +176,7 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   TEMPLATE_DEFAULT_MISSING: 409,
   // I7 slice 4 (ADR-0018 "Webhooks"): a provider callback without a valid signature is unauthenticated (no row is written).
   MESSAGING_WEBHOOK_SIGNATURE_INVALID: 401,
+  // I7 slice 6 fix (R42 / OQ-400): the default is no longer the property's rule; `details` names the override to use instead.
+  NOTIFICATION_RULE_OVERRIDDEN: 409,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

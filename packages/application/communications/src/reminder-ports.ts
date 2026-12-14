@@ -40,21 +40,49 @@ export interface NotificationRuleRepository {
   ): Promise<StoredNotificationRule | null>;
   /** The own rule at `expectedVersion` + 1; null on a stale version (or a rule this tenant may not write). */
   update(id: string, value: NotificationRuleValue, expectedVersion: number): Promise<StoredNotificationRule | null>;
+  /**
+   * R42 / OQ-400: the reset of the property's own rule (soft delete: `deleted_at`, version + 1); false on a stale version or a
+   * rule this tenant may not write. The platform default is never deleted.
+   */
+  softDelete(id: string, expectedVersion: number): Promise<boolean>;
+}
+
+/**
+ * R40 / R43 (migration 0137): what a run row of a local date records: a run (finished once its occurrences are counted), a date
+ * missed (older than yesterday, never sent, alerted once), or a date skipped because the rule or the module was disabled.
+ */
+export type ReminderRunRecordOutcome = 'run' | 'missed' | 'disabled' | 'module_disabled';
+
+export interface ReminderRunState {
+  readonly id: string;
+  readonly localDate: string;
+  readonly outcome: ReminderRunRecordOutcome;
+  /** A run whose occurrences were counted (`occurrences` set); a recorded skip or missed date is finished too. */
+  readonly finished: boolean;
+}
+
+export interface ReminderRunRow {
+  readonly id: string;
+  readonly localDate: string;
+  readonly ruleId: string;
+  readonly ruleVersion: number;
+  readonly openedAt: Date;
 }
 
 export interface ReminderRunRepository {
-  /** Whether the property in scope has a run of this local date. */
-  exists(localDate: string): Promise<boolean>;
-  /** `INSERT ... ON CONFLICT (tenant, property, local date) DO NOTHING`: false for every caller but the first (the guard). */
-  open(run: {
-    readonly id: string;
-    readonly localDate: string;
-    readonly ruleId: string;
-    readonly ruleVersion: number;
-    readonly openedAt: Date;
-  }): Promise<boolean>;
-  /** Records how many occurrences the run wrote (in the run's transaction). */
-  finish(id: string, occurrences: number): Promise<void>;
+  /** The run rows of the property in scope on these local dates. */
+  states(localDates: readonly string[]): Promise<ReminderRunState[]>;
+  /** The latest local date before `localDate` that has a row (any outcome); null when the property never had one. */
+  latestBefore(localDate: string): Promise<string | null>;
+  /**
+   * The guard: the run row of the date (`ON CONFLICT (tenant, property, local date)`), or a recorded skip of that date turned into
+   * a run (the rule or module enabled again). The run's id; null for every caller but the first (another run holds the date).
+   */
+  open(run: ReminderRunRow): Promise<string | null>;
+  /** A missed or skipped date, finished with no occurrence (`ON CONFLICT DO NOTHING`); false when the date has a row already. */
+  record(run: ReminderRunRow & { readonly outcome: Exclude<ReminderRunRecordOutcome, 'run'> }): Promise<boolean>;
+  /** R43 m6: finishes the run with the count of its occurrences (every chunk, resumed or not); the count. */
+  finish(id: string): Promise<number>;
 }
 
 export interface ReminderOccurrenceRepository {
@@ -101,14 +129,12 @@ export interface DuesReminderDuePayload extends Record<string, unknown> {
 
 // ---------------- Published interfaces of other contexts, declared structurally (ADR-0018 m9) ----------------
 
-/** Receivables' `DuesReminderQuery.openInvoicesDueOn` row. */
+/** Receivables' `DuesReminderQuery.openInvoicesDueOn` row (R44 m4: ids and the due date only). */
 export interface OpenInvoiceForReminder {
   readonly invoiceId: string;
-  readonly accountId: string;
   readonly billToMemberId: string | null;
   readonly unitId: string | null;
   readonly dueDate: string;
-  readonly balanceMinor: string;
 }
 
 export interface DuesReminderInvoiceQuery {
@@ -147,6 +173,10 @@ export interface DuesReminderSchedulerDeps {
   readonly properties: TenantPropertiesQuery;
   readonly dues: DuesReminderInvoiceQuery;
   readonly monitor: CommunicationsMonitor;
+  /** R43 / OQ-403: Tenancy's module gate; a property whose communications module is disabled is skipped. */
+  readonly modules: CommunicationsModuleGate;
+  /** R43 m6: occurrences written per transaction (default REMINDER_RUN_CHUNK_SIZE). */
+  readonly chunkSize?: number;
 }
 
 export interface NotificationRuleDeps {

@@ -12,6 +12,7 @@ import {
   isRecipient,
   staffAudiencePermissions,
   staffAudienceSkipReason,
+  duesReminderSendDecision,
   type ChannelDecision,
   type IntakeSkipReason,
   type NoticeData,
@@ -70,6 +71,17 @@ export class NoticeDeferred extends Error {
   constructor(readonly reason: 'preferences_backfill_pending') {
     super(`notice deferred: ${reason}`);
     this.name = 'NoticeDeferred';
+  }
+}
+
+/**
+ * R41 / OQ-406 (BR-COM-03 at intake): Receivables gave no settlement state for a dues reminder's invoice. The intake fails
+ * retryably (fail closed, as dispatch does): nothing is written and the inbox stays open, so the redelivery decides again.
+ */
+export class DuesReminderStatusUnavailable extends Error {
+  constructor() {
+    super('dues reminder: the invoice state is not available');
+    this.name = 'DuesReminderStatusUnavailable';
   }
 }
 
@@ -149,7 +161,11 @@ export class IntakeService {
 
   /**
    * COM-03 / BR-COM-02 (I7 slice 6): a due dues reminder occurrence becomes the `receivables.dues.reminder` notice to the bill-to
-   * member, keyed by its occurrence (and channel, when the rule names some channels only). BR-COM-03 is re-checked at dispatch.
+   * member, keyed by its occurrence (and channel, when the rule names some channels only).
+   *
+   * R41 / OQ-406: BR-COM-03 is checked here first, through Receivables' published `forInvoices` read before our transaction: an
+   * invoice paid or cancelled since the scheduler read it is reminded on no channel, in-app included (the notification records
+   * `invoice_settled`); no answer or a failing read fails the intake retryably (counted). Dispatch re-checks external messages.
    */
   async duesReminderDue(input: {
     readonly eventId: string;
@@ -158,23 +174,44 @@ export class IntakeService {
     readonly payload: DuesReminderDuePayload;
   }): Promise<IntakeOutcome> {
     const p = input.payload;
-    return this.intake(DUES_REMINDER_CONSUMER, {
-      eventId: input.eventId,
-      eventType: CommunicationsEvents.DuesReminderDue,
-      tenantId: input.tenantId,
-      propertyId: input.propertyId,
-      request: {
-        templateKey: DUES_REMINDER_TEMPLATE_KEY,
-        idempotencyKey: p.requestKey,
-        recipient: { kind: 'member', memberId: p.memberId },
-        channel: p.channel,
-        unitId: p.unitId,
-        data: { invoiceId: p.invoiceId, dueDate: p.dueDate },
+    let states: readonly { readonly invoiceId: string; readonly state: string }[];
+    try {
+      states = await this.d.invoiceStatus.forInvoices(input.tenantId, input.propertyId, [p.invoiceId]);
+    } catch (e) {
+      this.d.monitor.count('invoice_status_unavailable', { tenantId: input.tenantId, stage: 'intake' });
+      throw e;
+    }
+    const decision = duesReminderSendDecision(states.find((s) => s.invoiceId === p.invoiceId)?.state ?? null);
+    if (decision.kind === 'unavailable') {
+      this.d.monitor.count('invoice_status_unavailable', { tenantId: input.tenantId, stage: 'intake' });
+      throw new DuesReminderStatusUnavailable();
+    }
+    const preset: IntakeSkipReason | null = decision.kind === 'cancel' ? 'invoice_settled' : null;
+    return this.intake(
+      DUES_REMINDER_CONSUMER,
+      {
+        eventId: input.eventId,
+        eventType: CommunicationsEvents.DuesReminderDue,
+        tenantId: input.tenantId,
+        propertyId: input.propertyId,
+        request: {
+          templateKey: DUES_REMINDER_TEMPLATE_KEY,
+          idempotencyKey: p.requestKey,
+          recipient: { kind: 'member', memberId: p.memberId },
+          channel: p.channel,
+          unitId: p.unitId,
+          data: { invoiceId: p.invoiceId, dueDate: p.dueDate },
+        },
       },
-    });
+      preset,
+    );
   }
 
-  private async intake(consumer: string, input: NoticeRequestInput): Promise<IntakeOutcome> {
+  private async intake(
+    consumer: string,
+    input: NoticeRequestInput,
+    preset: IntakeSkipReason | null = null,
+  ): Promise<IntakeOutcome> {
     const { tenantId, propertyId } = input;
     const req = input.request;
     const entry = catalogueEntry(req.templateKey);
@@ -206,6 +243,9 @@ export class IntakeService {
           ? { kind: 'member', id: recipient.memberId }
           : { kind: 'user', id: recipient.userId },
       ];
+
+    // R41: a reason decided before intake (a settled dues reminder) skips every channel, in-app included.
+    if (preset && !blocked) blocked = preset;
 
     // ---- the facts other contexts own, read before the transaction ----
     const property: PropertyMessagingFacts | null = propertyId
