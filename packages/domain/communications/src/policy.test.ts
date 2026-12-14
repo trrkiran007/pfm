@@ -177,8 +177,11 @@ describe('COM-06 / OQ-330 preference defaults inside the policy', () => {
   });
 });
 
-describe('COM-09 / BR-COM-05 quiet hours (slice 2 stub) and the stored bypass list (OQ-325)', () => {
-  it('COM-09: the quiet-hours step never holds in slice 2, even with a window covering now (slice 8 builds it)', () => {
+describe('COM-09 / BR-COM-05 quiet hours and the stored bypass list (OQ-325)', () => {
+  // A15 (I7 slice 8, the I7.md slice 8 row and OQ-325): the slice 2 stub assertion "never holds" is replaced by the built step.
+  // Flag off (no input) still holds nothing; a window covering now holds the external channels (in-app is never held, OQ-447).
+  it('COM-09: with no quiet-hours input nothing is held; a window covering now holds email and WhatsApp (slice 8)', () => {
+    expect(decideChannels(pass()).every((x) => x.outcome === 'allowed')).toBe(true);
     const d = decideChannels(
       pass({
         quietHours: {
@@ -187,7 +190,11 @@ describe('COM-09 / BR-COM-05 quiet hours (slice 2 stub) and the stored bypass li
         },
       }),
     );
-    expect(d.every((x) => x.outcome === 'allowed')).toBe(true);
+    expect(d.map((x) => [x.channel, x.outcome])).toEqual([
+      ['in_app', 'allowed'],
+      ['email', 'held'],
+      ['whatsapp', 'held'],
+    ]);
   });
 
   it('OQ-325: the bypass list is data: payment confirmations (payment_received) and the OTP; everything else is held', () => {
