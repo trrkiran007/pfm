@@ -57,11 +57,20 @@ export function validateReminderOffsets(values: unknown): Result<number[], Domai
 
 const SEND_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
-/** COM-03: the local send time `HH:mm` (24-hour clock) as minutes after local midnight. */
+/**
+ * R40 / OQ-405: the tenant job ticks every 5 minutes on slots aligned to the epoch, so a property's ticks fall on whole 5-minute
+ * marks of its local clock (every IANA offset in use is a multiple of 15 minutes). A send time off that grid could never be reached.
+ */
+export const REMINDER_SEND_TIME_STEP_MINUTES = 5;
+
+/** COM-03 / R40: the local send time `HH:mm` (24-hour clock, on the 5-minute grid, 00:00..23:55) as minutes after local midnight. */
 export function parseSendTime(text: unknown): Result<number, DomainError> {
   const m = typeof text === 'string' ? SEND_TIME_RE.exec(text) : null;
   if (!m) return err(invalid('sendTime', 'must be HH:mm on the 24-hour clock'));
-  return ok(Number(m[1]) * 60 + Number(m[2]));
+  const minutes = Number(m[1]) * 60 + Number(m[2]);
+  if (minutes % REMINDER_SEND_TIME_STEP_MINUTES !== 0)
+    return err(invalid('sendTime', 'must be on a 5-minute step, from 00:00 to 23:55'));
+  return ok(minutes);
 }
 
 /** Minutes after local midnight as `HH:mm`. */
@@ -144,6 +153,54 @@ export function reminderRunDue(
   return { due: local.minutes >= sendTimeMinutes, localDate: local.date };
 }
 
+/**
+ * R40 / OQ-405: the dates a tick may run for a property: today once its local send time is reached, and yesterday (run by the
+ * scheduler only when yesterday never ran: a catch-up after a late tick or an outage). An invalid IANA timezone is an error result
+ * (OQ-409: the property is counted and skipped, never failing the tenant's tick).
+ */
+export function reminderRunWindow(
+  now: Date,
+  timeZone: string,
+  sendTimeMinutes: number,
+): Result<{ readonly today: string; readonly yesterday: string; readonly todayDue: boolean }, DomainError> {
+  let local: { readonly date: string; readonly minutes: number };
+  try {
+    local = localClockIn(now, timeZone);
+  } catch {
+    return err(invalid('timezone', 'must be an IANA timezone'));
+  }
+  return ok({
+    today: local.date,
+    yesterday: addDays(parseLocalDate(local.date), -1),
+    todayDue: local.minutes >= sendTimeMinutes,
+  });
+}
+
+/** R40 / OQ-405: how far back before yesterday a date that never ran is still reported as missed. */
+export const REMINDER_MISSED_LOOKBACK_DAYS = 30;
+
+/**
+ * R40 / OQ-405: the local dates after the property's last run date and before yesterday (ascending, the most recent
+ * `lookbackDays` of them): their reminders are never sent late; each is recorded and alerted once. A property that never ran misses
+ * nothing.
+ */
+export function missedReminderDates(
+  lastRunDate: string | null,
+  yesterday: string,
+  lookbackDays: number = REMINDER_MISSED_LOOKBACK_DAYS,
+): string[] {
+  if (lastRunDate === null) return [];
+  const last = parseLocalDate(lastRunDate);
+  const end = parseLocalDate(yesterday);
+  const out: string[] = [];
+  for (let back = 1; back <= lookbackDays; back += 1) {
+    const d = addDays(end, -back);
+    if (d <= last) break;
+    out.push(d);
+  }
+  return out.reverse();
+}
+
 const KEY_PREFIX = 'dues-reminder';
 const OCCURRENCE_KEY_RE = /^dues-reminder:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:-?\d{1,3}$/;
 
@@ -164,6 +221,31 @@ export const isReminderOccurrenceKey = (value: unknown): value is string =>
 /** BR-COM-02: the request of one channel of an occurrence (one message per invoice, offset and channel). */
 export function reminderRequestKey(occurrenceKey: string, channel: ChannelKind): string {
   return `${occurrenceKey}:${channel}`;
+}
+
+const SOURCE_KEY_RE =
+  /^dues-reminder:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(-?\d{1,3})(?::(in_app|email|whatsapp))?$/;
+
+/** R43 / OQ-407: the invoice, offset and channel (null: every channel) a dues reminder's source key names; null for anything else. */
+export function parseReminderSourceKey(
+  key: unknown,
+): { readonly invoiceId: string; readonly offsetDays: number; readonly channel: ChannelKind | null } | null {
+  const m = typeof key === 'string' ? SOURCE_KEY_RE.exec(key) : null;
+  if (!m) return null;
+  return { invoiceId: m[1]!, offsetDays: Number(m[2]), channel: (m[3] as ChannelKind | undefined) ?? null };
+}
+
+/**
+ * R43 / OQ-407: the rule re-check of a queued or held dues reminder at send time. The property's effective rule still enabled and
+ * still naming the reminder's offset sends; a disabled rule, an offset no longer in it, no rule or no offset cancels the message
+ * (`rule_disabled`, one reason for all of them). In-app items already written stay.
+ */
+export function duesReminderRuleDecision(
+  rule: { readonly enabled: boolean; readonly offsetsDays: readonly number[] } | null,
+  offsetDays: number | null,
+): { readonly kind: 'send' } | { readonly kind: 'cancel'; readonly reason: 'rule_disabled' } {
+  if (rule && rule.enabled && offsetDays !== null && rule.offsetsDays.includes(offsetDays)) return { kind: 'send' };
+  return { kind: 'cancel', reason: 'rule_disabled' };
 }
 
 export type DuesReminderSendDecision =

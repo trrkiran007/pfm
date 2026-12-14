@@ -113,11 +113,19 @@ export const IntakeSkipReasons = [
   'unknown_permission',
   'no_recipients',
   'property_archived',
+  // I7 slice 6 fix (BR-COM-03, OQ-406, owner ruling R41): a dues reminder of an invoice settled before intake. Appended.
+  'invoice_settled',
 ] as const;
 export type IntakeSkipReason = (typeof IntakeSkipReasons)[number];
 
 /** Why a queued message was cancelled at send time (OQ-335). */
-export const MessageCancelReasons = ['opted_out', 'property_archived', 'invoice_settled'] as const;
+export const MessageCancelReasons = [
+  'opted_out',
+  'property_archived',
+  'invoice_settled',
+  // I7 slice 6 fix (COM-03, OQ-407, owner ruling R43): the dues reminder rule disabled, or the offset dropped. Appended.
+  'rule_disabled',
+] as const;
 export type MessageCancelReason = (typeof MessageCancelReasons)[number];
 
 export interface CandidateChannels {

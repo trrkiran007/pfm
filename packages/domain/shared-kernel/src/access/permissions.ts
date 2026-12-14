@@ -37,6 +37,8 @@ export const Resources = [
   'notification_template',
   // I7 slice 3 fix (COM-07, OQ-368, owner ruling R24 2026-12-12): the delivery log (messages and their events). Appended.
   'notification_message',
+  // I7 slice 6 fix (COM-03, OQ-408, owner ruling R43 2026-12-14): the dues reminder schedule, no longer borrowing invoice:update.
+  'notification_rule',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
@@ -258,6 +260,15 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     ACCOUNTANT: 'R',
     FRONT_DESK: 'R',
     AUDITOR: 'R',
+    CONSUMER: '',
+  },
+  // I7 slice 6 fix (COM-03, OQ-408, owner ruling R43): exactly the roles that held invoice:update unrestricted. Appended.
+  notification_rule: {
+    TENANT_ADMIN: 'RU',
+    PROPERTY_MANAGER: 'RU',
+    ACCOUNTANT: 'RU',
+    FRONT_DESK: '',
+    AUDITOR: '',
     CONSUMER: '',
   },
 };
