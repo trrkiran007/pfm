@@ -19,6 +19,7 @@ import {
   InAppCentreService,
   IntakeService,
   PLAN_LIMIT_NOTICE_CONSUMER,
+  ANNOUNCEMENT_AUTO_CANCELLED_CONSUMER,
   UsageAlertCheck,
   previousUsageMonth,
   type CommunicationsDeliveryTx,
@@ -776,6 +777,38 @@ describe('ADR-0018 intake (BR-COM-01, BR-COM-02)', () => {
       data: { usageMonth: '2026-12', limitCount: 100, totalCount: 100 },
     });
     expect(w.inbox.has(`${TENANT}|${PLAN_LIMIT_NOTICE_CONSUMER}|${ID(90)}`)).toBe(true);
+  });
+  it('R47 / OQ-434: a system cancel of a scheduled announcement becomes the auto_cancelled notice to its author, in-app only, once', async () => {
+    w.channelSettings = ['in_app', 'email', 'whatsapp'];
+    w.users.set(STAFF_A, { email: 'staff-a@example.test', mobile: '+919999900002' });
+    const intake = new IntakeService(deps());
+    const input = {
+      eventId: ID(91),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      payload: { announcementId: ID(92), cancelReason: 'audience_empty' as const, authorUserId: STAFF_A },
+    };
+    expect(await intake.announcementAutoCancelled(input)).toMatchObject({ notifications: 1, messages: 0, inApp: 1 });
+    expect(await intake.announcementAutoCancelled(input)).toMatchObject({ duplicate: true });
+    expect(w.notifications[0]).toMatchObject({
+      templateKey: 'communications.announcement.auto_cancelled',
+      propertyId: PROPERTY,
+      recipientKey: `user:${STAFF_A}`,
+      data: { announcementId: ID(92), cancelReason: 'audience_empty' },
+    });
+    expect(w.messages).toEqual([]);
+    expect(w.inbox.has(`${TENANT}|${ANNOUNCEMENT_AUTO_CANCELLED_CONSUMER}|${ID(91)}`)).toBe(true);
+  });
+
+  it("R47: with no author, the property's announcement editors (announcement:update) are told", async () => {
+    w.staffHolders = [STAFF_B];
+    await new IntakeService(deps()).announcementAutoCancelled({
+      eventId: ID(93),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      payload: { announcementId: ID(92), cancelReason: 'too_late', authorUserId: null },
+    });
+    expect(w.notifications.map((n) => n.recipientKey)).toEqual([`user:${STAFF_B}`]);
   });
 });
 

@@ -6,9 +6,15 @@ import {
   ANNOUNCEMENT_CHUNK_SIZE,
   ANNOUNCEMENT_FANOUT_CONSUMER,
   ANNOUNCEMENT_SEND_RESUME_AFTER_MINUTES,
+  AnnouncementAttachmentPurge,
   AnnouncementFanOut,
   AnnouncementScheduler,
   AnnouncementService,
+  StoredAudienceUnreadable,
+  announcementAttachmentKey,
+  announcementPendingAttachmentKey,
+  resolveAudienceDetail,
+  type AnnouncementSchedulerDeps,
   CommunicationsEvents,
   MyAnnouncementService,
   NoticeDeferred,
@@ -74,13 +80,29 @@ interface Occupancy {
   memberId: string;
   type: string;
   active: boolean;
+  /** R48: the unit's primary member (the bill-to of a unit account); absent means primary. */
+  primary?: boolean;
+}
+/** R48: a billable account is a unit's or a member's (exactly one). */
+interface Account {
+  id: string;
+  tenantId: string;
+  propertyId: string;
+  unitId: string | null;
+  memberId: string | null;
 }
 interface Invoice {
   tenantId: string;
   propertyId: string;
-  billToMemberId: string | null;
+  accountId: string;
   dueDate: string;
   status: string;
+}
+interface Mapping {
+  templateKey: string;
+  providerTemplateName: string;
+  variables: string[];
+  approvalStatus: 'pending' | 'approved' | 'rejected';
 }
 interface Recipient {
   tenantId: string;
@@ -118,8 +140,15 @@ interface World {
   members: Member[];
   units: Unit[];
   occupancies: Occupancy[];
+  accounts: Account[];
   invoices: Invoice[];
   defaulterReads: { today: string; minDaysOverdue: number }[];
+  occupantReads: number[];
+  mappings: Mapping[];
+  unreadable: Set<string>;
+  copies: { from: string; to: string }[];
+  deleted: string[];
+  quotaAt: Date[];
   propertyStatus: string;
   timezone: string;
   moduleOn: boolean;
@@ -161,6 +190,8 @@ function txOf(scope: CommunicationsScope): CommunicationsAnnouncementTx {
           cancelledAt: null,
           recipientsResolvedAt: null,
           recipientCount: null,
+          cancelReason: null,
+          resumeCount: 0,
           createdBy: scope.userId ?? null,
           createdAt: w.now,
           updatedAt: w.now,
@@ -169,7 +200,10 @@ function txOf(scope: CommunicationsScope): CommunicationsAnnouncementTx {
         w.announcements.push(a);
         return a;
       },
-      get: async (id) => ann().find((a) => a.id === id) ?? null,
+      get: async (id) => {
+        if (w.unreadable.has(id) && ann().some((a) => a.id === id)) throw new StoredAudienceUnreadable(id);
+        return ann().find((a) => a.id === id) ?? null;
+      },
       getMany: async (ids) => ann().filter((a) => ids.includes(a.id)),
       page: async (filter, request) => {
         const all = ann()
@@ -179,10 +213,16 @@ function txOf(scope: CommunicationsScope): CommunicationsAnnouncementTx {
         const items = all.slice(start, start + request.limit);
         return { items, nextCursor: start + request.limit < all.length ? (items.at(-1)?.id ?? null) : null };
       },
-      updateContent: async (id, content, expectedVersion) => {
+      updateContent: async (id, content, expectedVersion, scheduledAt) => {
         const a = ann().find((x) => x.id === id);
-        if (!a || a.version !== expectedVersion || a.status !== 'draft') return null;
-        return replace({ ...a, ...content, version: a.version + 1, updatedAt: w.now });
+        if (!a || a.version !== expectedVersion || (a.status !== 'draft' && a.status !== 'scheduled')) return null;
+        return replace({
+          ...a,
+          ...content,
+          ...(scheduledAt && a.status === 'scheduled' ? { scheduledAt } : {}),
+          version: a.version + 1,
+          updatedAt: w.now,
+        });
       },
       transition: async (id, move, fields, expectedVersion) => {
         const a = ann().find((x) => x.id === id);
@@ -200,12 +240,37 @@ function txOf(scope: CommunicationsScope): CommunicationsAnnouncementTx {
       },
       dueScheduled: async (now, limit) =>
         ann()
-          .filter((a) => a.status === 'scheduled' && a.scheduledAt && a.scheduledAt.getTime() <= now.getTime())
-          .slice(0, limit),
-      staleSending: async (before, limit) =>
+          .filter(
+            (a) =>
+              a.status === 'scheduled' &&
+              a.scheduledAt &&
+              a.scheduledAt.getTime() <= now.getTime() &&
+              a.resumeCount <= 5,
+          )
+          .slice(0, limit)
+          .map((a) => ({ id: a.id, scheduledAt: a.scheduledAt!, version: a.version })),
+      staleSending: async (before, limit, maxResumes) =>
         ann()
-          .filter((a) => a.status === 'sending' && a.updatedAt.getTime() < before.getTime())
-          .slice(0, limit),
+          .filter(
+            (a) =>
+              a.status === 'sending' &&
+              a.updatedAt.getTime() < before.getTime() &&
+              (maxResumes === undefined || a.resumeCount <= maxResumes),
+          )
+          .slice(0, limit)
+          .map((a) => ({ id: a.id, tenantId, propertyId: a.propertyId, resumeCount: a.resumeCount })),
+      recordResume: async (id) => {
+        const a = ann().find((x) => x.id === id);
+        if (a) replace({ ...a, resumeCount: a.resumeCount + 1, updatedAt: w.now });
+      },
+      stopResuming: async (id, cap) => {
+        const a = w.announcements.find((x) => x.id === id && x.tenantId === tenantId);
+        if (a) w.announcements = w.announcements.map((x) => (x === a ? { ...x, resumeCount: cap + 1 } : x));
+      },
+      bumpVersion: async (id) => {
+        const a = ann().find((x) => x.id === id);
+        if (a) replace({ ...a, version: a.version + 1, updatedAt: w.now });
+      },
       titles: async (ids) =>
         new Map(
           ann()
@@ -215,7 +280,14 @@ function txOf(scope: CommunicationsScope): CommunicationsAnnouncementTx {
     },
     announcementAttachments: {
       insert: async (row) =>
-        void w.attachments.push({ ...row, tenantId, propertyId: propertyId!, confirmedAt: null, createdAt: w.now }),
+        void w.attachments.push({
+          ...row,
+          tenantId,
+          propertyId: propertyId!,
+          confirmedAt: null,
+          expiredAt: null,
+          createdAt: w.now,
+        }),
       get: async (id, announcementId) =>
         w.attachments.find((x) => inScope(x) && x.id === id && x.announcementId === announcementId) ?? null,
       confirmedOf: async (ids) => {
@@ -226,8 +298,21 @@ function txOf(scope: CommunicationsScope): CommunicationsAnnouncementTx {
       },
       confirm: async (id, at) => {
         const x = w.attachments.find((a) => inScope(a) && a.id === id);
-        if (!x || x.confirmedAt) return false;
+        if (!x || x.confirmedAt || x.expiredAt) return false;
         w.attachments = w.attachments.map((a) => (a === x ? { ...a, confirmedAt: at } : a));
+        return true;
+      },
+      pendingCount: async (announcementId) =>
+        w.attachments.filter((a) => inScope(a) && a.announcementId === announcementId && !a.confirmedAt && !a.expiredAt)
+          .length,
+      expiredPending: async (before, limit) =>
+        w.attachments
+          .filter((a) => inScope(a) && !a.confirmedAt && !a.expiredAt && a.createdAt.getTime() < before.getTime())
+          .slice(0, limit),
+      expire: async (id, at) => {
+        const x = w.attachments.find((a) => inScope(a) && a.id === id);
+        if (!x || x.confirmedAt || x.expiredAt) return false;
+        w.attachments = w.attachments.map((a) => (a === x ? { ...a, expiredAt: at } : a));
         return true;
       },
     },
@@ -336,6 +421,7 @@ function txOf(scope: CommunicationsScope): CommunicationsAnnouncementTx {
         return c ? { id: ID(77), enabledChannels: c, version: 1, updatedAt: w.now } : null;
       },
     },
+    whatsappMappings: { list: async () => w.mappings.map((m) => ({ ...m })) as never },
     inbox: {
       seen: async (consumer, eventId) => w.inbox.has(`${consumer}|${eventId}`),
       record: async (consumer, eventId) => void w.inbox.add(`${consumer}|${eventId}`),
@@ -441,8 +527,9 @@ const audienceDirectory = {
         .map((m) => m.id);
     },
   },
+  // R48: Receivables answers the overdue accounts (ids and their party); Residency the primary member of a unit account.
   defaulters: {
-    defaulterMemberIds: async (input: {
+    defaulterAccounts: async (input: {
       tenantId: string;
       propertyId: string;
       today: string;
@@ -450,24 +537,44 @@ const audienceDirectory = {
       after: string | null;
       limit: number;
     }) => {
-      published('defaulterMemberIds');
+      published('defaulterAccounts');
       w.defaulterReads.push({ today: input.today, minDaysOverdue: input.minDaysOverdue });
       const d = new Date(`${input.today}T00:00:00Z`);
       d.setUTCDate(d.getUTCDate() - input.minDaysOverdue);
       const cutoff = d.toISOString().slice(0, 10);
-      const ids = w.invoices
+      const overdue = new Set(
+        w.invoices
+          .filter(
+            (i) =>
+              i.tenantId === input.tenantId &&
+              i.propertyId === input.propertyId &&
+              ['posted', 'partially_paid'].includes(i.status) &&
+              i.dueDate <= cutoff,
+          )
+          .map((i) => i.accountId),
+      );
+      const all = w.accounts
+        .filter((a) => overdue.has(a.id))
+        .sort((a, b) => (a.id < b.id ? -1 : 1))
+        .filter((a) => input.after === null || a.id > input.after);
+      const items = all.slice(0, input.limit).map((a) => ({ accountId: a.id, unitId: a.unitId, memberId: a.memberId }));
+      return { items, next: all.length > items.length ? (items.at(-1)?.accountId ?? null) : null };
+    },
+  },
+  occupants: {
+    getPrimaryOccupants: async (tenantId: string, propertyId: string, unitIds: readonly string[]) => {
+      published('getPrimaryOccupants');
+      w.occupantReads.push(unitIds.length);
+      return w.occupancies
         .filter(
-          (i) =>
-            i.tenantId === input.tenantId &&
-            i.propertyId === input.propertyId &&
-            ['posted', 'partially_paid'].includes(i.status) &&
-            i.dueDate <= cutoff &&
-            i.billToMemberId,
+          (o) =>
+            o.tenantId === tenantId &&
+            o.propertyId === propertyId &&
+            unitIds.includes(o.unitId) &&
+            o.active &&
+            o.primary !== false,
         )
-        .map((i) => i.billToMemberId as string);
-      const all = [...new Set(ids)].sort().filter((id) => input.after === null || id > input.after);
-      const items = all.slice(0, input.limit);
-      return { items, next: all.length > items.length ? (items.at(-1) ?? null) : null };
+        .map((o) => ({ unitId: o.unitId, memberId: o.memberId }));
     },
   },
 };
@@ -507,7 +614,12 @@ function serviceDeps(): AnnouncementServiceDeps {
       monthlyNotificationLimit: async () => null,
     },
     directory,
-    quota: { isAnnouncementQuotaExhausted: async () => w.quotaExhausted },
+    quota: {
+      isAnnouncementQuotaExhausted: async (_t: string, at: Date) => {
+        w.quotaAt.push(at);
+        return w.quotaExhausted;
+      },
+    },
     audience: audienceDirectory,
     storage: {
       presignUpload: async (input) => ({
@@ -521,6 +633,16 @@ function serviceDeps(): AnnouncementServiceDeps {
       },
       readPrefix: async (key) => w.stored.get(key)?.prefix ?? null,
       presignDownload: async (key) => `https://downloads.invalid/${key}`,
+      copyObject: async (from, to) => {
+        w.copies.push({ from, to });
+        const o = w.stored.get(from);
+        if (!o) throw new Error('NoSuchKey');
+        w.stored.set(to, { ...o });
+      },
+      deleteObject: async (key) => {
+        w.deleted.push(key);
+        w.stored.delete(key);
+      },
     },
     memberOfUser: {
       memberIdForUser: async ({ userId, propertyId }) =>
@@ -544,6 +666,26 @@ function fanOutDeps(over: Partial<AnnouncementFanOutDeps> = {}): AnnouncementFan
       schedule: async (t: string) => void w.backfillScheduled.push(t),
     },
     monitor: { count: (m: string) => void w.monitor.push(m), alert: (m: string) => void w.monitor.push(`alert:${m}`) },
+    ...over,
+  };
+}
+
+function schedulerDeps(over: Partial<AnnouncementSchedulerDeps> = {}): AnnouncementSchedulerDeps {
+  const s = serviceDeps();
+  return {
+    uow,
+    clock: s.clock,
+    properties: {
+      properties: async (tenantId: string) =>
+        tenantId === TENANT ? [{ id: PROPERTY, status: w.propertyStatus, timezone: w.timezone }] : [],
+    },
+    modules: { isEnabled: async () => w.moduleOn },
+    monitor: {
+      count: (m: string) => void w.monitor.push(m),
+      alert: (m: string) => void w.monitor.push(`alert:${m}`),
+    },
+    quota: s.quota,
+    audience: audienceDirectory,
     ...over,
   };
 }
@@ -629,8 +771,29 @@ beforeEach(() => {
       { tenantId: TENANT, propertyId: PROPERTY, unitId: UNIT(4), memberId: MEMBER(4), type: 'lessee', active: true },
       { tenantId: TENANT, propertyId: PROPERTY, unitId: UNIT(5), memberId: MEMBER(5), type: 'family', active: false },
     ],
+    accounts: [],
     invoices: [],
     defaulterReads: [],
+    occupantReads: [],
+    // R46: the harness's WhatsApp is ready (the linked v2 mapping approved) unless a test says otherwise.
+    mappings: [
+      {
+        templateKey: 'communications.announcement',
+        providerTemplateName: 'ps_communications_announcement',
+        variables: ['property.name', 'announcement.title'],
+        approvalStatus: 'approved',
+      },
+      {
+        templateKey: 'communications.announcement',
+        providerTemplateName: 'ps_communications_announcement_v2',
+        variables: ['property.name', 'announcement.title', 'announcement.link'],
+        approvalStatus: 'approved',
+      },
+    ],
+    unreadable: new Set(),
+    copies: [],
+    deleted: [],
+    quotaAt: [],
     propertyStatus: 'active',
     timezone: 'Asia/Kolkata',
     moduleOn: true,
@@ -699,9 +862,11 @@ describe('OQ-338 / BR-ACC-01 announcement permissions', () => {
     const a = await draft();
     const s = new AnnouncementService(serviceDeps());
     for (const role of ['ACCOUNTANT', 'FRONT_DESK'] as const) {
-      const u = await s.update(actor(role), PROPERTY, a.id, { version: a.version, title: 'Changed' }, meta);
+      // A15 (R49, OQ-423): another user than the author (an author holding announcement:create edits their own draft).
+      const other = actor(role, { userId: ID(15) });
+      const u = await s.update(other, PROPERTY, a.id, { version: a.version, title: 'Changed' }, meta);
       expect(u.ok || u.error).toMatchObject({ code: 'FORBIDDEN', details: [{ permission: 'announcement:update' }] });
-      const c = await s.cancel(actor(role), PROPERTY, a.id, { version: a.version }, meta);
+      const c = await s.cancel(other, PROPERTY, a.id, { version: a.version }, meta);
       expect(c.ok || c.error).toMatchObject({ code: 'FORBIDDEN', details: [{ permission: 'announcement:delete' }] });
     }
     const sent = await s.send(
@@ -841,16 +1006,18 @@ describe('COM-04 / OQ-327 audience resolution (published queries, between transa
   });
 
   it('OQ-327: defaulters on the property-local day: at the boundary of the minimum days', async () => {
+    // A15 (R48): the defaulters are overdue accounts; these three are member accounts (their member is the bill-to).
+    w.accounts = [1, 2, 3].map((n) => ({
+      id: ID(600 + n),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      unitId: null,
+      memberId: MEMBER(n),
+    }));
     w.invoices = [
-      { tenantId: TENANT, propertyId: PROPERTY, billToMemberId: MEMBER(1), dueDate: '2026-12-04', status: 'posted' },
-      {
-        tenantId: TENANT,
-        propertyId: PROPERTY,
-        billToMemberId: MEMBER(2),
-        dueDate: '2026-12-05',
-        status: 'partially_paid',
-      },
-      { tenantId: TENANT, propertyId: PROPERTY, billToMemberId: MEMBER(3), dueDate: '2026-11-01', status: 'paid' },
+      { tenantId: TENANT, propertyId: PROPERTY, accountId: ID(601), dueDate: '2026-12-04', status: 'posted' },
+      { tenantId: TENANT, propertyId: PROPERTY, accountId: ID(602), dueDate: '2026-12-05', status: 'partially_paid' },
+      { tenantId: TENANT, propertyId: PROPERTY, accountId: ID(603), dueDate: '2026-11-01', status: 'paid' },
     ];
     expect(await resolve({ kind: 'defaulters', minDaysOverdue: 10 })).toEqual([MEMBER(1)]);
     expect(await resolve({ kind: 'defaulters', minDaysOverdue: 9 })).toEqual([MEMBER(1), MEMBER(2)]);
@@ -1005,7 +1172,8 @@ describe('OQ-326 / API-07 attachments', () => {
     const r = await upload(a.id);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.value.key).toBe(`announcements/${TENANT}/${PROPERTY}/${a.id}/${r.value.attachmentId}`);
+    // A15 (R50 M1, OQ-422): the upload goes to the pending key; the final key is written only by the confirm's copy.
+    expect(r.value.key).toBe(`announcements-pending/${TENANT}/${PROPERTY}/${a.id}/${r.value.attachmentId}`);
     expect(r.value).toMatchObject({ maxBytes: 2048, url: expect.stringContaining(r.value.key) });
     expect(w.audit.at(-1)).toMatchObject({ action: 'communications.announcement.attachment_requested' });
   });
@@ -1030,8 +1198,10 @@ describe('OQ-326 / API-07 attachments', () => {
     const again = await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
     expect(again.ok).toBe(true);
     const read = await s.get(admin, PROPERTY, a.id, meta);
+    // A15 (R50 M1): downloads sign the final key, never the pending one.
+    const finalKey = announcementAttachmentKey(TENANT, PROPERTY, a.id, u.value.attachmentId);
     expect(read.ok && read.value.attachments).toEqual([
-      expect.objectContaining({ id: u.value.attachmentId, downloadUrl: `https://downloads.invalid/${u.value.key}` }),
+      expect.objectContaining({ id: u.value.attachmentId, downloadUrl: `https://downloads.invalid/${finalKey}` }),
     ]);
   });
 
@@ -1149,20 +1319,7 @@ describe('COM-04 / BR-COM-02 / BR-COM-05 the fan-out', () => {
 });
 
 describe('COM-04 the scheduled send on the simulated clock (tenant job)', () => {
-  const scheduler = () =>
-    new AnnouncementScheduler({
-      uow,
-      clock: { now: () => w.now },
-      properties: {
-        properties: async (tenantId: string) =>
-          tenantId === TENANT ? [{ id: PROPERTY, status: w.propertyStatus, timezone: 'Asia/Kolkata' }] : [],
-      },
-      modules: { isEnabled: async () => w.moduleOn },
-      monitor: {
-        count: (m: string) => void w.monitor.push(m),
-        alert: (m: string) => void w.monitor.push(`alert:${m}`),
-      },
-    });
+  const scheduler = () => new AnnouncementScheduler(schedulerDeps());
 
   async function scheduled(at: Date) {
     const a = await draft();
@@ -1196,7 +1353,8 @@ describe('COM-04 the scheduled send on the simulated clock (tenant job)', () => 
   it('COM-04: a past-due one (the worker was down) is caught up at the next tick', async () => {
     const at = new Date(NOW.getTime() + 10 * 60_000);
     const a = await scheduled(at);
-    w.now = new Date(at.getTime() + 2 * 86_400_000);
+    // A15 (R47, OQ-435): caught up within 24 hours of its time (2 days late is now cancelled too_late, tested below).
+    w.now = new Date(at.getTime() + 23 * 3_600_000);
     expect(await scheduler().runTenant(TENANT)).toMatchObject({ fired: 1 });
     expect(w.outbox.at(-1)).toMatchObject({ aggregateId: a.id });
   });
@@ -1267,8 +1425,10 @@ describe('BR-ACC-01 / COM-04 /me/announcements', () => {
     await sendNow(a.id, 1);
     await runFanOut(a.id);
     const got = await new MyAnnouncementService(serviceDeps()).get(resident, a.id, meta);
+    // A15 (R50 M1): the final key.
+    const finalKey = announcementAttachmentKey(TENANT, PROPERTY, a.id, u.value.attachmentId);
     expect(got.ok && got.value.attachments).toEqual([
-      expect.objectContaining({ fileName: 'map.png', downloadUrl: `https://downloads.invalid/${u.value.key}` }),
+      expect.objectContaining({ fileName: 'map.png', downloadUrl: `https://downloads.invalid/${finalKey}` }),
     ]);
   });
 
@@ -1314,3 +1474,987 @@ describe('COM-04 the notice renders the announcement title and link (dispatch fa
 
 /** Type witness: the statuses this file moves through. */
 export const MOVED: readonly AnnouncementStatus[] = ['draft', 'scheduled', 'sending', 'sent', 'cancelled'];
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Contract-test proposals (I7 slice 7, CT). Target: packages/application/communications/src/announcements.test.ts (append).
+// Kills the application survivors listed in mutants.md.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT COM-04 / BR-ACC-01 AnnouncementService additions', () => {
+  it('BR-ACC-01: a property facts answer for another property than the one asked is 404 (logged), never served', async () => {
+    const s = new AnnouncementService({
+      ...serviceDeps(),
+      properties: { facts: async (t: string) => facts(t, [OTHER_PROPERTY]) },
+    });
+    const r = await s.create(admin, PROPERTY, draftInput(), meta);
+    expect(r.ok || r.error.code).toBe('NOT_FOUND');
+    expect(w.announcements).toEqual([]);
+    expect(w.denials.length).toBeGreaterThan(0);
+  });
+
+  const ctUpload = (id: string) =>
+    new AnnouncementService(serviceDeps()).requestAttachmentUpload(
+      admin,
+      PROPERTY,
+      id,
+      { contentType: 'image/png', sizeBytes: 2048, fileName: 'map.png' },
+      meta,
+    );
+
+  // Adapted (R50 M1, OQ-422): at most 3 requests wait for their confirm, so the fourth is requested once two are confirmed.
+  it('OQ-326: four files requested, the fourth while one still waits: the fourth confirm is refused (at most 3 confirmed)', async () => {
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const ups = [];
+    const request = async () => {
+      const u = await ctUpload(a.id);
+      if (!u.ok) throw new Error('upload');
+      w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+      ups.push(u.value);
+    };
+    for (let i = 0; i < 3; i += 1) await request();
+    for (const u of ups.slice(0, 2))
+      expect((await s.confirmAttachment(admin, PROPERTY, a.id, u.attachmentId, meta)).ok).toBe(true);
+    await request();
+    expect((await s.confirmAttachment(admin, PROPERTY, a.id, ups[2]!.attachmentId, meta)).ok).toBe(true);
+    const fourth = await s.confirmAttachment(admin, PROPERTY, a.id, ups[3]!.attachmentId, meta);
+    expect(fourth.ok || fourth.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'attachments' }] });
+    expect(w.attachments.filter((x) => x.confirmedAt).length).toBe(3);
+  });
+
+  it('OQ-326: confirming an already confirmed file again after the send is the same answer (idempotent), not INVALID_STATE', async () => {
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const u = await ctUpload(a.id);
+    if (!u.ok) throw new Error('upload');
+    w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    const first = await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
+    expect(first.ok).toBe(true);
+    await sendNow(a.id, 1, 'ct-send-conf-01');
+    const again = await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
+    expect(again.ok && again.value).toEqual(first.ok && first.value);
+  });
+
+  it('OQ-326: a send that lands between the object check and the row lock wins: the file is not confirmed (INVALID_STATE)', async () => {
+    const a = await draft();
+    const u = await ctUpload(a.id);
+    if (!u.ok) throw new Error('upload');
+    w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    const deps = serviceDeps();
+    const racing = new AnnouncementService({
+      ...deps,
+      storage: {
+        ...deps.storage,
+        readPrefix: async (key: string, n: number) => {
+          await sendNow(a.id, 1, 'ct-send-race-01');
+          return deps.storage.readPrefix(key, n);
+        },
+      },
+    });
+    const r = await racing.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
+    expect(r.ok || r.error.code).toBe('INVALID_STATE');
+    expect(w.attachments.find((x) => x.id === u.value.attachmentId)?.confirmedAt).toBeNull();
+  });
+
+  it('COM-04: a structure node or unit type with no unit resolves to nobody, never the whole property', async () => {
+    const resolveCt = (spec: AudienceSpec) =>
+      resolveAudience({ audience: audienceDirectory }, TENANT, { id: PROPERTY, timezone: 'Asia/Kolkata' }, spec, NOW);
+    const UNKNOWN = ID(7777);
+    expect(await resolveCt({ kind: 'structure_nodes', structureNodeIds: [UNKNOWN] })).toEqual([]);
+    expect(await resolveCt({ kind: 'unit_types', unitTypeIds: [UNKNOWN] })).toEqual([]);
+  });
+
+  it('OQ-326: the signed upload is bounded by the declared size, not the 5 MB maximum', async () => {
+    const seen: number[] = [];
+    const deps = serviceDeps();
+    const s = new AnnouncementService({
+      ...deps,
+      storage: {
+        ...deps.storage,
+        presignUpload: async (input: Parameters<typeof deps.storage.presignUpload>[0]) => {
+          seen.push(input.maxBytes);
+          return deps.storage.presignUpload(input);
+        },
+      },
+    });
+    const a = await draft();
+    const u = await s.requestAttachmentUpload(
+      admin,
+      PROPERTY,
+      a.id,
+      { contentType: 'image/png', sizeBytes: 2048, fileName: 'map.png' },
+      meta,
+    );
+    expect(u.ok).toBe(true);
+    expect(seen).toEqual([2048]);
+  });
+
+  // resolveAudience over published queries that answer unsorted, duplicated or paged ids (the use case owns the final shape).
+  const ctId = (n: number) => `0196f3e4-5555-7aaa-8bbb-${String(n).padStart(12, '0')}`;
+  function ctAudience(opts: { defaulters?: string[]; archived?: Set<string>; members?: string[] } = {}) {
+    const todays: string[] = [];
+    const activeCalls: number[] = [];
+    const deps = {
+      audience: {
+        units: { getUnitFacts: async () => [] },
+        members: {
+          audienceMemberIds: async () => ({ items: opts.members ?? [], next: null }),
+          activeMemberIds: async (input: { memberIds: readonly string[] }) => {
+            activeCalls.push(input.memberIds.length);
+            return input.memberIds.filter((id) => !opts.archived?.has(id));
+          },
+        },
+        // Adapted (R48): the defaulters are member accounts whose member is the bill-to (account id = member id here).
+        defaulters: {
+          defaulterAccounts: async (input: { today: string; after: string | null; limit: number }) => {
+            todays.push(input.today);
+            const all = (opts.defaulters ?? []).filter((id) => input.after === null || id > input.after);
+            const items = all.slice(0, input.limit);
+            return {
+              items: items.map((id) => ({ accountId: id, unitId: null, memberId: id })),
+              next: all.length > items.length ? (items.at(-1) ?? null) : null,
+            };
+          },
+        },
+        occupants: { getPrimaryOccupants: async () => [] },
+      },
+    };
+    return { deps: deps as never, todays, activeCalls };
+  }
+  const PROP_IST = { id: PROPERTY, timezone: 'Asia/Kolkata' };
+
+  it('OQ-327: a defaulter whose bill-to member is archived is not in the audience (bill-to passes the active check)', async () => {
+    const { deps } = ctAudience({ defaulters: [ctId(1), ctId(2)], archived: new Set([ctId(2)]) });
+    expect(await resolveAudience(deps, TENANT, PROP_IST, { kind: 'defaulters', minDaysOverdue: 1 }, NOW)).toEqual([
+      ctId(1),
+    ]);
+  });
+
+  it('BR-MNY-06 / OQ-327: the defaulters day is the property day (IST), not the UTC day', async () => {
+    const { deps, todays } = ctAudience({ defaulters: [ctId(1)] });
+    await resolveAudience(
+      deps,
+      TENANT,
+      PROP_IST,
+      { kind: 'defaulters', minDaysOverdue: 1 },
+      new Date('2026-12-14T20:00:00.000Z'),
+    );
+    expect(todays).toEqual(['2026-12-15']);
+  });
+
+  it('COM-04: more defaulters than one page are all checked, page by page, once each', async () => {
+    const many = Array.from({ length: 1500 }, (_, i) => ctId(i + 1));
+    const { deps, activeCalls } = ctAudience({ defaulters: many });
+    const out = await resolveAudience(deps, TENANT, PROP_IST, { kind: 'defaulters', minDaysOverdue: 1 }, NOW);
+    expect(out).toEqual(many);
+    expect(activeCalls).toEqual([1000, 500]);
+  });
+
+  it('COM-04: the audience is de-duplicated and ascending whatever order the published query answers in', async () => {
+    const { deps } = ctAudience({ members: [ctId(3), ctId(1), ctId(3), ctId(2)] });
+    expect(await resolveAudience(deps, TENANT, PROP_IST, { kind: 'property' }, NOW)).toEqual([
+      ctId(1),
+      ctId(2),
+      ctId(3),
+    ]);
+  });
+
+  it('COM-04: one failing property never stops the others; the tick then fails so the queue retries it', async () => {
+    const a = await draft();
+    const at = new Date(NOW.getTime() + 10 * 60_000);
+    const r = await new AnnouncementService(serviceDeps()).send(
+      admin,
+      PROPERTY,
+      a.id,
+      { version: 1, scheduledAt: at, idempotency: idem('ct-sched-fail-1') },
+      meta,
+    );
+    if (!r.ok) throw new Error(r.error.code);
+    w.now = at;
+    // Adapted (R47): the job also re-checks the plan and the audience at fire time (schedulerDeps binds them).
+    const job = new AnnouncementScheduler({
+      ...schedulerDeps(),
+      properties: {
+        properties: async () => [
+          { id: OTHER_PROPERTY, status: 'active', timezone: 'Asia/Kolkata' },
+          { id: PROPERTY, status: 'active', timezone: 'Asia/Kolkata' },
+        ],
+      },
+      modules: {
+        isEnabled: async (_t: string, p: string) => {
+          if (p === OTHER_PROPERTY) throw new Error('ct: module read failed');
+          return true;
+        },
+      },
+    });
+    await expect(job.runTenant(TENANT)).rejects.toThrow('ct: module read failed');
+    expect(w.announcements.find((x) => x.id === a.id)?.status).toBe('sending');
+    expect(
+      w.outbox.filter((e) => e.type === CommunicationsEvents.AnnouncementSendRequested).map((e) => e.aggregateId),
+    ).toEqual([a.id]);
+  });
+
+  async function ctSending(over: Record<string, unknown> = {}, key = 'ct-send-fan-001') {
+    const a = await draft(over);
+    const r = await sendNow(a.id, 1, key);
+    if (!r.ok) throw new Error(r.error.code);
+    return a;
+  }
+
+  it('COM-04: the audience is resolved as of the moment sending started, not when the worker gets to it', async () => {
+    const a = await ctSending();
+    const asOf: Date[] = [];
+    const wrapped = {
+      ...audienceDirectory,
+      members: {
+        ...audienceDirectory.members,
+        audienceMemberIds: async (input: Parameters<typeof audienceDirectory.members.audienceMemberIds>[0]) => {
+          asOf.push(input.asOf);
+          return audienceDirectory.members.audienceMemberIds(input);
+        },
+      },
+    };
+    w.now = new Date(NOW.getTime() + 2 * 86_400_000);
+    await runFanOut(a.id, { audience: wrapped as never });
+    expect(asOf.map((d) => d.toISOString())).toEqual([NOW.toISOString()]);
+  });
+
+  it('BR-COM-02: once resolved, the recipient list is fixed: a member who joins before a resumed fan-out is not added', async () => {
+    const a = await ctSending();
+    w.txSeq = 0;
+    // Transactions: 1 read, 2 recipients, 3 resolved mark, 4 the first peek: die there (after the list is fixed).
+    w.failAtTx = 4;
+    await expect(runFanOut(a.id)).rejects.toThrow('crash');
+    w.failAtTx = null;
+    expect(w.recipients).toHaveLength(5);
+    w.members.push(member(6));
+    expect(await runFanOut(a.id)).toEqual({ kind: 'sent', recipients: 5, notified: 5 });
+    expect(w.recipients.map((r) => r.memberId)).not.toContain(MEMBER(6));
+  });
+
+  it('ORG-07: a property archived after the send started gets no notice (skipped property_archived); the announcement completes', async () => {
+    const a = await ctSending({ channels: ['in_app', 'email'] });
+    w.propertyStatus = 'archived';
+    const out = await runFanOut(a.id);
+    expect(out).toMatchObject({ kind: 'sent' });
+    expect(w.messages).toEqual([]);
+    expect(w.inApp).toEqual([]);
+  });
+
+  it('BR-ACC-01: /me without a read grant at the active property is refused even when the user maps to a recipient', async () => {
+    const a = await draft({ audience: { kind: 'members', memberIds: [MEMBER(1)] } });
+    await sendNow(a.id, 1, 'ct-send-me-0001');
+    await runFanOut(a.id);
+    const stranger = actor('CONSUMER', {
+      userId: RESIDENT_USER,
+      grants: [{ role: 'CONSUMER', tenantId: TENANT, propertyId: OTHER_PROPERTY } as Grant],
+    });
+    const me = new MyAnnouncementService(serviceDeps());
+    const got = await me.get(stranger, a.id, meta);
+    expect(got.ok).toBe(false);
+    const list = await me.list(stranger, { limit: 10 }, meta);
+    expect(list.ok).toBe(false);
+  });
+
+  it('OQ-326 / API-07: the upload link lives 600 s and every download link 300 s (short-lived signed URLs)', async () => {
+    const uploads: number[] = [];
+    const downloads: number[] = [];
+    const deps = serviceDeps();
+    const storage = {
+      ...deps.storage,
+      presignUpload: async (input: Parameters<typeof deps.storage.presignUpload>[0]) => {
+        uploads.push(input.expiresInSeconds);
+        return deps.storage.presignUpload(input);
+      },
+      presignDownload: async (key: string, seconds: number) => {
+        downloads.push(seconds);
+        return deps.storage.presignDownload(key, seconds);
+      },
+    };
+    const s = new AnnouncementService({ ...deps, storage });
+    const a = await draft({ audience: { kind: 'members', memberIds: [MEMBER(1)] } });
+    const u = await s.requestAttachmentUpload(
+      admin,
+      PROPERTY,
+      a.id,
+      { contentType: 'image/png', sizeBytes: 2048, fileName: 'map.png' },
+      meta,
+    );
+    if (!u.ok) throw new Error('upload');
+    w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
+    await s.get(admin, PROPERTY, a.id, meta);
+    await sendNow(a.id, 1, 'ct-send-ttl-001');
+    await runFanOut(a.id);
+    await new MyAnnouncementService({ ...deps, storage }).get(resident, a.id, meta);
+    expect(uploads).toEqual([600]);
+    expect(downloads.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(downloads)).toEqual(new Set([300]));
+  });
+
+  it('BR-COM-01: WhatsApp needs the member’s consent: enabled in the preferences but not consented is no WhatsApp message', async () => {
+    w.prefs.set(`member:${MEMBER(1)}`, [{ type: 'announcement', channel: 'whatsapp', enabled: true }]);
+    w.prefs.set(`member:${MEMBER(2)}`, [{ type: 'announcement', channel: 'whatsapp', enabled: true }]);
+    w.consent.add(MEMBER(2));
+    const a = await ctSending({ channels: ['whatsapp'] }, 'ct-send-wa-0001');
+    await runFanOut(a.id);
+    const wa = w.messages.filter((m) => m.channel === 'whatsapp').map((m) => m.recipientId);
+    expect(wa).toContain(MEMBER(2));
+    expect(wa).not.toContain(MEMBER(1));
+  });
+
+  it('COM-04: the preview counts only the channels the announcement uses', async () => {
+    const a = await draft({ channels: ['in_app'] });
+    const r = await new AnnouncementService(serviceDeps()).preview(admin, PROPERTY, a.id, meta);
+    if (!r.ok) throw new Error(r.error.code);
+    expect(r.value.channels.email).toBe(0);
+    expect(r.value.channels.whatsapp).toBe(0);
+    expect(r.value.channels.in_app).toBe(r.value.recipients);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// PROBE F1 (I7 slice 7 CT). Target: packages/application/communications/src/announcements.test.ts (append at the end).
+// FAILS on c113a2c4: a send-now on a scheduled announcement, at the version just read, answers 409 VERSION_CONFLICT.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT probe F1 OQ-335 send now on a scheduled announcement', () => {
+  it('OQ-335 / CLAUDE.md section 8: at the current version the answer is never VERSION_CONFLICT (a legal start, or 409 INVALID_STATE)', async () => {
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const scheduled = await s.send(
+      admin,
+      PROPERTY,
+      a.id,
+      { version: 1, scheduledAt: new Date(NOW.getTime() + 3_600_000), idempotency: idem('k-sched-0000001') },
+      meta,
+    );
+    expect(scheduled.ok && scheduled.value.body).toMatchObject({ status: 'scheduled', version: 2 });
+    // The client reloads and asks to send it now, at the version it just read.
+    const read = await s.get(admin, PROPERTY, a.id, meta);
+    const version = read.ok ? read.value.version : -1;
+    expect(version).toBe(2);
+    const now = await s.send(
+      admin,
+      PROPERTY,
+      a.id,
+      { version, scheduledAt: null, idempotency: idem('k-now-00000001') },
+      meta,
+    );
+    // Adapted (owner ruling R49, OQ-432): send now on a scheduled announcement is allowed: scheduled -> sending, 200.
+    expect(now.ok && now.value).toMatchObject({ status: 200, body: { status: 'sending', version: 3 } });
+    expect(w.outbox.filter((e) => e.type === CommunicationsEvents.AnnouncementSendRequested)).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 7 fix pass (owner rulings R46 to R50, 2026-12-14).
+// ---------------------------------------------------------------------------------------------------------------------------
+
+async function sendingFix(over: Record<string, unknown> = {}, key = 'fix-send-000001') {
+  const a = await draft(over);
+  const r = await sendNow(a.id, 1, key);
+  if (!r.ok) throw new Error(r.error.code);
+  return a;
+}
+
+async function scheduledFix(at: Date, over: Record<string, unknown> = {}, actorOf: Actor = admin) {
+  const created = await new AnnouncementService(serviceDeps()).create(actorOf, PROPERTY, draftInput(over), meta);
+  if (!created.ok) throw new Error(created.error.code);
+  const r = await new AnnouncementService(serviceDeps()).send(
+    actorOf,
+    PROPERTY,
+    created.value.id,
+    { version: 1, scheduledAt: at, idempotency: idem(`fix-${created.value.id.slice(-8)}-s`) },
+    meta,
+  );
+  if (!r.ok) throw new Error(r.error.code);
+  return created.value;
+}
+
+const optInWhatsApp = (n: number) => {
+  w.prefs.set(`member:${MEMBER(n)}`, [{ type: 'announcement', channel: 'whatsapp', enabled: true }]);
+  w.consent.add(MEMBER(n));
+};
+const stored = (id: string) => w.announcements.find((x) => x.id === id)!;
+const outboxOf = (type: string) => w.outbox.filter((e) => e.type === type);
+
+describe('R46 / OQ-421 / OQ-433 WhatsApp only through the approved mapping that carries the link', () => {
+  it('R46: while the linked v2 mapping is pending, the fan-out records WhatsApp skipped template_not_approved: no message, no alert', async () => {
+    w.mappings = w.mappings.map((m) =>
+      m.variables.includes('announcement.link') ? { ...m, approvalStatus: 'pending' } : m,
+    );
+    optInWhatsApp(2);
+    const a = await sendingFix({ channels: ['in_app', 'whatsapp'] });
+    expect(await runFanOut(a.id)).toMatchObject({ kind: 'sent', recipients: 5 });
+    expect(w.messages.filter((m) => m.channel === 'whatsapp')).toEqual([]);
+    expect(w.notifications.find((n) => n.recipientKey === `member:${MEMBER(2)}`)?.decisions).toEqual(
+      expect.arrayContaining([
+        { channel: 'whatsapp', outcome: 'skipped', reason: 'template_not_approved', heldUntil: null },
+      ]),
+    );
+    expect(w.inApp).toHaveLength(5);
+    expect(w.monitor.filter((m) => m.startsWith('alert:'))).toEqual([]);
+  });
+
+  it('R46: an approved v1 mapping without the link is not enough (v2 rejected): skipped template_not_approved', async () => {
+    w.mappings = w.mappings.map((m) =>
+      m.variables.includes('announcement.link') ? { ...m, approvalStatus: 'rejected' } : m,
+    );
+    optInWhatsApp(2);
+    const a = await sendingFix({ channels: ['whatsapp'] });
+    await runFanOut(a.id);
+    expect(w.messages).toEqual([]);
+  });
+
+  it('R46: once the linked mapping is approved, WhatsApp is queued for the consenting member', async () => {
+    optInWhatsApp(2);
+    const a = await sendingFix({ channels: ['whatsapp'] });
+    await runFanOut(a.id);
+    expect(w.messages.map((m) => `${m.channel}:${m.recipientId}`)).toEqual([`whatsapp:${MEMBER(2)}`]);
+  });
+
+  it('R46 / BR-COM-05: the preview leaves WhatsApp out of its count while the linked mapping is not approved', async () => {
+    optInWhatsApp(2);
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const ready = await s.preview(admin, PROPERTY, a.id, meta);
+    expect(ready.ok && ready.value.channels.whatsapp).toBe(1);
+    w.mappings = w.mappings.map((m) => ({ ...m, approvalStatus: 'pending' }));
+    const pending = await s.preview(admin, PROPERTY, a.id, meta);
+    expect(pending.ok && pending.value).toEqual({ recipients: 5, channels: { in_app: 5, email: 5, whatsapp: 0 } });
+  });
+});
+
+describe('R47 / OQ-417 / OQ-434 / OQ-435 a scheduled announcement is checked again when it is due', () => {
+  const T0 = new Date(NOW.getTime() + 30 * 86_400_000);
+  const job = () => new AnnouncementScheduler(schedulerDeps());
+
+  it('R47 / OQ-417: the plan is re-checked for the month it fires in; used up, it is cancelled plan_limit_reached by the system, audited, the author told; never sent', async () => {
+    const a = await scheduledFix(T0);
+    w.now = T0;
+    w.quotaExhausted = true;
+    expect(await job().runTenant(TENANT)).toMatchObject({ fired: 0, cancelled: 1 });
+    expect(w.quotaAt.at(-1)).toEqual(T0);
+    expect(stored(a.id)).toMatchObject({ status: 'cancelled', cancelReason: 'plan_limit_reached', cancelledAt: T0 });
+    expect(outboxOf(CommunicationsEvents.AnnouncementSendRequested)).toEqual([]);
+    expect(outboxOf(CommunicationsEvents.AnnouncementAutoCancelled)).toEqual([
+      expect.objectContaining({
+        aggregateId: a.id,
+        propertyId: PROPERTY,
+        payload: { announcementId: a.id, cancelReason: 'plan_limit_reached', authorUserId: USER },
+      }),
+    ]);
+    expect(w.audit.at(-1)).toMatchObject({
+      action: 'communications.announcement.auto_cancelled',
+      actorKind: 'system',
+      entityId: a.id,
+      after: expect.objectContaining({ status: 'cancelled', cancelReason: 'plan_limit_reached' }),
+    });
+    expect(await job().runTenant(TENANT)).toMatchObject({ fired: 0, cancelled: 0 });
+  });
+
+  it('R47 / OQ-434: an audience that resolves to nobody when due is cancelled audience_empty; the staff view shows the reason', async () => {
+    const a = await scheduledFix(T0, { audience: { kind: 'members', memberIds: [MEMBER(1)] } });
+    w.members = w.members.map((m) => (m.id === MEMBER(1) ? { ...m, status: 'archived' } : m));
+    w.now = T0;
+    expect(await job().runTenant(TENANT)).toMatchObject({ fired: 0, cancelled: 1 });
+    const read = await new AnnouncementService(serviceDeps()).get(admin, PROPERTY, a.id, meta);
+    expect(read.ok && read.value).toMatchObject({ status: 'cancelled', cancelReason: 'audience_empty' });
+    expect(outboxOf(CommunicationsEvents.AnnouncementAutoCancelled).map((e) => e.payload)).toEqual([
+      { announcementId: a.id, cancelReason: 'audience_empty', authorUserId: USER },
+    ]);
+  });
+
+  it('R47 / OQ-435: exactly 24 hours late still fires; later it is cancelled too_late with the alert announcement_schedule_missed, never sent', async () => {
+    const late = await scheduledFix(T0);
+    const onTime = await scheduledFix(new Date(T0.getTime() + 1));
+    w.now = new Date(T0.getTime() + 24 * 3_600_000 + 1);
+    expect(await job().runTenant(TENANT)).toMatchObject({ fired: 1, cancelled: 1 });
+    expect(stored(onTime.id).status).toBe('sending');
+    expect(stored(late.id)).toMatchObject({ status: 'cancelled', cancelReason: 'too_late' });
+    expect(outboxOf(CommunicationsEvents.AnnouncementSendRequested).map((e) => e.aggregateId)).toEqual([onTime.id]);
+    expect(w.monitor).toContain('alert:announcement_schedule_missed');
+    expect(outboxOf(CommunicationsEvents.AnnouncementAutoCancelled).map((e) => e.payload)).toEqual([
+      { announcementId: late.id, cancelReason: 'too_late', authorUserId: USER },
+    ]);
+  });
+
+  it('R47: a scheduled announcement changed between the tick read and its lock waits for the next tick (decided on what it is)', async () => {
+    const a = await scheduledFix(T0);
+    w.now = T0;
+    const deps = schedulerDeps();
+    let edited = false;
+    const racing = new AnnouncementScheduler({
+      ...deps,
+      quota: {
+        isAnnouncementQuotaExhausted: async (t: string, at: Date) => {
+          if (!edited) {
+            edited = true;
+            const r = await new AnnouncementService(serviceDeps()).update(
+              manager,
+              PROPERTY,
+              a.id,
+              { version: 2, title: 'Changed' },
+              meta,
+            );
+            if (!r.ok) throw new Error(r.error.code);
+          }
+          return deps.quota.isAnnouncementQuotaExhausted(t, at);
+        },
+      },
+    });
+    expect(await racing.runTenant(TENANT)).toMatchObject({ fired: 0, cancelled: 0 });
+    expect(stored(a.id)).toMatchObject({ status: 'scheduled', version: 3 });
+    expect(await racing.runTenant(TENANT)).toMatchObject({ fired: 1 });
+  });
+});
+
+describe('R47 / OQ-434 the author is told when the system cancels (intake)', () => {
+  it('R47: the event names the author; no author leaves the payload null (the editors are told, delivery.test)', async () => {
+    const created = await new AnnouncementService(serviceDeps()).create(admin, PROPERTY, draftInput(), meta);
+    if (!created.ok) throw new Error('create');
+    w.announcements = w.announcements.map((x) => (x.id === created.value.id ? { ...x, createdBy: null } : x));
+    const r = await new AnnouncementService(serviceDeps()).send(
+      admin,
+      PROPERTY,
+      created.value.id,
+      { version: 1, scheduledAt: new Date(NOW.getTime() + 3_600_000), idempotency: idem('fix-noauthor-01') },
+      meta,
+    );
+    if (!r.ok) throw new Error(r.error.code);
+    w.now = new Date(NOW.getTime() + 3 * 86_400_000);
+    await new AnnouncementScheduler(schedulerDeps()).runTenant(TENANT);
+    expect(outboxOf(CommunicationsEvents.AnnouncementAutoCancelled).map((e) => e.payload)).toEqual([
+      { announcementId: created.value.id, cancelReason: 'too_late', authorUserId: null },
+    ]);
+  });
+});
+
+describe('R49 / OQ-432 send now on a scheduled announcement', () => {
+  it('R49: under the row lock the plan and the audience are checked again; the move is scheduled -> sending (audited from scheduled)', async () => {
+    const a = await scheduledFix(new Date(NOW.getTime() + 3_600_000));
+    const s = new AnnouncementService(serviceDeps());
+    w.quotaExhausted = true;
+    const refused = await s.send(
+      admin,
+      PROPERTY,
+      a.id,
+      { version: 2, scheduledAt: null, idempotency: idem('fix-now-q-0001') },
+      meta,
+    );
+    expect(refused.ok || refused.error.code).toBe('PLAN_LIMIT_REACHED');
+    expect(stored(a.id).status).toBe('scheduled');
+    w.quotaExhausted = false;
+    const stale = await s.send(
+      admin,
+      PROPERTY,
+      a.id,
+      { version: 1, scheduledAt: null, idempotency: idem('fix-now-v-0001') },
+      meta,
+    );
+    expect(stale.ok || stale.error.code).toBe('VERSION_CONFLICT');
+    const sent = await s.send(
+      admin,
+      PROPERTY,
+      a.id,
+      { version: 2, scheduledAt: null, idempotency: idem('fix-now-ok-001') },
+      meta,
+    );
+    expect(sent.ok && sent.value.body).toMatchObject({
+      status: 'sending',
+      version: 3,
+      scheduledAt: expect.any(String),
+    });
+    expect(w.audit.at(-1)).toMatchObject({
+      action: 'communications.announcement.send_requested',
+      before: expect.objectContaining({ status: 'scheduled' }),
+      after: expect.objectContaining({ status: 'sending' }),
+    });
+  });
+
+  it('R49: an audience that became empty refuses the send now 422 AUDIENCE_EMPTY; it stays scheduled', async () => {
+    const a = await scheduledFix(new Date(NOW.getTime() + 3_600_000), {
+      audience: { kind: 'members', memberIds: [MEMBER(1)] },
+    });
+    w.members = w.members.map((m) => (m.id === MEMBER(1) ? { ...m, status: 'archived' } : m));
+    const r = await sendNow(a.id, 2, 'fix-now-e-0001');
+    expect(r.ok || r.error.code).toBe('AUDIENCE_EMPTY');
+    expect(stored(a.id).status).toBe('scheduled');
+  });
+});
+
+describe('R49 / OQ-423 an author holding announcement:create composes their own announcement', () => {
+  const author = actor('FRONT_DESK', { userId: ID(16) });
+
+  it('OQ-423: the author attaches, confirms and edits their own draft; announcement:update is not needed', async () => {
+    const created = await new AnnouncementService(serviceDeps()).create(author, PROPERTY, draftInput(), meta);
+    if (!created.ok) throw new Error('create');
+    const s = new AnnouncementService(serviceDeps());
+    const id = created.value.id;
+    const u = await s.requestAttachmentUpload(
+      author,
+      PROPERTY,
+      id,
+      { contentType: 'image/png', sizeBytes: 2048, fileName: 'map.png' },
+      meta,
+    );
+    if (!u.ok) throw new Error(u.error.code);
+    w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    expect((await s.confirmAttachment(author, PROPERTY, id, u.value.attachmentId, meta)).ok).toBe(true);
+    const edited = await s.update(author, PROPERTY, id, { version: 2, title: 'Mine' }, meta);
+    expect(edited.ok && edited.value).toMatchObject({ title: 'Mine', version: 3 });
+  });
+
+  it("OQ-423: someone else's draft or scheduled announcement needs announcement:update (403) for attach, confirm and edit", async () => {
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const up = await s.requestAttachmentUpload(
+      author,
+      PROPERTY,
+      a.id,
+      { contentType: 'image/png', sizeBytes: 2048, fileName: 'map.png' },
+      meta,
+    );
+    expect(up.ok || up.error).toMatchObject({ code: 'FORBIDDEN', details: [{ permission: 'announcement:update' }] });
+    const mine = await s.requestAttachmentUpload(
+      admin,
+      PROPERTY,
+      a.id,
+      { contentType: 'image/png', sizeBytes: 2048, fileName: 'map.png' },
+      meta,
+    );
+    if (!mine.ok) throw new Error('upload');
+    w.stored.set(mine.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    const conf = await s.confirmAttachment(author, PROPERTY, a.id, mine.value.attachmentId, meta);
+    expect(conf.ok || conf.error).toMatchObject({
+      code: 'FORBIDDEN',
+      details: [{ permission: 'announcement:update' }],
+    });
+    const sch = await scheduledFix(new Date(NOW.getTime() + 3_600_000));
+    const edit = await s.update(author, PROPERTY, sch.id, { version: 2, title: 'Not mine' }, meta);
+    expect(edit.ok || edit.error).toMatchObject({
+      code: 'FORBIDDEN',
+      details: [{ permission: 'announcement:update' }],
+    });
+    expect(stored(sch.id).title).toBe(sch.title);
+  });
+});
+
+describe('R49 / OQ-437 a scheduled announcement is edited until it is due', () => {
+  const at = new Date(NOW.getTime() + 3_600_000);
+
+  it('OQ-437: a PATCH of a scheduled announcement is version-checked and it stays scheduled; a new time is validated', async () => {
+    const a = await scheduledFix(at);
+    const s = new AnnouncementService(serviceDeps());
+    const stale = await s.update(manager, PROPERTY, a.id, { version: 1, title: 'Old' }, meta);
+    expect(stale.ok || stale.error.code).toBe('VERSION_CONFLICT');
+    const past = await s.update(
+      manager,
+      PROPERTY,
+      a.id,
+      { version: 2, scheduledAt: new Date(NOW.getTime() - 1) },
+      meta,
+    );
+    expect(past.ok || past.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'scheduledAt' }] });
+    const far = await s.update(
+      manager,
+      PROPERTY,
+      a.id,
+      { version: 2, scheduledAt: new Date(NOW.getTime() + 91 * 86_400_000) },
+      meta,
+    );
+    expect(far.ok || far.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'scheduledAt' }] });
+    const later = new Date(NOW.getTime() + 2 * 3_600_000);
+    const ok1 = await s.update(manager, PROPERTY, a.id, { version: 2, title: 'Moved', scheduledAt: later }, meta);
+    expect(ok1.ok && ok1.value).toMatchObject({
+      status: 'scheduled',
+      title: 'Moved',
+      scheduledAt: later.toISOString(),
+      version: 3,
+    });
+    expect(w.outbox).toEqual([]);
+  });
+
+  it('OQ-437: a new time re-checks the plan (422 PLAN_LIMIT_REACHED); a new audience re-checks emptiness (422 AUDIENCE_EMPTY)', async () => {
+    const a = await scheduledFix(at);
+    const s = new AnnouncementService(serviceDeps());
+    w.quotaExhausted = true;
+    const quota = await s.update(
+      manager,
+      PROPERTY,
+      a.id,
+      { version: 2, scheduledAt: new Date(at.getTime() + 60_000) },
+      meta,
+    );
+    expect(quota.ok || quota.error.code).toBe('PLAN_LIMIT_REACHED');
+    // Checked as at the send (OQ-336, request time); the month it fires in is checked again when it is due (R47).
+    expect(w.quotaAt.at(-1)).toEqual(NOW);
+    w.quotaExhausted = false;
+    const empty = await s.update(
+      manager,
+      PROPERTY,
+      a.id,
+      { version: 2, audience: { kind: 'occupancy_types', occupancyTypes: ['family'] } },
+      meta,
+    );
+    expect(empty.ok || empty.error.code).toBe('AUDIENCE_EMPTY');
+    expect(stored(a.id)).toMatchObject({ status: 'scheduled', version: 2, scheduledAt: at });
+  });
+
+  it('OQ-437: a time on a draft is refused (400 scheduledAt: a draft is scheduled by the send)', async () => {
+    const a = await draft();
+    const r = await new AnnouncementService(serviceDeps()).update(
+      manager,
+      PROPERTY,
+      a.id,
+      { version: 1, scheduledAt: at },
+      meta,
+    );
+    expect(r.ok || r.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'scheduledAt' }] });
+  });
+});
+
+describe('R50 M1 / m5 / OQ-422 attachments: pending upload, copy on confirm, purge', () => {
+  const up = (id: string, s = new AnnouncementService(serviceDeps())) =>
+    s.requestAttachmentUpload(
+      admin,
+      PROPERTY,
+      id,
+      { contentType: 'image/png', sizeBytes: 2048, fileName: 'map.png' },
+      meta,
+    );
+
+  it('R50 M1: the confirm copies the checked object to the final key; re-posting to the upload policy afterwards changes nothing recipients download', async () => {
+    const a = await draft({ audience: { kind: 'members', memberIds: [MEMBER(1)] } });
+    const s = new AnnouncementService(serviceDeps());
+    const u = await up(a.id, s);
+    if (!u.ok) throw new Error('upload');
+    const pending = announcementPendingAttachmentKey(TENANT, PROPERTY, a.id, u.value.attachmentId);
+    const finalKey = announcementAttachmentKey(TENANT, PROPERTY, a.id, u.value.attachmentId);
+    expect(u.value.key).toBe(pending);
+    w.stored.set(pending, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    expect((await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta)).ok).toBe(true);
+    expect(w.copies).toEqual([{ from: pending, to: finalKey }]);
+    expect(w.deleted).toContain(pending);
+    // The uploader posts again to the still-valid policy: only the pending key changes.
+    w.stored.set(pending, { contentType: 'image/png', sizeBytes: 2048, prefix: EXE });
+    await sendNow(a.id, 2, 'fix-m1-send-001');
+    await runFanOut(a.id);
+    const got = await new MyAnnouncementService(serviceDeps()).get(resident, a.id, meta);
+    expect(got.ok && got.value.attachments.map((x) => x.downloadUrl)).toEqual([
+      `https://downloads.invalid/${finalKey}`,
+    ]);
+    expect(w.stored.get(finalKey)?.prefix).toEqual(PNG);
+  });
+
+  it('R50 M1: the bytes checked are the copy at the final key (a re-post between the check and the copy cannot slip through)', async () => {
+    const a = await draft();
+    const deps = serviceDeps();
+    const u = await up(a.id);
+    if (!u.ok) throw new Error('upload');
+    w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    const s = new AnnouncementService({
+      ...deps,
+      storage: {
+        ...deps.storage,
+        copyObject: async (from: string, to: string) => {
+          w.stored.set(from, { contentType: 'image/png', sizeBytes: 2048, prefix: EXE });
+          return deps.storage.copyObject(from, to);
+        },
+      },
+    });
+    const r = await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
+    expect(r.ok || r.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'file' }] });
+    expect(w.attachments[0]?.confirmedAt).toBeNull();
+  });
+
+  it('R50 m5: confirming a file bumps the announcement version (an edit at the old version is 409)', async () => {
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    const u = await up(a.id, s);
+    if (!u.ok) throw new Error('upload');
+    w.stored.set(u.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
+    expect(stored(a.id).version).toBe(2);
+    const stale = await s.update(manager, PROPERTY, a.id, { version: 1, title: 'x' }, meta);
+    expect(stale.ok || stale.error.code).toBe('VERSION_CONFLICT');
+    // A second confirm of the same file is the same answer and no new version.
+    await s.confirmAttachment(admin, PROPERTY, a.id, u.value.attachmentId, meta);
+    expect(stored(a.id).version).toBe(2);
+  });
+
+  it('R50 M1 / OQ-422: at most 3 uploads wait for their confirm; a purged one frees its place', async () => {
+    const a = await draft();
+    for (let i = 0; i < 3; i += 1) expect((await up(a.id)).ok).toBe(true);
+    const fourth = await up(a.id);
+    expect(fourth.ok || fourth.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'attachments' }] });
+    w.now = new Date(NOW.getTime() + 24 * 3_600_000 + 60_000);
+    await purge().runTenant(TENANT);
+    expect((await up(a.id)).ok).toBe(true);
+  });
+
+  const purge = () =>
+    new AnnouncementAttachmentPurge({
+      uow,
+      clock: { now: () => w.now },
+      properties: { properties: async () => [{ id: PROPERTY, status: 'active', timezone: 'Asia/Kolkata' }] },
+      storage: { deleteObject: async (key: string) => void w.deleted.push(key) },
+      monitor: {
+        count: (m: string) => void w.monitor.push(m),
+        alert: (m: string) => void w.monitor.push(`alert:${m}`),
+      },
+    });
+
+  it('R50 M1 / OQ-422: the tenant job purges requests unconfirmed after 24 hours (pending and any final copy removed, the row expired); a confirm afterwards is 409', async () => {
+    const a = await draft();
+    const old = await up(a.id);
+    if (!old.ok) throw new Error('upload');
+    w.now = new Date(NOW.getTime() + 23 * 3_600_000);
+    const recent = await up(a.id);
+    if (!recent.ok) throw new Error('upload');
+    w.now = new Date(NOW.getTime() + 24 * 3_600_000 + 60_000);
+    expect(await purge().runTenant(TENANT)).toEqual({ properties: 1, expired: 1 });
+    expect(w.deleted).toEqual([
+      announcementPendingAttachmentKey(TENANT, PROPERTY, a.id, old.value.attachmentId),
+      announcementAttachmentKey(TENANT, PROPERTY, a.id, old.value.attachmentId),
+    ]);
+    expect(w.attachments.find((x) => x.id === old.value.attachmentId)?.expiredAt).toEqual(w.now);
+    expect(w.attachments.find((x) => x.id === recent.value.attachmentId)?.expiredAt).toBeNull();
+    w.stored.set(old.value.key, { contentType: 'image/png', sizeBytes: 2048, prefix: PNG });
+    const late = await new AnnouncementService(serviceDeps()).confirmAttachment(
+      admin,
+      PROPERTY,
+      a.id,
+      old.value.attachmentId,
+      meta,
+    );
+    expect(late.ok || late.error.code).toBe('INVALID_STATE');
+    expect(await purge().runTenant(TENANT)).toEqual({ properties: 1, expired: 0 });
+  });
+
+  it('R49 / OQ-423: a scheduled announcement takes files (it is still editable)', async () => {
+    const a = await scheduledFix(new Date(NOW.getTime() + 3_600_000));
+    expect((await up(a.id)).ok).toBe(true);
+  });
+});
+
+describe('R50 M3 a fan-out that keeps stopping, an invalid zone and an unreadable audience', () => {
+  const job = () => new AnnouncementScheduler(schedulerDeps());
+
+  it('R50 M3: a stopped fan-out is resumed 5 times; the next stop alerts announcement_fanout_stuck once and nothing re-emits it; it stays sending', async () => {
+    const a = await sendingFix();
+    const resumed: number[] = [];
+    for (let i = 1; i <= 8; i += 1) {
+      w.now = new Date(NOW.getTime() + i * 6 * 60_000);
+      resumed.push((await job().runTenant(TENANT)).resumed);
+    }
+    expect(resumed).toEqual([1, 1, 1, 1, 1, 0, 0, 0]);
+    expect(w.monitor.filter((m) => m === 'alert:announcement_fanout_stuck')).toHaveLength(1);
+    expect(outboxOf(CommunicationsEvents.AnnouncementSendRequested)).toHaveLength(6);
+    expect(stored(a.id).status).toBe('sending');
+  });
+
+  it('R50 M3: an invalid property timezone is 422 PROPERTY_TIMEZONE_INVALID from the preview and the send', async () => {
+    const a = await draft();
+    w.timezone = 'Mars/Olympus_Mons';
+    const s = new AnnouncementService(serviceDeps());
+    const p = await s.preview(admin, PROPERTY, a.id, meta);
+    expect(p.ok || p.error.code).toBe('PROPERTY_TIMEZONE_INVALID');
+    const r = await sendNow(a.id, 1);
+    expect(r.ok || r.error.code).toBe('PROPERTY_TIMEZONE_INVALID');
+    expect(stored(a.id).status).toBe('draft');
+  });
+
+  it('R50 M3 / OQ-409 pattern: the tenant job counts and skips a property whose zone is invalid', async () => {
+    await scheduledFix(new Date(NOW.getTime() + 3_600_000));
+    w.timezone = 'Mars/Olympus_Mons';
+    w.now = new Date(NOW.getTime() + 3_600_000);
+    expect(await job().runTenant(TENANT)).toMatchObject({ fired: 0, cancelled: 0 });
+    expect(w.monitor).toContain('announcement_scheduler_skipped');
+  });
+
+  it('R50 M3: a stored audience that no longer parses stops the fan-out (alerted once, never resumed)', async () => {
+    const a = await sendingFix();
+    w.unreadable.add(a.id);
+    expect(await runFanOut(a.id)).toEqual({ kind: 'stuck' });
+    expect(w.monitor).toContain('alert:announcement_audience_unreadable');
+    w.now = new Date(NOW.getTime() + 6 * 60_000);
+    expect(await job().runTenant(TENANT)).toMatchObject({ resumed: 0 });
+    expect(w.monitor.filter((m) => m === 'alert:announcement_audience_unreadable')).toHaveLength(1);
+  });
+
+  it('R50 M3: a due scheduled announcement whose audience no longer parses is never fired and alerted once', async () => {
+    const at = new Date(NOW.getTime() + 3_600_000);
+    const a = await scheduledFix(at);
+    w.unreadable.add(a.id);
+    w.now = at;
+    expect(await job().runTenant(TENANT)).toMatchObject({ fired: 0 });
+    expect(await job().runTenant(TENANT)).toMatchObject({ fired: 0 });
+    expect(w.monitor.filter((m) => m === 'alert:announcement_audience_unreadable')).toHaveLength(1);
+    expect(stored(a.id).status).toBe('scheduled');
+  });
+});
+
+describe('R50 m1 a resolve chunk writes only while the announcement is sending and unresolved', () => {
+  it('R50 m1: recipients resolved by another worker meanwhile: this run writes none', async () => {
+    const a = await sendingFix();
+    const wrapped = {
+      ...audienceDirectory,
+      members: {
+        ...audienceDirectory.members,
+        audienceMemberIds: async (input: Parameters<typeof audienceDirectory.members.audienceMemberIds>[0]) => {
+          w.announcements = w.announcements.map((x) =>
+            x.id === a.id ? { ...x, recipientsResolvedAt: NOW, recipientCount: 0 } : x,
+          );
+          return audienceDirectory.members.audienceMemberIds(input);
+        },
+      },
+    };
+    expect(await runFanOut(a.id, { audience: wrapped as never })).toEqual({ kind: 'sent', recipients: 0, notified: 0 });
+    expect(w.recipients).toEqual([]);
+  });
+});
+
+describe('R48 / OQ-327 defaulters are the bill-to members of overdue accounts', () => {
+  it("R48: a unit account's bill-to is the unit's primary member now (batched); an account without one is counted and skipped; archived members never", async () => {
+    w.members = w.members.map((m) => (m.id === MEMBER(4) ? { ...m, status: 'archived' } : m));
+    w.accounts = [
+      { id: ID(701), tenantId: TENANT, propertyId: PROPERTY, unitId: UNIT(1), memberId: null },
+      { id: ID(702), tenantId: TENANT, propertyId: PROPERTY, unitId: UNIT(5), memberId: null }, // nobody active: skipped
+      { id: ID(703), tenantId: TENANT, propertyId: PROPERTY, unitId: null, memberId: MEMBER(4) }, // archived: out
+      { id: ID(704), tenantId: TENANT, propertyId: PROPERTY, unitId: UNIT(3), memberId: null },
+    ];
+    w.invoices = w.accounts.map((x) => ({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      accountId: x.id,
+      dueDate: '2026-11-01',
+      status: 'posted',
+    }));
+    const out = await resolveAudienceDetail(
+      { audience: audienceDirectory },
+      TENANT,
+      { id: PROPERTY, timezone: 'Asia/Kolkata' },
+      { kind: 'defaulters', minDaysOverdue: 1 },
+      NOW,
+    );
+    expect(out).toEqual({ memberIds: [MEMBER(1), MEMBER(3)], noBillTo: 1 });
+    expect(w.occupantReads).toEqual([3]);
+  });
+
+  it('R48: the fan-out counts the overdue accounts it could not address', async () => {
+    w.accounts = [
+      { id: ID(702), tenantId: TENANT, propertyId: PROPERTY, unitId: UNIT(5), memberId: null },
+      { id: ID(705), tenantId: TENANT, propertyId: PROPERTY, unitId: null, memberId: MEMBER(2) },
+    ];
+    w.invoices = w.accounts.map((x) => ({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      accountId: x.id,
+      dueDate: '2026-11-01',
+      status: 'posted',
+    }));
+    const a = await sendingFix({ audience: { kind: 'defaulters', minDaysOverdue: 1 } });
+    expect(await runFanOut(a.id)).toMatchObject({ kind: 'sent', recipients: 1 });
+    expect(w.monitor).toContain('announcement_defaulter_no_bill_to');
+  });
+});

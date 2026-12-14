@@ -1,7 +1,7 @@
 import type { Member, Occupancy } from '@propsquare/domain-residency';
 import { describe, expect, it } from 'vitest';
 import { createResidencyAudienceQueries } from './audience-queries';
-import type { ResidencyUnitOfWork } from './ports';
+import type { MemberAudienceRead, ResidencyUnitOfWork } from './ports';
 
 /**
  * I7 slice 7 (COM-04, I7.md "Contexts and published interfaces"): Residency's published audience reads for announcements. Member
@@ -70,18 +70,44 @@ function harness() {
     occupancy(6, 6, 6, 'owner', '2025-01-01', '2026-12-15'), // ended on the 15th (end exclusive): not active
   ];
   const scopes: unknown[] = [];
+  // A15 (R50 m3, OQ-429): the published query reads ids through the keyset port (SQL in the store); the member and occupancy
+  // repositories (which load whole rows, PII included) are never used. The fake applies the store's rules in memory.
+  const reads: { kind: string; day: string | null; after: string | null; limit: number }[] = [];
+  const unusable = () => {
+    throw new Error('the audience read loads no member or occupancy rows');
+  };
+  const live = (id: string, propertyId: string) =>
+    members.some((m) => m.id === id && m.propertyId === propertyId && m.status !== 'archived');
   const uow: ResidencyUnitOfWork = {
     run: async (scope, fn) => {
       scopes.push(scope);
+      const propertyId = (scope as { propertyId: string }).propertyId;
       return fn({
-        members: {
-          billable: async () => members.filter((m) => m.status !== 'archived'),
-          getMany: async (ids: readonly string[]) => members.filter((m) => ids.includes(m.id)),
-        },
-        occupancies: {
-          forUnits: async (ids: readonly string[]) => occupancies.filter((o) => ids.includes(o.unitId)),
-          overlapping: async (from: string, to: string) =>
-            occupancies.filter((o) => o.startDate <= to && (o.endDate === null || o.endDate > from)),
+        members: { billable: unusable, getMany: unusable },
+        occupancies: { forUnits: unusable, overlapping: unusable },
+        audience: {
+          memberIds: async (read: MemberAudienceRead, after: string | null, limit: number) => {
+            reads.push({ kind: read.kind, day: read.kind === 'property' ? null : read.day, after, limit });
+            const active = (o: Occupancy, day: string) =>
+              o.propertyId === propertyId && o.startDate <= day && (o.endDate === null || o.endDate > day);
+            const ids =
+              read.kind === 'property'
+                ? members.filter((m) => m.propertyId === propertyId).map((m) => m.id)
+                : occupancies
+                    .filter(
+                      (o) =>
+                        active(o, read.day) &&
+                        (read.kind === 'units'
+                          ? read.unitIds.includes(o.unitId)
+                          : (read.occupancyTypes as readonly string[]).includes(o.type)),
+                    )
+                    .map((o) => o.memberId);
+            return [...new Set(ids)]
+              .filter((id) => live(id, propertyId) && (after === null || id > after))
+              .sort()
+              .slice(0, limit);
+          },
+          activeIds: async (ids: readonly string[]) => [...new Set(ids)].filter((id) => live(id, propertyId)).sort(),
         },
       } as never);
     },
@@ -91,7 +117,7 @@ function harness() {
     timezones: async (_t, ids) =>
       new Map(ids.filter((id) => id === PROPERTY).map((id) => [id, 'Asia/Kolkata'] as const)),
   });
-  return { q, scopes, members };
+  return { q, scopes, members, reads };
 }
 
 const page = (
@@ -168,5 +194,56 @@ describe('COM-04 ResidencyAudienceQueries.activeMemberIds', () => {
       await q.activeMemberIds({ tenantId: TENANT, propertyId: PROPERTY, memberIds: [M(7), M(4), M(2), M(1), M(1)] }),
     ).toEqual([M(1), M(2)]);
     expect(await q.activeMemberIds({ tenantId: TENANT, propertyId: PROPERTY, memberIds: [] })).toEqual([]);
+  });
+});
+
+describe('R50 m3 / OQ-429 the audience is a keyset read of ids', () => {
+  it('R50 m3: one page asks the store for limit + 1 ids after the cursor, on the property day; no row is loaded', async () => {
+    const { q, reads } = harness();
+    const p1 = await q.audienceMemberIds(page({ kind: 'property' }, null, 2));
+    expect(p1).toEqual({ items: [M(1), M(2)], next: M(2) });
+    await q.audienceMemberIds(page({ kind: 'units', unitIds: [U(1)] }, M(0), 10));
+    await q.audienceMemberIds(page({ kind: 'occupancy_types', occupancyTypes: ['owner'] }, null, 10));
+    expect(reads).toEqual([
+      { kind: 'property', day: null, after: null, limit: 3 },
+      { kind: 'units', day: '2026-12-15', after: M(0), limit: 11 },
+      { kind: 'occupancy_types', day: '2026-12-15', after: null, limit: 11 },
+    ]);
+  });
+
+  it('R50 m3: the active check reads ids only, de-duplicated and ascending', async () => {
+    const { q } = harness();
+    expect(
+      await q.activeMemberIds({ tenantId: TENANT, propertyId: PROPERTY, memberIds: [M(5), M(4), M(1), M(5)] }),
+    ).toEqual([M(1), M(5)]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Contract-test proposals (I7 slice 7, CT). Target: packages/application/residency/src/audience-queries.test.ts (append).
+// The published query filters to the asked property itself (defence in depth when a store answers wider), keeps archived
+// members out of every kind, and bounds its page (mutants S01, S02 and the rest listed in mutants.md).
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('CT COM-04 ResidencyAudienceQueries: page bounds and the property day', () => {
+  // Adapted (R50 m3): the wider-store defence test moves to the store (infrastructure residency audience int test): the read
+  // filters by property and archive in SQL, and the application keeps no rows to filter.
+
+  it('COM-04: an empty unit list answers nothing without opening a transaction', async () => {
+    const { q, scopes } = harness();
+    expect(await q.audienceMemberIds(page({ kind: 'units', unitIds: [] }))).toEqual({ items: [], next: null });
+    expect(scopes).toEqual([]);
+  });
+
+  it('COM-04: the page limit is 1..5000', async () => {
+    const { q } = harness();
+    await expect(q.audienceMemberIds(page({ kind: 'property' }, null, 5001))).rejects.toBeInstanceOf(RangeError);
+    expect((await q.audienceMemberIds(page({ kind: 'property' }, null, 5000))).items).toHaveLength(5);
+  });
+
+  it('BR-MNY-06: "active" is decided on the property day (IST), not the UTC day', async () => {
+    const { q } = harness();
+    // AS_OF is 20:00 UTC on the 14th = the 15th in IST: occupancy 5 starts on the 15th (in), occupancy 6 ends on it (out).
+    const r = await q.audienceMemberIds(page({ kind: 'units', unitIds: [U(5), U(6)] }));
+    expect(r.items).toEqual([M(5)]);
   });
 });

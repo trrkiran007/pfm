@@ -41,3 +41,16 @@ describe('COM-04 the empty audience code', () => {
     expect(httpStatusFor('AUDIENCE_EMPTY')).toBe(422);
   });
 });
+
+/**
+ * I7 slice 7 fix pass (COM-04, owner ruling R50 M3): a property whose stored timezone is not a valid IANA zone cannot have an
+ * announcement previewed or sent (its property day is undefined): a business rule violation (422, the default).
+ */
+describe('R50 M3 the invalid property timezone code', () => {
+  it('R50 M3: PROPERTY_TIMEZONE_INVALID is a documented code answered 422, appended after AUDIENCE_EMPTY', () => {
+    expect(AppErrorCodes.PROPERTY_TIMEZONE_INVALID).toBe('PROPERTY_TIMEZONE_INVALID');
+    expect(httpStatusFor('PROPERTY_TIMEZONE_INVALID')).toBe(422);
+    const codes = Object.keys(AppErrorCodes);
+    expect(codes.indexOf('PROPERTY_TIMEZONE_INVALID')).toBe(codes.indexOf('AUDIENCE_EMPTY') + 1);
+  });
+});
