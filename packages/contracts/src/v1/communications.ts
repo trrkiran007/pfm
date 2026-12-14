@@ -242,6 +242,26 @@ export const UpdateNotificationPreferencesBody = z
   .openapi('UpdateNotificationPreferences');
 
 /** COM-08: the channels a property enables, within its plan (quiet hours arrive with slice 8, COM-09). */
+/**
+ * COM-09 (I7 slice 8, P1 behind the flag com.quiet_hours): the property's quiet hours. Transport shape only: the HH:MM rule
+ * (00:00 to 23:59) and start <> end are the domain's (400 VALIDATION_FAILED), one definition of each invariant.
+ */
+export const QuietHoursSchema = z
+  .object({
+    enabled: z.boolean(),
+    start: z.string().max(5).openapi({
+      description: 'Start of the window, HH:MM on the property wall clock (00:00 to 23:59), inclusive.',
+      example: '22:00',
+    }),
+    end: z.string().max(5).openapi({
+      description:
+        'End of the window, HH:MM on the property wall clock, exclusive; before the start means the window crosses midnight. Not equal to the start.',
+      example: '07:00',
+    }),
+  })
+  .strict()
+  .openapi('QuietHours');
+
 export const CommunicationSettingsSchema = z
   .object({
     propertyId: UuidV7Schema,
@@ -249,6 +269,10 @@ export const CommunicationSettingsSchema = z
     planChannels: z.array(z.string()),
     version: z.number().int().min(0),
     updatedAt: IsoInstant.nullable(),
+    quietHours: QuietHoursSchema.optional().openapi({
+      description:
+        'COM-09: present only while the flag com.quiet_hours is on for the tenant (the default 22:00 to 07:00, off, until set).',
+    }),
   })
   .openapi('CommunicationSettings');
 
@@ -256,6 +280,10 @@ export const UpdateCommunicationSettingsBody = z
   .object({
     version: PreferenceVersionSchema,
     enabledChannels: z.array(TemplateChannelSchema).min(1).max(3),
+    quietHours: QuietHoursSchema.optional().openapi({
+      description:
+        'COM-09: replaces the quiet hours (flag com.quiet_hours on only; otherwise 404 FEATURE_DISABLED). Omitted: kept.',
+    }),
   })
   .strict()
   .openapi('UpdateCommunicationSettings');

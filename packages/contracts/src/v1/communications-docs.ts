@@ -157,9 +157,10 @@ export const codes = {
   updateCommunicationSettings: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
-    404: ['NOT_FOUND'],
+    // I7 slice 8 (COM-09): appended at the end (R1).
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
     409: ['VERSION_CONFLICT'],
-    422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'CHANNEL_NOT_IN_PLAN', 'PROPERTY_ARCHIVED'],
+    422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'CHANNEL_NOT_IN_PLAN', 'PROPERTY_ARCHIVED', 'PROPERTY_TIMEZONE_INVALID'],
   },
   getNotificationUsage: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN'], 404: ['NOT_FOUND'] },
   // I7 slice 3 (COM-01, COM-07).
@@ -268,6 +269,8 @@ const SETTINGS = {
   planChannels: ['in_app', 'email', 'whatsapp'],
   version: 1,
   updatedAt: AT,
+  // I7 slice 8 (COM-09): present while the flag com.quiet_hours is on for the tenant.
+  quietHours: { enabled: true, start: '22:00', end: '07:00' },
 };
 
 /** COM-03: the stored BRD schedule (migration 0135). */
@@ -389,7 +392,11 @@ export const examples = {
   },
   getCommunicationSettings: { response: SETTINGS },
   updateCommunicationSettings: {
-    request: { version: 0, enabledChannels: ['in_app', 'email', 'whatsapp'] },
+    request: {
+      version: 0,
+      enabledChannels: ['in_app', 'email', 'whatsapp'],
+      quietHours: { enabled: true, start: '22:00', end: '07:00' },
+    },
     response: SETTINGS,
   },
   getNotificationUsage: {

@@ -217,7 +217,12 @@ export class CommunicationSettingsController {
       await this.s.communications.channelSettings.put(
         actor,
         id,
-        { version: b.version, enabledChannels: b.enabledChannels },
+        // I7 slice 8 (COM-09): the quiet hours, when given (the use case answers 404 FEATURE_DISABLED with the flag off).
+        {
+          version: b.version,
+          enabledChannels: b.enabledChannels,
+          ...(b.quietHours ? { quietHours: b.quietHours } : {}),
+        },
         meta,
       ),
     );

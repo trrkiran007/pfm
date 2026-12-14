@@ -13,6 +13,7 @@ import {
   type NoticeDisplayQuery,
   PreferenceService,
   MessagingWebhookService,
+  QUIET_HOURS_FLAG,
   RecordedWhatsAppConsent,
   TemplateService,
   UsageService,
@@ -868,6 +869,10 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       monitorLogger,
       opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
     ),
+    // I7 slice 8 (COM-09, Q-12): the P1 flag com.quiet_hours, through Tenancy's published flag query.
+    quietHoursFlag: {
+      isOn: async (t: string) => (await tenancyQueries.getFlags(t))[QUIET_HOURS_FLAG] === true,
+    },
   };
   // R28 M4: one limiter that can also be looked at without counting (Redis in production, in memory otherwise).
   const communicationsLimiter: PeekableRateLimiter = opts.rateLimiter ?? new InMemoryRateLimiter();

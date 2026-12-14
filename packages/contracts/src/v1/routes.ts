@@ -3751,8 +3751,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     tag: 'communications',
     summary: 'The channels a property enables, within its plan',
     description:
-      "COM-08 (I7 slice 2). The property's enabled channels (in-app and email until changed, `version` 0) and the channels the tenant's plan allows. Tenant admin and property manager (property update); others are 403 FORBIDDEN; another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED. Quiet hours arrive with COM-09 (flag com.quiet_hours).",
-    requirements: ['COM-08', 'BR-COM-01', 'BR-ACC-01', 'API-08'],
+      "COM-08 (I7 slice 2). The property's enabled channels (in-app and email until changed, `version` 0) and the channels the tenant's plan allows. Tenant admin and property manager (property update); others are 403 FORBIDDEN; another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED. COM-09 (I7 slice 8, P1): while the flag com.quiet_hours is on for the tenant the answer adds `quietHours` (the default 22:00 to 07:00, off, until set); with the flag off the field is absent.",
+    requirements: ['COM-08', 'BR-COM-01', 'BR-ACC-01', 'API-08', 'COM-09'],
     auth: true,
     params: z.object({ propertyId: UuidV7Schema }),
     query: ReadParamsSchema,
@@ -3768,8 +3768,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     tag: 'communications',
     summary: 'Choose the channels a property enables',
     description:
-      'COM-08 (I7 slice 2). In-app always stays enabled (422 FINANCIAL_NOTICE_CHANNEL_REQUIRED); a channel the plan does not include is 422 CHANNEL_NOT_IN_PLAN; an archived property is 422 PROPERTY_ARCHIVED. A stale `version` is 409 VERSION_CONFLICT. Tenant admin and property manager. Audited.',
-    requirements: ['COM-08', 'BR-COM-01', 'BR-ACC-01'],
+      "COM-08 (I7 slice 2). In-app always stays enabled (422 FINANCIAL_NOTICE_CHANNEL_REQUIRED); a channel the plan does not include is 422 CHANNEL_NOT_IN_PLAN; an archived property is 422 PROPERTY_ARCHIVED. A stale `version` is 409 VERSION_CONFLICT. Tenant admin and property manager. Audited. COM-09 (I7 slice 8, P1): `quietHours` (enabled, start, end; HH:MM on the property wall clock, start inclusive, end exclusive, across midnight when the end is earlier; start = end or a bad time is 400 VALIDATION_FAILED) is stored with the channels at the same `version`; omitted, the stored window is kept. With the flag com.quiet_hours off a body carrying it is 404 FEATURE_DISABLED. Enabling it on a property whose stored timezone is not valid is 422 PROPERTY_TIMEZONE_INVALID. A changed window releases the property's held messages; dispatch holds again what the new window covers. Inside the window email and WhatsApp wait until it ends; in-app, payment confirmations and the OTP are never held (OQ-325).",
+    requirements: ['COM-08', 'BR-COM-01', 'BR-ACC-01', 'COM-09', 'BR-COM-05'],
     auth: true,
     params: z.object({ propertyId: UuidV7Schema }),
     body: CM.UpdateCommunicationSettingsBody,
