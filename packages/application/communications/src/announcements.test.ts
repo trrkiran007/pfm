@@ -890,6 +890,16 @@ describe('BR-COM-05 / COM-06 audience preview (counts only)', () => {
     const r = await new AnnouncementService(serviceDeps()).preview(admin, PROPERTY, a.id, meta);
     expect(r.ok || r.error.code).toBe('AUDIENCE_EMPTY');
   });
+
+  it('OQ-338 (I7.md "Endpoints": the preview is announcement C): front desk previews; auditor and consumer are 403 FORBIDDEN', async () => {
+    const a = await draft();
+    const s = new AnnouncementService(serviceDeps());
+    expect((await s.preview(actor('FRONT_DESK'), PROPERTY, a.id, meta)).ok).toBe(true);
+    for (const role of ['AUDITOR', 'CONSUMER'] as const) {
+      const r = await s.preview(actor(role), PROPERTY, a.id, meta);
+      expect(r.ok || r.error.code, role).toBe('FORBIDDEN');
+    }
+  });
 });
 
 describe('COM-04 / OQ-336 send now or schedule (Idempotency-Key)', () => {

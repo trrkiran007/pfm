@@ -1,0 +1,645 @@
+import {
+  AnnouncementAttachmentSchema,
+  AnnouncementAttachmentUploadView,
+  AnnouncementAudienceCountsSchema,
+  AnnouncementSchema,
+  AnnouncementsResponse,
+  ErrorEnvelopeSchema,
+  MyAnnouncementSchema,
+  MyAnnouncementsResponse,
+} from '@propsquare/contracts';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startHarness, type Harness } from './support/harness';
+import { auditRows, buildWorld, type World } from './support/world';
+
+/**
+ * I7 slice 7 (COM-04, BR-COM-05, OQ-326, OQ-327, OQ-335, OQ-336, OQ-338, BR-ACC-01, NFR-08; I7.md "Endpoints"): the staff
+ * announcement routes and `/me/announcements` against the real database. Every endpoint has a happy path, validation, permission,
+ * tenant and property isolation (404, the attempt logged), MODULE_DISABLED through HTTP and, for the send, idempotency. The
+ * fan-out itself runs in the worker; the recipients `/me` reads are seeded as the fan-out writes them. Synthetic data only.
+ */
+let h: Harness;
+let w: World;
+let residentMember: string;
+let otherMember: string;
+let betaMember: string;
+
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const EXE = Uint8Array.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]);
+
+async function member(token: string, propertyId: string, n: number): Promise<string> {
+  const res = await h.post(`/properties/${propertyId}/members`, token, {
+    name: `Synthetic Resident ${n}`,
+    mobile: `+9190000007${String(n).padStart(2, '0')}`,
+    email: `resident${n}@example.test`,
+  });
+  if (res.status !== 201) throw new Error(`member: ${res.status} ${JSON.stringify(res.body)}`);
+  await h.db.superPool.query(`UPDATE residency.member SET status = 'active' WHERE id = $1`, [res.body.id]);
+  return res.body.id as string;
+}
+
+beforeAll(async () => {
+  h = await startHarness();
+  w = await buildWorld(h);
+  residentMember = await member(w.alpha.admin.accessToken, w.alpha.p1, 1);
+  otherMember = await member(w.alpha.admin.accessToken, w.alpha.p1, 2);
+  betaMember = await member(w.beta.admin.accessToken, w.beta.p1, 3);
+  // The consumer of alpha is the first resident (a member linked to the user), as the join flow would leave it.
+  await h.db.superPool.query(`UPDATE residency.member SET user_id = $1 WHERE id = $2`, [
+    w.alpha.consumer.userId,
+    residentMember,
+  ]);
+}, 240_000);
+afterAll(async () => {
+  await h?.close();
+});
+
+const list = (p: string) => `/properties/${p}/announcements`;
+const one = (p: string, id: string) => `${list(p)}/${id}`;
+const draft = (over: Record<string, unknown> = {}) => ({
+  title: 'Water supply interruption',
+  body: 'Water supply will be interrupted on Sunday from 10:00 to 14:00.',
+  audience: { kind: 'property' },
+  channels: ['in_app', 'email'],
+  ...over,
+});
+const key = () => `announce-${h.ids.next()}`;
+const send = (p: string, id: string, token: string, body: Record<string, unknown>, k: string | null = key()) =>
+  h.req('post', `${one(p, id)}/send`, { token, body, headers: k ? { 'Idempotency-Key': k } : {} });
+const denials = async (userId: string) =>
+  (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1`, [userId])).length;
+async function create(token: string, p: string, over: Record<string, unknown> = {}) {
+  const res = await h.post(list(p), token, draft(over));
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body as { id: string; version: number; status: string };
+}
+async function withCommunicationsOff(propertyId: string, fn: () => Promise<void>): Promise<void> {
+  const toggle = async (on: boolean) => {
+    const current = await h.get(`/properties/${propertyId}`, w.alpha.admin.accessToken);
+    const res = await h.patch(`/properties/${propertyId}/modules`, w.alpha.admin.accessToken, {
+      modules: { communications: on },
+      version: current.body.version,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+  await toggle(false);
+  try {
+    await fn();
+  } finally {
+    await toggle(true);
+  }
+}
+
+describe('COM-04 POST and GET /properties/{propertyId}/announcements', () => {
+  it('COM-04 / OQ-338: tenant admin, property manager, accountant and front desk create drafts (201, audited); the answer is the strict view', async () => {
+    for (const who of [w.alpha.admin, w.alpha.pm, w.alpha.accountant, w.alpha.frontDesk]) {
+      const res = await h.post(list(w.alpha.p1), who.accessToken, draft());
+      expect(res.status, `${who.role} ${JSON.stringify(res.body)}`).toBe(201);
+      expect(AnnouncementSchema.strict().safeParse(res.body).success, JSON.stringify(res.body)).toBe(true);
+      expect(res.body).toMatchObject({
+        propertyId: w.alpha.p1,
+        status: 'draft',
+        audience: { kind: 'property' },
+        channels: ['in_app', 'email'],
+        scheduledAt: null,
+        recipientCount: null,
+        attachments: [],
+        version: 1,
+      });
+      const audits = await auditRows(h, `action = 'communications.announcement.created' AND entity_id = $1`, [
+        res.body.id,
+      ]);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        entity_type: 'announcement',
+        property_id: w.alpha.p1,
+        actor_user_id: who.userId,
+      });
+    }
+  });
+
+  it('COM-04: validation: a long or two-line title, an empty body, two audience kinds, an unknown kind or channel, a malformed id and unknown fields are 400', async () => {
+    for (const b of [
+      draft({ title: 'x'.repeat(151) }),
+      draft({ title: 'one\ntwo' }),
+      draft({ body: '' }),
+      draft({ audience: { kind: 'property', memberIds: [residentMember] } }),
+      draft({ audience: { kind: 'tower' } }),
+      draft({ audience: { kind: 'members', memberIds: ['GM-1'] } }),
+      draft({ audience: { kind: 'defaulters', minDaysOverdue: 0 } }),
+      draft({ channels: ['sms'] }),
+      draft({ channels: [] }),
+      draft({ tenantId: w.beta.tenantId }),
+    ]) {
+      const res = await h.post(list(w.alpha.p1), w.alpha.admin.accessToken, b);
+      expect([res.status, res.body.error?.code], JSON.stringify(b)).toEqual([400, 'VALIDATION_FAILED']);
+    }
+  });
+
+  it('OQ-338: auditor and consumer cannot create (403 FORBIDDEN); nothing is stored', async () => {
+    const before = await h.db.superPool.query(`SELECT count(*)::int AS n FROM communications.announcement`);
+    for (const who of [w.alpha.auditor, w.alpha.consumer]) {
+      const res = await h.post(list(w.alpha.p1), who.accessToken, draft());
+      expect([res.status, res.body.error?.code], who.role).toEqual([403, 'FORBIDDEN']);
+    }
+    const after = await h.db.superPool.query(`SELECT count(*)::int AS n FROM communications.announcement`);
+    expect(after.rows[0].n).toBe(before.rows[0].n);
+  });
+
+  it('API-08: the list is cursor-paged newest first, filtered by status, narrowed by fields; the auditor reads; the consumer is 403', async () => {
+    const a = await create(w.alpha.pm.accessToken, w.alpha.p2);
+    const b = await create(w.alpha.admin.accessToken, w.alpha.p2);
+    const first = await h.get(list(w.alpha.p2), w.alpha.auditor.accessToken, { limit: 1 });
+    // The auditor is scoped to p1 only: p2 is another property (404, logged); the tenant admin pages p2.
+    expect(first.status).toBe(404);
+    const p1 = await h.get(list(w.alpha.p2), w.alpha.admin.accessToken, { limit: 1 });
+    expect(p1.status, JSON.stringify(p1.body)).toBe(200);
+    expect(AnnouncementsResponse.safeParse(p1.body).success).toBe(true);
+    expect(p1.body.items.map((i: { id: string }) => i.id)).toEqual([b.id]);
+    expect(p1.body.pageInfo.hasNextPage).toBe(true);
+    const p2 = await h.get(list(w.alpha.p2), w.alpha.admin.accessToken, {
+      limit: 1,
+      cursor: p1.body.pageInfo.nextCursor,
+    });
+    expect(p2.body.items.map((i: { id: string }) => i.id)).toEqual([a.id]);
+    const narrowed = await h.get(list(w.alpha.p2), w.alpha.admin.accessToken, { fields: 'id,status', status: 'draft' });
+    expect(narrowed.body.items[0]).toEqual({ id: b.id, status: 'draft' });
+    const none = await h.get(list(w.alpha.p2), w.alpha.admin.accessToken, { status: 'sent' });
+    expect(none.body.items).toEqual([]);
+    const auditorP1 = await h.get(list(w.alpha.p1), w.alpha.auditor.accessToken);
+    expect(auditorP1.status).toBe(200);
+    for (const q of [{ limit: 0 }, { status: 'overdue' }, { offset: 10 }]) {
+      const bad = await h.get(list(w.alpha.p2), w.alpha.admin.accessToken, q);
+      expect([bad.status, bad.body.error?.code], JSON.stringify(q)).toEqual([400, 'VALIDATION_FAILED']);
+    }
+    const consumer = await h.get(list(w.alpha.p1), w.alpha.consumer.accessToken);
+    expect([consumer.status, consumer.body.error?.code]).toEqual([403, 'FORBIDDEN']);
+  });
+
+  it('BR-ACC-01: GET one answers the view; a malformed or unknown id is 404', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const res = await h.get(one(w.alpha.p1, a.id), w.alpha.auditor.accessToken);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: a.id, status: 'draft', version: 1 });
+    expect((await h.get(one(w.alpha.p1, 'GM-1'), w.alpha.admin.accessToken)).status).toBe(404);
+    expect((await h.get(one(w.alpha.p1, h.ids.next()), w.alpha.admin.accessToken)).status).toBe(404);
+  });
+});
+
+describe('COM-04 PATCH /properties/{propertyId}/announcements/{announcementId}', () => {
+  it('COM-04: tenant admin and property manager edit a draft with its version (audited); a stale version is 409 VERSION_CONFLICT', async () => {
+    const a = await create(w.alpha.accountant.accessToken, w.alpha.p1);
+    const res = await h.patch(one(w.alpha.p1, a.id), w.alpha.pm.accessToken, {
+      version: 1,
+      title: 'Lift maintenance',
+      audience: { kind: 'members', memberIds: [otherMember, residentMember] },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({
+      title: 'Lift maintenance',
+      audience: { kind: 'members', memberIds: [otherMember, residentMember].sort() },
+      version: 2,
+    });
+    expect(
+      await auditRows(h, `action = 'communications.announcement.updated' AND entity_id = $1`, [a.id]),
+    ).toHaveLength(1);
+    const stale = await h.patch(one(w.alpha.p1, a.id), w.alpha.admin.accessToken, { version: 1, title: 'Again' });
+    expect([stale.status, stale.body.error?.code]).toEqual([409, 'VERSION_CONFLICT']);
+  });
+
+  it('OQ-338: accountant, front desk, auditor and consumer cannot edit (403); validation is 400; a sending one is 409 INVALID_STATE', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    for (const who of [w.alpha.accountant, w.alpha.frontDesk, w.alpha.auditor, w.alpha.consumer]) {
+      const res = await h.patch(one(w.alpha.p1, a.id), who.accessToken, { version: 1, title: 'x' });
+      expect([res.status, res.body.error?.code], who.role).toEqual([403, 'FORBIDDEN']);
+    }
+    for (const b of [{ title: 'x' }, { version: 1 }, { version: 1, status: 'sent' }, { version: 1, body: '' }]) {
+      const res = await h.patch(one(w.alpha.p1, a.id), w.alpha.admin.accessToken, b);
+      expect([res.status, res.body.error?.code], JSON.stringify(b)).toEqual([400, 'VALIDATION_FAILED']);
+    }
+    const sent = await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, { version: 1 });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    const late = await h.patch(one(w.alpha.p1, a.id), w.alpha.admin.accessToken, { version: 1, title: 'Too late' });
+    expect([late.status, late.body.error?.code]).toEqual([409, 'INVALID_STATE']);
+  });
+});
+
+describe('BR-COM-05 / COM-06 POST .../announcements/{announcementId}/audience-preview', () => {
+  it('BR-COM-05: counts per channel only; a resident who opted out of announcement email is not counted for email', async () => {
+    const a = await create(w.alpha.pm.accessToken, w.alpha.p1, {
+      audience: { kind: 'members', memberIds: [residentMember, otherMember] },
+      channels: ['in_app', 'email', 'whatsapp'],
+    });
+    const before = await h.post(`${one(w.alpha.p1, a.id)}/audience-preview`, w.alpha.frontDesk.accessToken, {});
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    expect(AnnouncementAudienceCountsSchema.strict().safeParse(before.body).success).toBe(true);
+    expect(before.body).toMatchObject({ recipients: 2, channels: { email: 2, whatsapp: 0 } });
+    expect(JSON.stringify(before.body)).not.toContain('resident');
+    const prefs = await h.get('/me/notification-preferences', w.alpha.consumer.accessToken);
+    const off = await h.put('/me/notification-preferences', w.alpha.consumer.accessToken, {
+      version: prefs.body.version,
+      changes: [{ type: 'announcement', channel: 'email', enabled: false }],
+    });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    const after = await h.post(`${one(w.alpha.p1, a.id)}/audience-preview`, w.alpha.frontDesk.accessToken, {});
+    expect(after.body).toMatchObject({ recipients: 2, channels: { email: 1 } });
+    const restore = await h.put('/me/notification-preferences', w.alpha.consumer.accessToken, {
+      version: off.body.version,
+      changes: [{ type: 'announcement', channel: 'email', enabled: true }],
+    });
+    expect(restore.status).toBe(200);
+  });
+
+  it('COM-04 / OQ-327: every audience kind is wired through the published queries; one that resolves no member is 422 AUDIENCE_EMPTY (another property’s member included)', async () => {
+    const node = await h.post(`/properties/${w.alpha.p2}/structure-nodes`, w.alpha.admin.accessToken, {
+      name: 'Tower Z',
+      kind: 'tower',
+      parentId: null,
+    });
+    const nodeId = (node.body?.id as string | undefined) ?? h.ids.next();
+    for (const audience of [
+      { kind: 'structure_nodes', structureNodeIds: [nodeId] },
+      { kind: 'unit_types', unitTypeIds: [h.ids.next()] },
+      { kind: 'occupancy_types', occupancyTypes: ['owner'] },
+      { kind: 'defaulters', minDaysOverdue: 1 },
+      { kind: 'members', memberIds: [residentMember, betaMember] },
+    ]) {
+      const a = await create(w.alpha.admin.accessToken, w.alpha.p2, { audience });
+      const res = await h.post(`${one(w.alpha.p2, a.id)}/audience-preview`, w.alpha.admin.accessToken, {});
+      expect([res.status, res.body.error?.code], JSON.stringify(audience)).toEqual([422, 'AUDIENCE_EMPTY']);
+      expect(ErrorEnvelopeSchema.safeParse(res.body).success).toBe(true);
+    }
+    const whole = await create(w.alpha.admin.accessToken, w.alpha.p1, { audience: { kind: 'property' } });
+    const res = await h.post(`${one(w.alpha.p1, whole.id)}/audience-preview`, w.alpha.admin.accessToken, {});
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.recipients).toBe(2);
+  });
+
+  it('OQ-338 (I7.md: preview is announcement C): auditor and consumer are 403 FORBIDDEN', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    for (const who of [w.alpha.auditor, w.alpha.consumer]) {
+      const res = await h.post(`${one(w.alpha.p1, a.id)}/audience-preview`, who.accessToken, {});
+      expect([res.status, res.body.error?.code], who.role).toEqual([403, 'FORBIDDEN']);
+    }
+  });
+});
+
+describe('COM-04 / OQ-336 POST .../announcements/{announcementId}/send (Idempotency-Key)', () => {
+  it('COM-04: send now: draft -> sending with the fan-out event in the same transaction (audited); the same key replays; another key is 409 INVALID_STATE', async () => {
+    const a = await create(w.alpha.frontDesk.accessToken, w.alpha.p1);
+    const k = key();
+    const res = await send(w.alpha.p1, a.id, w.alpha.frontDesk.accessToken, { version: 1 }, k);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(AnnouncementSchema.strict().safeParse(res.body).success).toBe(true);
+    expect(res.body).toMatchObject({ id: a.id, status: 'sending', sendStartedAt: expect.any(String), version: 2 });
+    const events = await h.db.superPool.query(
+      `SELECT tenant_id, property_id, payload FROM communications.outbox_event WHERE type = $1 AND aggregate_id = $2`,
+      ['communications.announcement.send-requested.v1', a.id],
+    );
+    expect(events.rows).toEqual([
+      { tenant_id: w.alpha.tenantId, property_id: w.alpha.p1, payload: { announcementId: a.id } },
+    ]);
+    expect(
+      await auditRows(h, `action = 'communications.announcement.send_requested' AND entity_id = $1`, [a.id]),
+    ).toHaveLength(1);
+    const replay = await send(w.alpha.p1, a.id, w.alpha.frontDesk.accessToken, { version: 1 }, k);
+    expect([replay.status, replay.body]).toEqual([200, res.body]);
+    const other = await send(w.alpha.p1, a.id, w.alpha.frontDesk.accessToken, { version: 2 });
+    expect([other.status, other.body.error?.code]).toEqual([409, 'INVALID_STATE']);
+    const count = await h.db.superPool.query(
+      `SELECT count(*)::int AS n FROM communications.outbox_event WHERE type = $1 AND aggregate_id = $2`,
+      ['communications.announcement.send-requested.v1', a.id],
+    );
+    expect(count.rows[0].n).toBe(1);
+  });
+
+  it('BR-COM-02 / ADR-0007 @concurrency: five parallel sends with one key give one transition, one event and the same answer', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const k = key();
+    const all = await Promise.all(
+      Array.from({ length: 5 }, () => send(w.alpha.p1, a.id, w.alpha.admin.accessToken, { version: 1 }, k)),
+    );
+    const done = all.filter((r) => r.status === 200);
+    expect(done.length).toBeGreaterThanOrEqual(1);
+    for (const r of all) expect([200, 409]).toContain(r.status);
+    for (const r of done) expect(r.body).toEqual(done[0]!.body);
+    const count = await h.db.superPool.query(
+      `SELECT count(*)::int AS n FROM communications.outbox_event WHERE type = $1 AND aggregate_id = $2`,
+      ['communications.announcement.send-requested.v1', a.id],
+    );
+    expect(count.rows[0].n).toBe(1);
+  });
+
+  it('COM-04: a scheduled send: draft -> scheduled, no fan-out event yet; a past or too distant instant is 400; a stale version is 409', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const now = h.clock.now().getTime();
+    for (const at of [new Date(now - 60_000), new Date(now + 91 * 86_400_000)]) {
+      const bad = await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, {
+        version: 1,
+        scheduledAt: at.toISOString(),
+      });
+      expect([bad.status, bad.body.error?.code], at.toISOString()).toEqual([400, 'VALIDATION_FAILED']);
+    }
+    const stale = await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, { version: 7 });
+    expect([stale.status, stale.body.error?.code]).toEqual([409, 'VERSION_CONFLICT']);
+    const at = new Date(now + 3_600_000).toISOString();
+    const res = await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, { version: 1, scheduledAt: at });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ status: 'scheduled', scheduledAt: at, sendStartedAt: null });
+    const events = await h.db.superPool.query(`SELECT 1 FROM communications.outbox_event WHERE aggregate_id = $1`, [
+      a.id,
+    ]);
+    expect(events.rows).toHaveLength(0);
+    expect(
+      await auditRows(h, `action = 'communications.announcement.scheduled' AND entity_id = $1`, [a.id]),
+    ).toHaveLength(1);
+  });
+
+  it('ADR-0007: no key is 400 IDEMPOTENCY_KEY_REQUIRED; validation is 400; auditor and consumer are 403', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const none = await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, { version: 1 }, null);
+    expect([none.status, none.body.error?.code]).toEqual([400, 'IDEMPOTENCY_KEY_REQUIRED']);
+    for (const b of [{}, { version: 1, scheduledAt: '20-12-2026' }, { version: 1, channels: ['email'] }]) {
+      const res = await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, b);
+      expect([res.status, res.body.error?.code], JSON.stringify(b)).toEqual([400, 'VALIDATION_FAILED']);
+    }
+    for (const who of [w.alpha.auditor, w.alpha.consumer]) {
+      const res = await send(w.alpha.p1, a.id, who.accessToken, { version: 1 });
+      expect([res.status, res.body.error?.code], who.role).toEqual([403, 'FORBIDDEN']);
+    }
+  });
+
+  it('OQ-336: at 100% of the plan’s monthly volume the send is 422 PLAN_LIMIT_REACHED and nothing changes; an empty audience is 422 AUDIENCE_EMPTY', async () => {
+    const plan = await h.db.superPool.query<{ l: number | null }>(
+      `SELECT (p.limits ->> 'monthlyNotifications')::int AS l FROM tenancy.tenant t JOIN tenancy.plan p ON p.id = t.plan_id WHERE t.id = $1`,
+      [w.beta.tenantId],
+    );
+    const limit = plan.rows[0]?.l;
+    expect(limit, 'the seeded plan has a monthly notification volume').toEqual(expect.any(Number));
+    const month = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' })
+      .format(h.clock.now())
+      .slice(0, 7);
+    const counter = h.ids.next();
+    await h.db.superPool.query(
+      `INSERT INTO communications.usage_counter (id, tenant_id, usage_month, channel, count) VALUES ($1, $2, $3, 'email', $4)`,
+      [counter, w.beta.tenantId, month, limit],
+    );
+    try {
+      const a = await create(w.beta.admin.accessToken, w.beta.p1);
+      const res = await send(w.beta.p1, a.id, w.beta.admin.accessToken, { version: 1 });
+      expect([res.status, res.body.error?.code], JSON.stringify(res.body)).toEqual([422, 'PLAN_LIMIT_REACHED']);
+      expect((await h.get(one(w.beta.p1, a.id), w.beta.admin.accessToken)).body).toMatchObject({
+        status: 'draft',
+        version: 1,
+      });
+    } finally {
+      await h.db.superPool.query(`DELETE FROM communications.usage_counter WHERE id = $1`, [counter]);
+    }
+    const empty = await create(w.beta.admin.accessToken, w.beta.p1, {
+      audience: { kind: 'members', memberIds: [residentMember] },
+    });
+    const res = await send(w.beta.p1, empty.id, w.beta.admin.accessToken, { version: 1 });
+    expect([res.status, res.body.error?.code]).toEqual([422, 'AUDIENCE_EMPTY']);
+  });
+});
+
+describe('COM-04 / OQ-335 POST .../announcements/{announcementId}/cancel', () => {
+  it('OQ-335: a draft and a scheduled one are cancelled with their version (audited); a sending one is 409 INVALID_STATE; stale is 409', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const at = new Date(h.clock.now().getTime() + 7_200_000).toISOString();
+    expect((await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, { version: 1, scheduledAt: at })).status).toBe(200);
+    const stale = await h.post(`${one(w.alpha.p1, a.id)}/cancel`, w.alpha.pm.accessToken, { version: 1 });
+    expect([stale.status, stale.body.error?.code]).toEqual([409, 'VERSION_CONFLICT']);
+    const res = await h.post(`${one(w.alpha.p1, a.id)}/cancel`, w.alpha.pm.accessToken, { version: 2 });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ status: 'cancelled', cancelledAt: expect.any(String), version: 3 });
+    expect(
+      await auditRows(h, `action = 'communications.announcement.cancelled' AND entity_id = $1`, [a.id]),
+    ).toHaveLength(1);
+    const d = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    expect((await h.post(`${one(w.alpha.p1, d.id)}/cancel`, w.alpha.admin.accessToken, { version: 1 })).status).toBe(
+      200,
+    );
+    const s = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    expect((await send(w.alpha.p1, s.id, w.alpha.admin.accessToken, { version: 1 })).status).toBe(200);
+    const late = await h.post(`${one(w.alpha.p1, s.id)}/cancel`, w.alpha.admin.accessToken, { version: 2 });
+    expect([late.status, late.body.error?.code]).toEqual([409, 'INVALID_STATE']);
+  });
+
+  it('OQ-338: accountant, front desk, auditor and consumer cannot cancel (403); validation is 400', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    for (const who of [w.alpha.accountant, w.alpha.frontDesk, w.alpha.auditor, w.alpha.consumer]) {
+      const res = await h.post(`${one(w.alpha.p1, a.id)}/cancel`, who.accessToken, { version: 1 });
+      expect([res.status, res.body.error?.code], who.role).toEqual([403, 'FORBIDDEN']);
+    }
+    for (const b of [{}, { version: 0 }, { version: 1, reason: 'x' }]) {
+      const res = await h.post(`${one(w.alpha.p1, a.id)}/cancel`, w.alpha.admin.accessToken, b);
+      expect([res.status, res.body.error?.code], JSON.stringify(b)).toEqual([400, 'VALIDATION_FAILED']);
+    }
+  });
+});
+
+describe('OQ-326 / API-07 attachments: signed upload and magic-byte confirm', () => {
+  it('OQ-326: a signed upload under a UUID key; confirm checks the stored object; the read signs a download; at most three', async () => {
+    const a = await create(w.alpha.frontDesk.accessToken, w.alpha.p1);
+    const upload = async (contentType = 'image/png', sizeBytes = 2048) =>
+      h.post(`${one(w.alpha.p1, a.id)}/attachments/upload-url`, w.alpha.frontDesk.accessToken, {
+        fileName: 'notice.png',
+        contentType,
+        sizeBytes,
+      });
+    const res = await upload();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(AnnouncementAttachmentUploadView.strict().safeParse(res.body).success).toBe(true);
+    expect(res.body.key).toBe(`announcements/${w.alpha.tenantId}/${w.alpha.p1}/${a.id}/${res.body.attachmentId}`);
+    const confirmUrl = (attachmentId: string) => `${one(w.alpha.p1, a.id)}/attachments/${attachmentId}/confirm`;
+    const missing = await h.post(confirmUrl(res.body.attachmentId), w.alpha.frontDesk.accessToken, {});
+    expect([missing.status, missing.body.error?.code]).toEqual([404, 'NOT_FOUND']);
+    h.uploads.stored(res.body.key, { contentType: 'image/png', sizeBytes: 2048, head: EXE });
+    const forged = await h.post(confirmUrl(res.body.attachmentId), w.alpha.frontDesk.accessToken, {});
+    expect([forged.status, forged.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+    h.uploads.stored(res.body.key, { contentType: 'image/png', sizeBytes: 2048, head: PNG });
+    const ok = await h.post(confirmUrl(res.body.attachmentId), w.alpha.frontDesk.accessToken, {});
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(AnnouncementAttachmentSchema.strict().safeParse(ok.body).success).toBe(true);
+    expect(ok.body).toMatchObject({ id: res.body.attachmentId, contentType: 'image/png', sizeBytes: 2048 });
+    const again = await h.post(confirmUrl(res.body.attachmentId), w.alpha.frontDesk.accessToken, {});
+    expect([again.status, again.body.id]).toEqual([200, res.body.attachmentId]);
+    expect(
+      await auditRows(h, `action = 'communications.announcement.attachment_confirmed' AND entity_id = $1`, [a.id]),
+    ).toHaveLength(1);
+    const read = await h.get(one(w.alpha.p1, a.id), w.alpha.auditor.accessToken);
+    expect(read.body.attachments).toEqual([
+      expect.objectContaining({ id: res.body.attachmentId, downloadUrl: expect.any(String) }),
+    ]);
+    for (let i = 0; i < 2; i += 1) {
+      const more = await upload('application/pdf', 1024);
+      h.uploads.stored(more.body.key, { contentType: 'application/pdf', sizeBytes: 1024 });
+      expect((await h.post(confirmUrl(more.body.attachmentId), w.alpha.frontDesk.accessToken, {})).status).toBe(200);
+    }
+    const fourth = await upload();
+    expect([fourth.status, fourth.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+  });
+
+  it('OQ-326: validation (type, size, name, unknown fields) is 400; auditor and consumer are 403; a sent one is 409 INVALID_STATE', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const url = `${one(w.alpha.p1, a.id)}/attachments/upload-url`;
+    for (const b of [
+      { fileName: 'a.exe', contentType: 'application/x-msdownload', sizeBytes: 10 },
+      { fileName: 'a.pdf', contentType: 'application/pdf', sizeBytes: 5 * 1024 * 1024 + 1 },
+      { fileName: '', contentType: 'image/png', sizeBytes: 10 },
+      { fileName: 'a.png', contentType: 'image/png', sizeBytes: 10, key: 'x' },
+    ]) {
+      const res = await h.post(url, w.alpha.admin.accessToken, b);
+      expect([res.status, res.body.error?.code], JSON.stringify(b)).toEqual([400, 'VALIDATION_FAILED']);
+    }
+    const body = { fileName: 'a.png', contentType: 'image/png', sizeBytes: 10 };
+    for (const who of [w.alpha.auditor, w.alpha.consumer]) {
+      const res = await h.post(url, who.accessToken, body);
+      expect([res.status, res.body.error?.code], who.role).toEqual([403, 'FORBIDDEN']);
+    }
+    expect((await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, { version: 1 })).status).toBe(200);
+    const late = await h.post(url, w.alpha.admin.accessToken, body);
+    expect([late.status, late.body.error?.code]).toEqual([409, 'INVALID_STATE']);
+  });
+});
+
+describe('COM-04 / BR-ACC-02 GET /me/announcements and /me/announcements/{announcementId}', () => {
+  it('BR-ACC-02: a resident reads only the sending or sent announcements addressed to them; another one is 404 (logged)', async () => {
+    const mine = await create(w.alpha.admin.accessToken, w.alpha.p1, { title: 'For the resident' });
+    const notMine = await create(w.alpha.admin.accessToken, w.alpha.p1, { title: 'For someone else' });
+    const unsent = await create(w.alpha.admin.accessToken, w.alpha.p1, { title: 'Still a draft' });
+    for (const a of [mine, notMine])
+      expect((await send(w.alpha.p1, a.id, w.alpha.admin.accessToken, { version: 1 })).status).toBe(200);
+    // The fan-out's recipient rows, as the worker writes them (synthetic).
+    const recipient = (announcementId: string, memberId: string) =>
+      h.db.superPool.query(
+        `INSERT INTO communications.announcement_recipient (id, tenant_id, property_id, announcement_id, member_id)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [h.ids.next(), w.alpha.tenantId, w.alpha.p1, announcementId, memberId],
+      );
+    await recipient(mine.id, residentMember);
+    await recipient(notMine.id, otherMember);
+    await recipient(unsent.id, residentMember);
+    const res = await h.get('/me/announcements', w.alpha.consumer.accessToken);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(MyAnnouncementsResponse.safeParse(res.body).success).toBe(true);
+    expect(res.body.items.map((i: { id: string }) => i.id)).toEqual([mine.id]);
+    const got = await h.get(`/me/announcements/${mine.id}`, w.alpha.consumer.accessToken);
+    expect(got.status).toBe(200);
+    expect(MyAnnouncementSchema.strict().safeParse(got.body).success, JSON.stringify(got.body)).toBe(true);
+    expect(got.body).toMatchObject({ id: mine.id, title: 'For the resident', propertyId: w.alpha.p1 });
+    const before = await denials(w.alpha.consumer.userId);
+    for (const id of [notMine.id, unsent.id]) {
+      const other = await h.get(`/me/announcements/${id}`, w.alpha.consumer.accessToken);
+      expect([other.status, other.body.error?.code]).toEqual([404, 'NOT_FOUND']);
+    }
+    expect(await denials(w.alpha.consumer.userId)).toBe(before + 2);
+    const bad = await h.get('/me/announcements', w.alpha.consumer.accessToken, { limit: 0 });
+    expect([bad.status, bad.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+    const staff = await h.get('/me/announcements', w.alpha.pm.accessToken);
+    expect(staff.status).toBe(200);
+    expect(staff.body.items).toEqual([]);
+  });
+});
+
+describe('@isolation NFR-08 / BR-ACC-01 announcements across tenants and properties', () => {
+  it('NFR-08 @isolation: another tenant’s announcement, under either property path, is 404 on every route and each attempt is logged; nothing changes', async () => {
+    const b = await create(w.beta.admin.accessToken, w.beta.p1);
+    const att = await h.post(`${one(w.beta.p1, b.id)}/attachments/upload-url`, w.beta.admin.accessToken, {
+      fileName: 'a.png',
+      contentType: 'image/png',
+      sizeBytes: 10,
+    });
+    expect(att.status).toBe(200);
+    const t = w.alpha.admin.accessToken;
+    const before = await denials(w.alpha.admin.userId);
+    let attempts = 0;
+    for (const p of [w.alpha.p1, w.beta.p1]) {
+      for (const res of [
+        await h.get(one(p, b.id), t),
+        await h.patch(one(p, b.id), t, { version: 1, title: 'Taken over' }),
+        await h.post(`${one(p, b.id)}/audience-preview`, t, {}),
+        await send(p, b.id, t, { version: 1 }),
+        await h.post(`${one(p, b.id)}/cancel`, t, { version: 1 }),
+        await h.post(`${one(p, b.id)}/attachments/upload-url`, t, {
+          fileName: 'a.png',
+          contentType: 'image/png',
+          sizeBytes: 10,
+        }),
+        await h.post(`${one(p, b.id)}/attachments/${att.body.attachmentId}/confirm`, t, {}),
+      ]) {
+        attempts += 1;
+        expect([res.status, res.body.error?.code], `${p} #${attempts}`).toEqual([404, 'NOT_FOUND']);
+      }
+    }
+    const listOther = await h.get(list(w.beta.p1), t);
+    const createOther = await h.post(list(w.beta.p1), t, draft());
+    for (const res of [listOther, createOther]) expect(res.status).toBe(404);
+    expect(await denials(w.alpha.admin.userId)).toBe(before + attempts + 2);
+    const still = await h.get(one(w.beta.p1, b.id), w.beta.admin.accessToken);
+    expect(still.body).toMatchObject({ status: 'draft', version: 1, title: 'Water supply interruption' });
+    const consumerBefore = await denials(w.alpha.consumer.userId);
+    const me = await h.get(`/me/announcements/${b.id}`, w.alpha.consumer.accessToken);
+    expect(me.status).toBe(404);
+    expect(await denials(w.alpha.consumer.userId)).toBe(consumerBefore + 1);
+  });
+
+  it('NFR-08 @isolation: a property manager scoped to p1 gets 404 (logged) for p2’s announcements and list', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p2);
+    const before = await denials(w.alpha.pm.userId);
+    for (const res of [
+      await h.get(list(w.alpha.p2), w.alpha.pm.accessToken),
+      await h.get(one(w.alpha.p2, a.id), w.alpha.pm.accessToken),
+      await h.get(one(w.alpha.p1, a.id), w.alpha.pm.accessToken),
+      await send(w.alpha.p2, a.id, w.alpha.pm.accessToken, { version: 1 }),
+    ])
+      expect(res.status).toBe(404);
+    expect(await denials(w.alpha.pm.userId)).toBe(before + 4);
+  });
+});
+
+describe('ORG-04 the communications module disabled: every announcement endpoint is 403 MODULE_DISABLED through HTTP', () => {
+  it('ORG-04: staff routes and /me are 403 MODULE_DISABLED while the module is off; nothing changes', async () => {
+    const a = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const t = w.alpha.admin.accessToken;
+    await withCommunicationsOff(w.alpha.p1, async () => {
+      for (const res of [
+        await h.post(list(w.alpha.p1), t, draft()),
+        await h.get(list(w.alpha.p1), t),
+        await h.get(one(w.alpha.p1, a.id), t),
+        await h.patch(one(w.alpha.p1, a.id), t, { version: 1, title: 'Off' }),
+        await h.post(`${one(w.alpha.p1, a.id)}/audience-preview`, t, {}),
+        await send(w.alpha.p1, a.id, t, { version: 1 }),
+        await h.post(`${one(w.alpha.p1, a.id)}/cancel`, t, { version: 1 }),
+        await h.post(`${one(w.alpha.p1, a.id)}/attachments/upload-url`, t, {
+          fileName: 'a.png',
+          contentType: 'image/png',
+          sizeBytes: 10,
+        }),
+        await h.post(`${one(w.alpha.p1, a.id)}/attachments/${h.ids.next()}/confirm`, t, {}),
+        await h.get('/me/announcements', w.alpha.consumer.accessToken),
+        await h.get(`/me/announcements/${a.id}`, w.alpha.consumer.accessToken),
+      ])
+        expect([res.status, res.body.error?.code]).toEqual([403, 'MODULE_DISABLED']);
+    });
+    expect((await h.get(one(w.alpha.p1, a.id), t)).body).toMatchObject({ status: 'draft', version: 1 });
+  });
+
+  it('BR-ACC-01: an archived property refuses writes (422 PROPERTY_ARCHIVED); no bearer token is 401', async () => {
+    const a = await create(w.beta.admin.accessToken, w.beta.p2);
+    await h.db.superPool.query(`UPDATE tenancy.property SET status = 'archived' WHERE id = $1`, [w.beta.p2]);
+    try {
+      const created = await h.post(list(w.beta.p2), w.beta.admin.accessToken, draft());
+      expect([created.status, created.body.error?.code]).toEqual([422, 'PROPERTY_ARCHIVED']);
+      const sent = await send(w.beta.p2, a.id, w.beta.admin.accessToken, { version: 1 });
+      expect([sent.status, sent.body.error?.code]).toEqual([422, 'PROPERTY_ARCHIVED']);
+    } finally {
+      await h.db.superPool.query(`UPDATE tenancy.property SET status = 'active' WHERE id = $1`, [w.beta.p2]);
+    }
+    for (const res of [await h.get(list(w.beta.p2), null), await h.get('/me/announcements', null)]) {
+      expect(res.status).toBe(401);
+      expect(ErrorEnvelopeSchema.safeParse(res.body).success).toBe(true);
+    }
+  });
+});
