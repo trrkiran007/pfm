@@ -20,6 +20,7 @@ import {
   type CommunicationsSettingsDeps,
   type CommunicationsSettingsTx,
   type PropertyMessagingFacts,
+  type QuietHoldRelease,
   type RecipientRef,
   type StoredChannelSetting,
   type UsageAlertMarker,
@@ -1097,5 +1098,179 @@ describe('R15 / OQ-360 PreferenceBackfill (members created before slice 2)', () 
   it('NFR-08: the backfill of one tenant writes that tenant only', async () => {
     await backfill().run(OTHER_TENANT);
     expect(w.prefs.map((p) => [p.tenantId, p.key])).toEqual([[OTHER_TENANT, `member:${ID(9201)}`]]);
+  });
+});
+
+// ---------------------------------------------------------------- COM-09 quiet hours (I7 slice 8) ------------------------------
+
+describe('COM-09 GET and PUT /properties/{propertyId}/communication-settings with quiet hours (use case, flag com.quiet_hours)', () => {
+  let flag = true;
+  let releases: { propertyId: string | null; which: QuietHoldRelease }[] = [];
+  /** The settings ports with the flag, a channel-setting store that keeps the quiet hours, and the hold store's releases. */
+  function quietDeps(): CommunicationsSettingsDeps {
+    const base = deps();
+    return {
+      ...base,
+      quietHoursFlag: { isOn: async () => flag },
+      uow: {
+        run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsSettingsTx) => Promise<T>) =>
+          base.uow.run(scope, (tx) => {
+            const rowOf = (id: string) => w.settings.find((x) => x.tenantId === scope.tenantId && x.row.id === id);
+            return fn({
+              ...tx,
+              channelSettings: {
+                get: (o) => tx.channelSettings.get(o),
+                insert: async (id, channels, quietHours) => {
+                  const saved = await tx.channelSettings.insert(id, channels);
+                  const s = saved && rowOf(saved.id);
+                  if (s && quietHours) s.row = { ...s.row, quietHours };
+                  return s ? { ...s.row } : saved;
+                },
+                update: async (id, channels, expected, quietHours) => {
+                  const saved = await tx.channelSettings.update(id, channels, expected);
+                  const s = saved && rowOf(saved.id);
+                  if (s && quietHours) s.row = { ...s.row, quietHours };
+                  return s ? { ...s.row } : saved;
+                },
+              },
+              quietHolds: {
+                hold: async () => true,
+                release: async (_now, which) => (releases.push({ propertyId: scope.propertyId ?? null, which }), 2),
+              },
+            });
+          }),
+      },
+    };
+  }
+  const svc = () => new ChannelSettingsService(quietDeps());
+  const ta = actor('TENANT_ADMIN');
+  const night = { enabled: true, start: '22:00', end: '07:00' };
+
+  beforeEach(() => {
+    flag = true;
+    releases = [];
+  });
+
+  it('COM-09 / OQ-325: flag on: GET adds the quiet hours, the default 22:00 to 07:00 off (version 0)', async () => {
+    const r = await svc().get(actor('PROPERTY_MANAGER'), PROPERTY, meta);
+    if (!r.ok) throw new Error(r.error.code);
+    expect(r.value).toEqual({
+      propertyId: PROPERTY,
+      enabledChannels: ['in_app', 'email'],
+      planChannels: ['in_app', 'email', 'whatsapp'],
+      version: 0,
+      updatedAt: null,
+      quietHours: { enabled: false, start: '22:00', end: '07:00' },
+    });
+  });
+
+  it('COM-09 / Q-12: flag off: GET has no quiet-hours field (as before); a PUT that sets them is 404 FEATURE_DISABLED and writes nothing', async () => {
+    flag = false;
+    const g = await svc().get(ta, PROPERTY, meta);
+    expect(g.ok && 'quietHours' in g.value).toBe(false);
+    const r = await svc().put(
+      ta,
+      PROPERTY,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night },
+      meta,
+    );
+    expect(!r.ok && [r.error.code, r.error.details]).toEqual(['FEATURE_DISABLED', [{ field: 'quietHours' }]]);
+    expect([w.settings, w.audit, releases]).toEqual([[], [], []]);
+    const plain = await svc().put(ta, PROPERTY, { version: 0, enabledChannels: ['in_app', 'email'] }, meta);
+    expect(plain.ok && 'quietHours' in plain.value).toBe(false);
+  });
+
+  it('COM-09: the tenant admin sets 22:00 to 07:00 on; stored with the version, audited before and after, held messages released', async () => {
+    const r = await svc().put(
+      ta,
+      PROPERTY,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night },
+      meta,
+    );
+    if (!r.ok) throw new Error(r.error.code);
+    expect(r.value).toMatchObject({ version: 1, quietHours: night });
+    expect(w.audit[0]).toMatchObject({
+      action: 'communications.channel-settings.updated',
+      before: { enabledChannels: ['in_app', 'email'], quietHours: { enabled: false, start: '22:00', end: '07:00' } },
+      after: { enabledChannels: ['in_app', 'email'], quietHours: night },
+    });
+    expect(releases).toEqual([{ propertyId: PROPERTY, which: { kind: 'property', propertyId: PROPERTY } }]);
+    const g = await svc().get(actor('PROPERTY_MANAGER'), PROPERTY, meta);
+    expect(g.ok && g.value.quietHours).toEqual(night);
+  });
+
+  it('COM-09 / OQ-452: the property manager edits the window; a PUT that leaves the quiet hours as they are releases nothing', async () => {
+    await svc().put(ta, PROPERTY, { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night }, meta);
+    releases = [];
+    const pm = actor('PROPERTY_MANAGER');
+    const same = await svc().put(pm, PROPERTY, { version: 1, enabledChannels: ['in_app'], quietHours: night }, meta);
+    expect(same.ok).toBe(true);
+    const keep = await svc().put(pm, PROPERTY, { version: 2, enabledChannels: ['in_app', 'email'] }, meta);
+    expect(keep.ok && keep.value.quietHours).toEqual(night);
+    expect(releases).toEqual([]);
+    const edit = await svc().put(
+      pm,
+      PROPERTY,
+      { version: 3, enabledChannels: ['in_app', 'email'], quietHours: { enabled: true, start: '23:00', end: '06:00' } },
+      meta,
+    );
+    expect(edit.ok && edit.value).toMatchObject({ version: 4, quietHours: { start: '23:00', end: '06:00' } });
+    expect(releases).toHaveLength(1);
+  });
+
+  it('COM-09: validation: start equal to end and a bad HH:MM are VALIDATION_FAILED (the domain rule), nothing written', async () => {
+    for (const quietHours of [
+      { enabled: true, start: '22:00', end: '22:00' },
+      { enabled: true, start: '25:00', end: '07:00' },
+      { enabled: false, start: '22:00', end: '7:00' },
+    ]) {
+      const r = await svc().put(ta, PROPERTY, { version: 0, enabledChannels: ['in_app', 'email'], quietHours }, meta);
+      expect(!r.ok && r.error.code, JSON.stringify(quietHours)).toBe('VALIDATION_FAILED');
+    }
+    expect(w.settings).toEqual([]);
+  });
+
+  it('COM-09 / OQ-453: enabling quiet hours on a property with an invalid timezone is 422 PROPERTY_TIMEZONE_INVALID; switching them off is allowed', async () => {
+    w.facts[0] = { ...w.facts[0]!, timezone: 'Mars/Olympus' };
+    const on = await svc().put(
+      ta,
+      PROPERTY,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night },
+      meta,
+    );
+    expect(!on.ok && on.error.code).toBe('PROPERTY_TIMEZONE_INVALID');
+    const off = await svc().put(
+      ta,
+      PROPERTY,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: { ...night, enabled: false } },
+      meta,
+    );
+    expect(off.ok).toBe(true);
+  });
+
+  it('COM-09: a stale version is 409 VERSION_CONFLICT and changes nothing', async () => {
+    await svc().put(ta, PROPERTY, { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night }, meta);
+    const r = await svc().put(
+      ta,
+      PROPERTY,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: { ...night, enabled: false } },
+      meta,
+    );
+    expect(!r.ok && r.error.code).toBe('VERSION_CONFLICT');
+    const g = await svc().get(ta, PROPERTY, meta);
+    expect(g.ok && g.value.quietHours).toEqual(night);
+  });
+
+  it('COM-09 / BR-ACC-01: the accountant is 403 FORBIDDEN, another property is 404 (logged), the module off is 403 MODULE_DISABLED, before the flag is read', async () => {
+    flag = false;
+    const body = { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night };
+    const a = await svc().put(actor('ACCOUNTANT'), PROPERTY, body, meta);
+    expect(!a.ok && a.error.code).toBe('FORBIDDEN');
+    const n = await svc().put(ta, ID(99), body, meta);
+    expect(!n.ok && n.error.code).toBe('NOT_FOUND');
+    expect(w.denials).toHaveLength(1);
+    w.moduleOn = false;
+    const m = await svc().put(ta, PROPERTY, body, meta);
+    expect(!m.ok && m.error.code).toBe('MODULE_DISABLED');
   });
 });

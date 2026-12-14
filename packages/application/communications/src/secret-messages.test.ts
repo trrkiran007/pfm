@@ -415,3 +415,38 @@ describe('R32 m8 secret_message retention and erasure (ADM-08)', () => {
     ]);
   });
 });
+
+describe('COM-09 / BR-COM-05 the secret messages never pass through the quiet-hours step (I7 slice 8)', () => {
+  /**
+   * BR-COM-05 / OQ-325: the OTP is sent at once. SecretMessageCommand (OQ-343) never calls decideChannels and has no quiet-hours
+   * port: the secret is never stored, so a held send could not be made later. The invitation goes the same way (OQ-448: the
+   * catalogue's "held" for identity.invitation cannot be honoured without storing the token).
+   */
+  it('BR-COM-05 / OQ-448: at 23:30 IST, inside any 22:00 to 07:00 window, the OTP and the invitation are sent at once', async () => {
+    const sent: EmailMessage[] = [];
+    let n = 0;
+    const service = new SecretMessageService({
+      uow: {
+        run: async (_scope, fn) =>
+          fn({
+            secretMessages: {
+              claim: async (row) => ({ kind: 'claimed', id: row.id }),
+              markSent: async () => undefined,
+              markFailed: async () => undefined,
+              eraseDestination: async () => 0,
+            },
+          }),
+      },
+      ids: { next: () => `01950000-0000-7000-8000-${String(++n).padStart(12, '0')}` as Uuid },
+      clock: { now: () => new Date('2026-12-14T18:00:00.000Z') },
+      email: { send: async (m) => (sent.push(m), { ok: true, providerMessageId: `fake-${sent.length}` }) },
+      hasher: { hmac: (v) => `hmac(${v.length})` },
+      monitor: { count: () => undefined, alert: () => undefined },
+      webBaseUrl: 'https://app.propsquare.test',
+      tenantNames: { tenantName: async () => 'Synthetic Estates' },
+    });
+    expect((await service.send(otp({ expiresAt: '2026-12-14T18:05:00.000Z' }))).status).toBe('sent');
+    expect((await service.send(invitation({ sourceId: '01950000-0000-7000-8000-0000000000c2' }))).status).toBe('sent');
+    expect(sent).toHaveLength(2);
+  });
+});

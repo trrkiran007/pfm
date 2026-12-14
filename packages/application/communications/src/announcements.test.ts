@@ -2461,3 +2461,94 @@ describe('R48 / OQ-327 defaulters are the bill-to members of overdue accounts', 
     expect(w.monitor).toContain('announcement_defaulter_no_bill_to');
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 8 (COM-09, BR-COM-05, OQ-325; P1 behind `com.quiet_hours`): the fan-out holds external channels inside the window.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+describe('COM-09 / BR-COM-05 the announcement fan-out inside quiet hours (I7 slice 8)', () => {
+  /** 23:30 IST on 14 December, inside 22:00 to 07:00; the window ends at 07:00 IST (01:30Z on the 15th). */
+  const QUIET_NOW = new Date('2026-12-14T18:00:00.000Z');
+  const QUIET_END = new Date('2026-12-15T01:30:00.000Z');
+  let flag = true;
+  let setting: { enabled: boolean; start: string; end: string } | null = {
+    enabled: true,
+    start: '22:00',
+    end: '07:00',
+  };
+  const quietFanOut = (id: string) =>
+    runFanOut(id, {
+      quietHoursFlag: { isOn: async () => flag },
+      uow: {
+        run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsAnnouncementTx) => Promise<T>) =>
+          uow.run(scope, (tx) =>
+            fn({
+              ...tx,
+              channelSettings: {
+                get: async () => {
+                  const row = await tx.channelSettings.get();
+                  return row && setting ? { ...row, quietHours: setting } : row;
+                },
+              },
+              quietHoursBypass: {
+                get: async () => ({ notificationTypes: ['payment_received'], templateKeys: ['identity.otp'] }),
+              },
+            }),
+          ),
+      },
+    });
+
+  beforeEach(() => {
+    flag = true;
+    setting = { enabled: true, start: '22:00', end: '07:00' };
+  });
+
+  it('COM-09 / BR-COM-05: an announcement sent inside the window is held on email and WhatsApp (not_before, held_for), in-app at once', async () => {
+    optInWhatsApp(2);
+    const a = await sendingFix();
+    w.now = QUIET_NOW;
+    expect(await quietFanOut(a.id)).toMatchObject({ kind: 'sent', recipients: 5 });
+    expect(w.inApp).toHaveLength(5);
+    expect(w.messages.length).toBeGreaterThan(0);
+    for (const m of w.messages)
+      expect([m.channel, m.notBefore, m.heldFor]).toEqual([m.channel, QUIET_END, 'quiet_hours']);
+    expect(w.messages.filter((m) => m.channel === 'whatsapp')).toHaveLength(1);
+    expect(w.notifications.find((n) => n.recipientKey === `member:${MEMBER(2)}`)?.decisions).toEqual([
+      { channel: 'in_app', outcome: 'allowed', reason: null, heldUntil: null },
+      { channel: 'email', outcome: 'held', reason: null, heldUntil: QUIET_END.toISOString() },
+      { channel: 'whatsapp', outcome: 'held', reason: null, heldUntil: QUIET_END.toISOString() },
+    ]);
+    expect(outboxOf(CommunicationsEvents.MessageQueued).map((e) => e.payload.notBefore)).toEqual(
+      w.messages.map(() => QUIET_END.toISOString()),
+    );
+  });
+
+  it('COM-09 / Q-12: flag off, or the property quiet hours off: the fan-out holds nothing', async () => {
+    flag = false;
+    const a = await sendingFix();
+    w.now = QUIET_NOW;
+    await quietFanOut(a.id);
+    setting = { enabled: false, start: '22:00', end: '07:00' };
+    flag = true;
+    const b = await sendingFix({}, 'fix-send-000002');
+    await quietFanOut(b.id);
+    expect(w.messages.length).toBeGreaterThan(0);
+    expect(w.messages.every((m) => m.notBefore === null && m.heldFor === undefined)).toBe(true);
+  });
+
+  it('COM-09 / OQ-453: an invalid property timezone holds nothing and is counted; every recipient is still notified', async () => {
+    const a = await sendingFix();
+    w.now = QUIET_NOW;
+    w.timezone = 'Mars/Olympus';
+    expect(await quietFanOut(a.id)).toMatchObject({ kind: 'sent', recipients: 5 });
+    expect(w.messages.every((m) => m.notBefore === null)).toBe(true);
+    expect(w.monitor).toContain('quiet_hours_timezone_invalid');
+  });
+
+  it('BR-COM-05 (audience preview): a recipient held by quiet hours still counts as reached (the preview never reads the window)', async () => {
+    const a = await draft();
+    w.now = QUIET_NOW;
+    const r = await new AnnouncementService(serviceDeps()).preview(admin, PROPERTY, a.id, meta);
+    expect(r.ok && r.value.channels.email).toBe(5);
+  });
+});

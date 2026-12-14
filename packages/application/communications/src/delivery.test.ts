@@ -1,5 +1,6 @@
 import type { OutboxEvent, RequestMeta } from '@propsquare/application-kernel';
 import {
+  DEFAULT_QUIET_HOURS_BYPASS,
   MAX_SEND_ATTEMPTS,
   noticeMergeValues,
   sendDeadline,
@@ -41,6 +42,8 @@ import {
   type StoredProviderCallback,
   type StoredNotificationRule,
   DuesReminderStatusUnavailable,
+  QUIET_HOURS_TIMEZONE_INVALID,
+  type QuietHoldRelease,
 } from './index';
 
 /**
@@ -2605,5 +2608,337 @@ describe('R44 m2 a failing re-check at send time is counted, never silent', () =
       { metric: 'invoice_status_unavailable', attrs: { tenantId: TENANT, stage: 'dispatch' } },
     ]);
     expect(w.sendLog).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 8 (COM-09, BR-COM-05, OQ-325; P1 behind `com.quiet_hours`): the hold at intake, the send-time re-check and the release.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+/** 23:30 IST on 14 December: inside 22:00 to 07:00; the window ends at 07:00 IST on the 15th (01:30Z). */
+const QUIET_NOW = new Date('2026-12-14T18:00:00.000Z');
+const QUIET_END = new Date('2026-12-15T01:30:00.000Z');
+interface QuietWorld {
+  flag: boolean;
+  setting: { enabled: boolean; start: string; end: string } | null;
+  timeZone: string;
+  bypass: { notificationTypes: string[]; templateKeys: string[] };
+  releases: QuietHoldRelease[];
+  holds: { id: string; until: Date }[];
+}
+let q: QuietWorld;
+type HeldRow = MessageRow & { tenantId: string; heldFor?: string | null };
+
+/** The delivery ports with the quiet-hours flag, the property's stored setting, the stored bypass list and the hold store. */
+function quietDeps(): DeliveryDeps {
+  const base = deps();
+  return {
+    ...base,
+    properties: {
+      facts: async (t, list) => (await base.properties.facts(t, list)).map((p) => ({ ...p, timezone: q.timeZone })),
+    },
+    quietHoursFlag: { isOn: async () => (w.reads.push('flags.quiet_hours'), q.flag) },
+    uow: {
+      run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>) =>
+        base.uow.run(scope, (tx) =>
+          fn({
+            ...tx,
+            channelSettings: {
+              ...tx.channelSettings,
+              get: async () => {
+                const row = await tx.channelSettings.get();
+                if (!q.setting) return row;
+                return {
+                  ...(row ?? { id: ID(50), enabledChannels: ['in_app', 'email'], version: 1, updatedAt: T0 }),
+                  quietHours: q.setting,
+                };
+              },
+            },
+            quietHoursBypass: { get: async () => q.bypass as never },
+            quietHolds: {
+              hold: async (id, until) => {
+                const m = w.messages.find((x) => x.id === id && x.tenantId === scope.tenantId) as HeldRow | undefined;
+                if (!m || m.status !== 'queued') return false;
+                Object.assign(m, { notBefore: until, heldFor: 'quiet_hours', claimedUntil: null });
+                q.holds.push({ id, until });
+                return true;
+              },
+              release: async (now, which) => {
+                q.releases.push(which);
+                let n = 0;
+                for (const m of w.messages as HeldRow[]) {
+                  if (m.tenantId !== scope.tenantId || m.status !== 'queued' || m.heldFor !== 'quiet_hours') continue;
+                  if (!m.notBefore || m.notBefore <= now) continue;
+                  if (which.kind === 'property' && m.propertyId !== which.propertyId) continue;
+                  if (which.kind === 'not_enabled' && q.setting?.enabled) continue;
+                  Object.assign(m, { notBefore: now, heldFor: null });
+                  n += 1;
+                }
+                return n;
+              },
+            },
+          }),
+        ),
+    },
+  };
+}
+
+const held = () => (w.messages as HeldRow[]).filter((m) => m.heldFor === 'quiet_hours');
+
+describe('COM-09 / BR-COM-05 quiet hours at intake (I7 slice 8)', () => {
+  beforeEach(() => {
+    w.now = QUIET_NOW;
+    q = {
+      flag: true,
+      setting: { enabled: true, start: '22:00', end: '07:00' },
+      timeZone: 'Asia/Kolkata',
+      bypass: {
+        ...DEFAULT_QUIET_HOURS_BYPASS,
+        notificationTypes: ['payment_received'],
+        templateKeys: ['identity.otp'],
+      },
+      releases: [],
+      holds: [],
+    };
+  });
+
+  it('COM-09: flag on, inside the window: the invoice email is queued held until 07:00 IST (not_before, held_for), the decision says held, the in-app item is written at once', async () => {
+    const out = await new IntakeService(quietDeps()).handle(invoiceRequest());
+    expect(out).toEqual({ duplicate: false, notifications: 1, messages: 1, inApp: 1 });
+    expect(w.notifications[0]?.decisions).toEqual([
+      { channel: 'in_app', outcome: 'allowed', reason: null, heldUntil: null },
+      { channel: 'email', outcome: 'held', reason: null, heldUntil: QUIET_END.toISOString() },
+      { channel: 'whatsapp', outcome: 'skipped', reason: 'channel_disabled_property', heldUntil: null },
+    ]);
+    expect(w.messages[0]).toMatchObject({
+      channel: 'email',
+      status: 'queued',
+      notBefore: QUIET_END,
+      heldFor: 'quiet_hours',
+    });
+    expect(w.outbox[0]?.payload).toEqual({
+      messageId: w.messages[0]!.id,
+      channel: 'email',
+      notBefore: QUIET_END.toISOString(),
+    });
+    expect(w.inApp).toHaveLength(1);
+  });
+
+  it('BR-COM-05 / OQ-325: a payment confirmation (receipt, paid-meanwhile) is queued to send at once', async () => {
+    for (const [templateKey, eventId] of [
+      ['receivables.receipt.issued', ID(9801)],
+      ['receivables.payment.paid-meanwhile', ID(9802)],
+    ] as const)
+      await new IntakeService(quietDeps()).handle(
+        invoiceRequest(
+          { templateKey, idempotencyKey: eventId, data: { receiptId: ID(23), paymentId: ID(24) } },
+          eventId,
+        ),
+      );
+    expect(w.messages.length).toBeGreaterThan(0);
+    for (const m of w.messages as HeldRow[])
+      expect([m.templateKey, m.notBefore, m.heldFor]).toEqual([m.templateKey, null, undefined]);
+  });
+
+  it('COM-09 / Q-12: flag off: nothing is held, even with the property quiet hours on and now inside them', async () => {
+    q.flag = false;
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    expect(w.messages[0]).toMatchObject({ notBefore: null });
+    expect(held()).toEqual([]);
+    expect(w.notifications[0]?.decisions.map((d) => d.outcome)).toEqual(['allowed', 'allowed', 'skipped']);
+  });
+
+  it('COM-09: flag on but the property quiet hours off (or never set): nothing is held', async () => {
+    q.setting = { enabled: false, start: '22:00', end: '07:00' };
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    q.setting = null;
+    await new IntakeService(quietDeps()).handle(invoiceRequest({ idempotencyKey: ID(9803) }, ID(9803)));
+    expect(w.messages.map((m) => m.notBefore)).toEqual([null, null]);
+  });
+
+  it('COM-09: outside the window (06:59 IST is inside, 07:00 IST is not) the email is queued to send at once', async () => {
+    w.now = new Date('2026-12-15T01:29:00.000Z');
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    w.now = QUIET_END;
+    await new IntakeService(quietDeps()).handle(invoiceRequest({ idempotencyKey: ID(9804) }, ID(9804)));
+    expect(w.messages.map((m) => m.notBefore)).toEqual([QUIET_END, null]);
+  });
+
+  it('COM-09 / OQ-453: an invalid property timezone holds nothing and is counted; the notice is never lost', async () => {
+    q.timeZone = 'Mars/Olympus';
+    const out = await new IntakeService(quietDeps()).handle(invoiceRequest());
+    expect(out.messages).toBe(1);
+    expect(w.messages[0]).toMatchObject({ notBefore: null });
+    expect(w.monitor.filter((m) => m.metric === QUIET_HOURS_TIMEZONE_INVALID)).toEqual([
+      { metric: QUIET_HOURS_TIMEZONE_INVALID, attrs: { tenantId: TENANT, stage: 'intake' } },
+    ]);
+  });
+
+  it('COM-09: a dues reminder raised inside the window is held on its external channels', async () => {
+    await new IntakeService(quietDeps()).duesReminderDue({
+      eventId: ID(9805),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      payload: {
+        requestKey: `dues-reminder:${INVOICE}:0`,
+        invoiceId: INVOICE,
+        dueDate: '2026-12-15',
+        offsetDays: 0,
+        memberId: MEMBER,
+        unitId: UNIT,
+        channel: null,
+      },
+    });
+    expect(w.messages.map((m) => [m.channel, m.notBefore])).toEqual([['email', QUIET_END]]);
+    expect(w.inApp).toHaveLength(1);
+  });
+
+  it('COM-09: a tenant-wide notice (no property, so no property window) is never held, and the flag is not read for it', async () => {
+    w.staffHolders = [STAFF_A];
+    await new IntakeService(quietDeps()).planLimitReached({
+      eventId: ID(9806),
+      tenantId: TENANT,
+      payload: { usageMonth: '2026-12', limitCount: 10, totalCount: 10 },
+    });
+    expect(held()).toEqual([]);
+    expect(w.reads).not.toContain('flags.quiet_hours');
+  });
+});
+
+describe('COM-09 quiet hours at dispatch: held until the end, the send-time re-check and the release (I7 slice 8)', () => {
+  beforeEach(() => {
+    w.now = QUIET_NOW;
+    q = {
+      flag: true,
+      setting: { enabled: true, start: '22:00', end: '07:00' },
+      timeZone: 'Asia/Kolkata',
+      bypass: { notificationTypes: ['payment_received'], templateKeys: ['identity.otp'] },
+      releases: [],
+      holds: [],
+    };
+  });
+  const dispatchOf = (m: MessageRow) =>
+    new DispatchService(quietDeps()).dispatch({ tenantId: TENANT, propertyId: PROPERTY, messageId: m.id });
+
+  it('COM-09: a held message is not sent before the window ends; the first sweep after 07:00 IST sends it once', async () => {
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    const m = w.messages[0]!;
+    expect(await dispatchOf(m)).toEqual({ status: 'skipped' });
+    w.now = new Date(QUIET_END.getTime() - 60_000);
+    expect(await new DispatchService(quietDeps()).sweep(TENANT)).toEqual({ dispatched: 0 });
+    expect(w.sendLog).toEqual([]);
+    w.now = new Date(QUIET_END.getTime() + 60_000);
+    expect(await new DispatchService(quietDeps()).sweep(TENANT)).toEqual({ dispatched: 1 });
+    expect(w.sendLog.map((s) => s.channel)).toEqual(['email']);
+    expect(w.messages[0]).toMatchObject({ status: 'sent', attempts: 1 });
+    expect(await new DispatchService(quietDeps()).sweep(TENANT)).toEqual({ dispatched: 0 });
+    expect(w.sendLog).toHaveLength(1);
+  });
+
+  it('COM-09 / OQ-451: a retry that falls due inside the window is re-held to the window end (no attempt spent, never dropped), then sent after it', async () => {
+    w.now = new Date('2026-12-14T16:00:00.000Z'); // 21:30 IST: outside
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    const m = w.messages[0]!;
+    w.nextResult.push({ ok: false, failure: 'transient', code: 'timeout' });
+    expect(await dispatchOf(m)).toMatchObject({ status: 'retry' });
+    w.now = QUIET_NOW;
+    expect(await dispatchOf(m)).toEqual({ status: 'held', notBefore: QUIET_END });
+    expect(w.messages[0]).toMatchObject({
+      status: 'queued',
+      attempts: 1,
+      notBefore: QUIET_END,
+      heldFor: 'quiet_hours',
+    });
+    expect(w.sendLog).toHaveLength(1);
+    w.now = new Date(QUIET_END.getTime() + 60_000);
+    await new DispatchService(quietDeps()).sweep(TENANT);
+    expect(w.messages[0]).toMatchObject({ status: 'sent', attempts: 2 });
+    expect(w.sendLog).toHaveLength(2);
+  });
+
+  it('COM-09 / OQ-451: a message queued just before the window and dispatched inside it is held, not sent', async () => {
+    w.now = new Date('2026-12-14T16:29:00.000Z'); // 21:59 IST
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    w.now = new Date('2026-12-14T16:31:00.000Z'); // 22:01 IST
+    expect(await dispatchOf(w.messages[0]!)).toEqual({ status: 'held', notBefore: QUIET_END });
+    expect(w.sendLog).toEqual([]);
+    expect(w.monitor.filter((x) => x.metric === 'quiet_hours_held')).toEqual([
+      { metric: 'quiet_hours_held', attrs: { tenantId: TENANT, channel: 'email' } },
+    ]);
+  });
+
+  it('BR-COM-05: the send-time re-check never holds a payment confirmation', async () => {
+    w.now = new Date('2026-12-14T16:29:00.000Z');
+    await new IntakeService(quietDeps()).handle(
+      invoiceRequest({ templateKey: 'receivables.receipt.issued', data: { receiptId: ID(23) } }),
+    );
+    w.now = QUIET_NOW;
+    expect((await dispatchOf(w.messages[0]!)).status).not.toBe('held');
+    expect(q.holds).toEqual([]);
+  });
+
+  it('COM-09 / OQ-452: switching the flag off releases the held messages at the next sweep, inside the window; each is sent once', async () => {
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    q.flag = false;
+    w.now = new Date(QUIET_NOW.getTime() + 3 * 60_000);
+    expect(await new DispatchService(quietDeps()).sweep(TENANT)).toEqual({ dispatched: 1 });
+    expect(q.releases).toEqual([{ kind: 'all' }]);
+    expect(w.messages[0]).toMatchObject({ status: 'sent' });
+    await new DispatchService(quietDeps()).sweep(TENANT);
+    expect(w.sendLog).toHaveLength(1);
+  });
+
+  it('COM-09 / OQ-452: with the flag on, quiet hours switched off at the property release its held messages at the next sweep', async () => {
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    q.setting = { enabled: false, start: '22:00', end: '07:00' };
+    w.now = new Date(QUIET_NOW.getTime() + 3 * 60_000);
+    expect(await new DispatchService(quietDeps()).sweep(TENANT)).toEqual({ dispatched: 1 });
+    expect(q.releases).toEqual([{ kind: 'not_enabled' }]);
+    expect(w.sendLog).toHaveLength(1);
+  });
+
+  it('COM-09: while the window still applies, a released message (an edited window) is re-held by dispatch, not sent', async () => {
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    const m = w.messages[0] as HeldRow;
+    Object.assign(m, { notBefore: QUIET_NOW, heldFor: null }); // as a settings edit leaves it
+    w.now = new Date(QUIET_NOW.getTime() + 3 * 60_000);
+    q.setting = { enabled: true, start: '23:00', end: '06:00' };
+    await new DispatchService(quietDeps()).sweep(TENANT);
+    expect(w.sendLog).toEqual([]);
+    expect(w.messages[0]).toMatchObject({ status: 'queued', notBefore: new Date('2026-12-15T00:30:00.000Z') });
+  });
+
+  it('BR-COM-06: a held message is metered once, when it is sent (a hold is not a skip and counts nothing)', async () => {
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    await dispatchOf(w.messages[0]!);
+    expect([...w.usage.values()]).toEqual([]);
+    w.now = new Date(QUIET_END.getTime() + 60_000);
+    await new DispatchService(quietDeps()).sweep(TENANT);
+    expect([...w.usage.values()]).toEqual([1]);
+  });
+
+  it('COM-09 / Q-12: without the quiet-hours ports (a composition binding none) dispatch and the sweep behave as before', async () => {
+    await new IntakeService(deps()).handle(invoiceRequest());
+    expect(
+      await new DispatchService(deps()).dispatch({
+        tenantId: TENANT,
+        propertyId: PROPERTY,
+        messageId: w.messages[0]!.id,
+      }),
+    ).toMatchObject({
+      status: 'sent',
+    });
+    expect(w.reads).not.toContain('flags.quiet_hours');
+  });
+
+  it('COM-09 / OQ-453: an invalid timezone at send time holds nothing and is counted (stage dispatch); the message is sent', async () => {
+    w.now = new Date('2026-12-14T16:29:00.000Z');
+    await new IntakeService(quietDeps()).handle(invoiceRequest());
+    q.timeZone = 'Mars/Olympus';
+    w.now = QUIET_NOW;
+    expect(await dispatchOf(w.messages[0]!)).toMatchObject({ status: 'sent' });
+    expect(w.monitor.filter((m) => m.metric === QUIET_HOURS_TIMEZONE_INVALID).map((m) => m.attrs.stage)).toEqual([
+      'dispatch',
+    ]);
   });
 });
