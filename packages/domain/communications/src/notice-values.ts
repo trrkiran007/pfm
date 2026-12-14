@@ -37,6 +37,11 @@ export interface NoticeFacts {
    */
   readonly memberName?: string | null;
   readonly payerName?: string | null;
+  /**
+   * I7 slice 7 (COM-04): the title of the announcement a notice names (`announcementId` in the data), read from Communications'
+   * own table at send time (or on read). Optional: absent where no announcement is named.
+   */
+  readonly announcementTitle?: string | null;
 }
 
 /** I7 slice 5 (OQ-332): a staff notice (`staff.*`) links to the staff pages; every other notice to the member's own (`/me`). */
@@ -57,6 +62,8 @@ const LINKS: ReadonlyArray<readonly [string, string, string]> = [
   ['receiptId', 'receipt.link', 'me/receipts'],
   ['paymentId', 'payment.link', 'me/payments'],
   ['bookingId', 'booking.link', 'me/bookings'],
+  // I7 slice 7 (COM-04, OQ-326): an announcement's email and WhatsApp carry this link, never the file. Appended.
+  ['announcementId', 'announcement.link', 'me/announcements'],
 ];
 /** I7 slice 5 (OQ-91, OQ-332): the staff pages of the same records, and of an invoice run (staff only). */
 const STAFF_LINKS: ReadonlyArray<readonly [string, string, string]> = [
@@ -170,6 +177,8 @@ export function noticeMergeValues(
   // I7 slice 5 (OQ-332): the names a staff notice shows, read at send time.
   put('member.name', facts.memberName ?? null);
   put('payer.name', facts.payerName ?? null);
+  // I7 slice 7 (COM-04): the announcement's title, read at send time (never stored in the request data).
+  put('announcement.title', facts.announcementTitle ?? null);
   const audience = isStaffNoticeKey(templateKey) ? 'staff' : 'member';
   for (const [field, link] of Object.entries(noticeLinks(facts.webBaseUrl, data, audience))) put(field, link);
   for (const [key, field, valid] of FROM_DATA) {

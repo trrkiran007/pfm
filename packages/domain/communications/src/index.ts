@@ -16,3 +16,4 @@ export * from './delivery';
 export * from './notice-values';
 export * from './callbacks';
 export * from './reminders';
+export * from './announcements';

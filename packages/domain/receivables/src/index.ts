@@ -42,3 +42,4 @@ export * from './booking-refund';
 export * from './deposit-release';
 export * from './booking-staff-payment';
 export * from './account-standing';
+export * from './defaulters';
