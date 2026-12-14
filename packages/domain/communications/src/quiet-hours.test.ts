@@ -218,7 +218,10 @@ describe('BR-COM-05 / COM-09 the quiet-hours step of the policy (last, after eve
   it('BR-COM-01 / COM-09: a skipped channel is reported with its skip reason, never as held (quiet hours come last)', () => {
     const d = decideChannels(
       pass({
-        preferences: [{ type: 'booking_confirmed', channel: 'email', enabled: false }],
+        preferences: [
+          { type: 'booking_confirmed', channel: 'email', enabled: false },
+          { type: 'booking_confirmed', channel: 'whatsapp', enabled: true },
+        ],
         consent: { whatsapp: false },
       }),
     );

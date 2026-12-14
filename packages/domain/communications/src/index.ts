@@ -10,6 +10,7 @@ export * from './templates';
 export * from './secret-templates';
 export * from './categories';
 export * from './preferences';
+export * from './quiet-hours';
 export * from './policy';
 export * from './usage';
 export * from './delivery';

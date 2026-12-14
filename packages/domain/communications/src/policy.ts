@@ -1,7 +1,7 @@
 import { MvpChannels, type ChannelKind } from './channels';
-import type { QuietHoursBypass } from './categories';
 import type { NotificationType } from './notice-catalogue';
 import { effectivePreference, type PreferenceEntry } from './preferences';
+import { quietHoursHoldFor, type QuietHoursInput } from './quiet-hours';
 
 /**
  * BR-COM-01 (I7.md "Policy"): per channel, the first failing check is recorded as the skip reason, in this order. The property
@@ -17,12 +17,6 @@ export const POLICY_SKIP_ORDER = [
   'no_contact',
 ] as const;
 export type PolicySkipReason = (typeof POLICY_SKIP_ORDER)[number];
-
-/** COM-09: the property's quiet-hours window ('HH:MM' local times) and the stored bypass list (OQ-325). */
-export interface QuietHoursInput {
-  readonly bypass: QuietHoursBypass;
-  readonly window: { readonly start: string; readonly end: string; readonly timeZone: string } | null;
-}
 
 export interface PolicyInput {
   readonly type: NotificationType;
@@ -58,14 +52,6 @@ function hasContact(input: PolicyInput, channel: ChannelKind): boolean {
   return false;
 }
 
-/**
- * COM-09 / BR-COM-05: the instant a message is held until, or null to send now. I7 slice 2 keeps the parameter shape only and
- * never holds; slice 8 builds the window behind the flag `com.quiet_hours` (P1, never blocking slices 0 to 7).
- */
-function quietHoursHold(_input: PolicyInput): Date | null {
-  return null;
-}
-
 function skipReason(input: PolicyInput, channel: ChannelKind): PolicySkipReason | null {
   // R14 m1 (OQ-359): in-app is always enabled and never plan-gated (a property cannot switch it off; COM-06 floor).
   if (channel !== 'in_app') {
@@ -87,7 +73,14 @@ export function decideChannels(input: PolicyInput): ChannelDecision[] {
   return input.channels.map((channel): ChannelDecision => {
     const reason = skipReason(input, channel);
     if (reason) return { channel, outcome: 'skipped', reason };
-    const heldUntil = quietHoursHold(input);
+    // COM-09 / BR-COM-05 (I7 slice 8): the quiet-hours step comes last; in-app and the stored bypass list are never held.
+    const heldUntil = quietHoursHoldFor({
+      type: input.type,
+      templateKey: input.templateKey,
+      channel,
+      quietHours: input.quietHours,
+      now: input.now,
+    });
     return heldUntil ? { channel, outcome: 'held', heldUntil } : { channel, outcome: 'allowed' };
   });
 }
