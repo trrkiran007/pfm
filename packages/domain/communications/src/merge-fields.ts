@@ -64,6 +64,8 @@ export const MERGE_FIELDS: Readonly<Record<string, MergeFieldKind>> = {
   // Announcements and metering.
   'announcement.title': 'text',
   'announcement.link': 'link',
+  // I7 slice 7 fix (R47): why the system cancelled a scheduled announcement (a sentence chosen from the stored reason code).
+  'announcement.cancelReason': 'text',
   'usage.month': 'text',
   'usage.sent': 'count',
   'usage.limit': 'count',
@@ -137,6 +139,7 @@ export const SAMPLE_MERGE_VALUES: Readonly<Record<string, MergeValue>> = {
   'run.link': `${SAMPLE_BASE}/staff/invoice-runs/${SAMPLE_ID(5)}`,
   'announcement.title': 'Water supply maintenance on Sunday',
   'announcement.link': `${SAMPLE_BASE}/me/announcements/${SAMPLE_ID(6)}`,
+  'announcement.cancelReason': "the plan's monthly notification volume was used up when it was due",
   'usage.month': 'December 2026',
   'usage.sent': 10000,
   'usage.limit': 10000,

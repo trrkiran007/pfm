@@ -108,7 +108,8 @@ describe('COM-05 the notice catalogue (I7.md "Notice catalogue")', () => {
         'communications.plan_limit_reached',
       ]),
     );
-    expect(keys).toHaveLength(33);
+    // A15 (R47, I7 slice 7 fix): the author's auto-cancelled announcement notice is appended (34).
+    expect(keys).toHaveLength(34);
   });
 
   it('COM-05: each key belongs to exactly one notification type of the list (the OTP is not a notice type)', () => {

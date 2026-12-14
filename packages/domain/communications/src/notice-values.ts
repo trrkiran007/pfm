@@ -44,6 +44,13 @@ export interface NoticeFacts {
   readonly announcementTitle?: string | null;
 }
 
+/** R47: what the author's notice says for each reason the system cancelled a scheduled announcement for (NFR-15 English). */
+const ANNOUNCEMENT_CANCEL_REASON_TEXT: Readonly<Record<string, string>> = {
+  plan_limit_reached: "the plan's monthly notification volume was used up when it was due",
+  audience_empty: 'its audience had no members when it was due',
+  too_late: 'it could not be sent within 24 hours of its scheduled time',
+};
+
 /** I7 slice 5 (OQ-332): a staff notice (`staff.*`) links to the staff pages; every other notice to the member's own (`/me`). */
 export const isStaffNoticeKey = (templateKey: string | null | undefined): boolean =>
   typeof templateKey === 'string' && templateKey.startsWith('staff.');
@@ -186,6 +193,9 @@ export function noticeMergeValues(
     if (v !== null && v !== undefined && valid(v)) put(field, v);
   }
   if (isUsageMonthText(data.usageMonth)) put('usage.month', data.usageMonth as string);
+  // I7 slice 7 fix (R47): the reason code of an auto-cancelled announcement, as a sentence; an unknown code stays absent.
+  const reason = typeof data.cancelReason === 'string' ? ANNOUNCEMENT_CANCEL_REASON_TEXT[data.cancelReason] : undefined;
+  put('announcement.cancelReason', reason ?? null);
   // I7 slice 5 (OQ-91): an invoice run's period and invoice count.
   put('run.period', runPeriodLabel(data.periodStartDate as string | null, data.periodEndDate as string | null));
   // I7 slice 5 fix (R32 M3): an ad-hoc run has no period; it is labelled by its issue date so its notices still render.

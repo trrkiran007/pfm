@@ -9,6 +9,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { MvpChannels, type ChannelKind } from './channels';
 import type { ChannelDecision } from './policy';
+import type { WhatsAppMapping } from './templates';
 
 /**
  * I7 slice 7 (COM-04, BR-COM-02, BR-COM-05, OQ-326, OQ-327, OQ-335, OQ-336; I7.md "Announcements (COM-04)"): the pure rules of
@@ -41,6 +42,48 @@ export const announcementMachine = defineStateMachine<AnnouncementStatus>('annou
 
 /** COM-04: a scheduled announcement is due at or after its time; a past-due one (a missed tick) is caught up. */
 export const isAnnouncementDue = (scheduledAt: Date, now: Date): boolean => scheduledAt.getTime() <= now.getTime();
+
+/**
+ * R47 (owner ruling 2026-12-14, OQ-435): the most a scheduled announcement may be caught up after its time. Exactly this late it
+ * still fires; later it is cancelled `too_late` (and alerted), never sent.
+ */
+export const ANNOUNCEMENT_CATCH_UP_MAX_HOURS = 24;
+
+/** R47: what the tenant job does with a scheduled announcement at `now`. */
+export function scheduledFireDecision(scheduledAt: Date, now: Date): 'not_due' | 'fire' | 'too_late' {
+  const late = now.getTime() - scheduledAt.getTime();
+  if (late < 0) return 'not_due';
+  return late > ANNOUNCEMENT_CATCH_UP_MAX_HOURS * 3_600_000 ? 'too_late' : 'fire';
+}
+
+/**
+ * R47 (OQ-417, OQ-434, OQ-435): why the system cancelled a scheduled announcement when it was due: the plan's volume used up in
+ * the month it fires in, an audience that resolves to nobody, or more than ANNOUNCEMENT_CATCH_UP_MAX_HOURS late. Stored on the
+ * row; a cancel by a person carries none.
+ */
+export const AnnouncementCancelReasons = ['plan_limit_reached', 'audience_empty', 'too_late'] as const;
+export type AnnouncementCancelReason = (typeof AnnouncementCancelReasons)[number];
+
+export const isAnnouncementCancelReason = (value: unknown): value is AnnouncementCancelReason =>
+  typeof value === 'string' && (AnnouncementCancelReasons as readonly string[]).includes(value);
+
+/** R47: the staff notice telling the author that the system cancelled their scheduled announcement (in-app only). */
+export const ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY = 'communications.announcement.auto_cancelled';
+
+/** R49 (OQ-437): content, audience, channels and (when scheduled) the time can change until sending starts. */
+export const isAnnouncementEditable = (status: AnnouncementStatus): boolean =>
+  status === 'draft' || status === 'scheduled';
+
+/**
+ * R50 M3: a fan-out that stopped is resumed by the tenant job at most this many times; the next stop raises the alert
+ * `announcement_fanout_stuck` once and nothing re-emits it again (it stays `sending` for an operator, ADR-0018 Addendum F).
+ */
+export const ANNOUNCEMENT_FANOUT_MAX_RESUMES = 5;
+
+export function fanOutResumeDecision(resumeCount: number): 'resume' | 'stuck' | 'stopped' {
+  if (resumeCount < ANNOUNCEMENT_FANOUT_MAX_RESUMES) return 'resume';
+  return resumeCount === ANNOUNCEMENT_FANOUT_MAX_RESUMES ? 'stuck' : 'stopped';
+}
 
 /** COM-04: a scheduled time is in the future and at most this many days ahead (proposed bound). */
 export const ANNOUNCEMENT_SCHEDULE_MAX_DAYS = 90;
@@ -201,6 +244,12 @@ export const ANNOUNCEMENT_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
 export const ANNOUNCEMENT_FILE_NAME_MAX = 120;
 export const AnnouncementAttachmentTypes = ['application/pdf', 'image/png', 'image/jpeg'] as const;
 export type AnnouncementAttachmentType = (typeof AnnouncementAttachmentTypes)[number];
+/**
+ * R50 M1 (OQ-422): upload requests still waiting for their confirm, beyond the confirmed files, per announcement; an unconfirmed
+ * request expires (its object purged) after ANNOUNCEMENT_PENDING_UPLOAD_TTL_HOURS.
+ */
+export const ANNOUNCEMENT_PENDING_UPLOADS_MAX = 3;
+export const ANNOUNCEMENT_PENDING_UPLOAD_TTL_HOURS = 24;
 /** How many leading bytes the confirm step reads to decide the type. */
 export const ATTACHMENT_SNIFF_BYTES = 8;
 
@@ -226,6 +275,8 @@ export function validateAttachmentRequest(input: {
   readonly sizeBytes: number;
   readonly fileName: string;
   readonly confirmedCount: number;
+  /** R50 M1: the announcement's unconfirmed, unexpired upload requests (absent: none). */
+  readonly pendingCount?: number;
 }): Result<
   { readonly contentType: AnnouncementAttachmentType; readonly sizeBytes: number; readonly fileName: string },
   DomainError
@@ -246,6 +297,13 @@ export function validateAttachmentRequest(input: {
     return err(invalid('fileName', `must be a plain file name of at most ${ANNOUNCEMENT_FILE_NAME_MAX} characters`));
   if (input.confirmedCount >= ANNOUNCEMENT_ATTACHMENTS_MAX)
     return err(invalid('attachments', `an announcement carries at most ${ANNOUNCEMENT_ATTACHMENTS_MAX} files`));
+  if ((input.pendingCount ?? 0) >= ANNOUNCEMENT_PENDING_UPLOADS_MAX)
+    return err(
+      invalid(
+        'attachments',
+        `at most ${ANNOUNCEMENT_PENDING_UPLOADS_MAX} uploads may wait for their confirm; confirm one or wait for it to expire`,
+      ),
+    );
   return ok({ contentType: input.contentType, sizeBytes: size, fileName: name });
 }
 
@@ -315,6 +373,47 @@ export function announcementQuotaDecision(total: number, limit: number | null): 
   return ok(undefined);
 }
 
+// ---------------------------------------------------------------- R46 WhatsApp ----------------------------------------------
+
+/** R46 (OQ-421, OQ-433): the variable the WhatsApp mapping of an announcement must carry (the URL-button suffix, its UUID). */
+export const ANNOUNCEMENT_LINK_FIELD = 'announcement.link';
+
+/**
+ * R46: WhatsApp reaches a recipient of an announcement only through an approved mapping of the announcement key that carries the
+ * link (`ps_communications_announcement_v2`, migration 0141); the v1 mapping without it is never enough.
+ */
+export function isAnnouncementWhatsAppReady(
+  mappings: readonly Pick<WhatsAppMapping, 'templateKey' | 'variables' | 'approvalStatus'>[],
+): boolean {
+  return mappings.some(
+    (m) =>
+      m.templateKey === ANNOUNCEMENT_TEMPLATE_KEY &&
+      m.approvalStatus === 'approved' &&
+      m.variables.includes(ANNOUNCEMENT_LINK_FIELD),
+  );
+}
+
+/** A channel decision of an announcement: the policy's, or WhatsApp skipped while its mapping is not approved (R46). */
+export type AnnouncementChannelDecision =
+  | ChannelDecision
+  | { readonly channel: ChannelKind; readonly outcome: 'skipped'; readonly reason: 'template_not_approved' };
+
+/**
+ * R46: while no mapping is ready, a WhatsApp decision the policy allowed (or held) is recorded skipped `template_not_approved`:
+ * no message is created, so none fails and nothing is alerted. Other channels and earlier skips are kept as they are.
+ */
+export function gateAnnouncementWhatsApp(
+  decisions: readonly ChannelDecision[],
+  ready: boolean,
+): AnnouncementChannelDecision[] {
+  if (ready) return [...decisions];
+  return decisions.map((d) =>
+    d.channel === 'whatsapp' && d.outcome !== 'skipped'
+      ? { channel: d.channel, outcome: 'skipped', reason: 'template_not_approved' }
+      : d,
+  );
+}
+
 // ---------------------------------------------------------------- BR-COM-05 the preview ----------------------------------------
 
 export interface AudienceChannelCounts {
@@ -327,7 +426,9 @@ export interface AudienceChannelCounts {
  * or held by quiet hours and sent later); a skipped channel (opted out, no consent, no contact, not offered) is not counted.
  * Counts only, never a name.
  */
-export function countAudienceChannels(perRecipient: readonly (readonly ChannelDecision[])[]): AudienceChannelCounts {
+export function countAudienceChannels(
+  perRecipient: readonly (readonly AnnouncementChannelDecision[])[],
+): AudienceChannelCounts {
   const channels = { in_app: 0, email: 0, whatsapp: 0 };
   for (const decisions of perRecipient)
     for (const d of decisions)

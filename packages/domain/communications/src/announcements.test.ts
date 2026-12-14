@@ -481,12 +481,12 @@ describe('R47 / OQ-417 / OQ-434 / OQ-435 a scheduled announcement at fire time',
     expect(isAnnouncementCancelReason(null)).toBe(false);
   });
 
-  it('R47: the author is told in-app with a staff notice naming the announcement and the reason', () => {
+  it('R47: the author is told with a staff notice naming the announcement and the reason (written for every channel; asked in-app)', () => {
     expect(ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY).toBe('communications.announcement.auto_cancelled');
     expect(catalogueEntry(ANNOUNCEMENT_AUTO_CANCELLED_TEMPLATE_KEY)).toEqual({
       templateKey: 'communications.announcement.auto_cancelled',
       notificationType: 'staff_operational',
-      channels: ['in_app'],
+      channels: ['in_app', 'email', 'whatsapp'],
       mergeFields: ['announcement.title', 'announcement.cancelReason'],
       secret: false,
     });

@@ -120,6 +120,12 @@ export const NOTICE_CATALOGUE: readonly CatalogueEntry[] = [
     'usage.sent',
     'usage.limit',
   ]),
+  // I7 slice 7 fix (R47, OQ-434, OQ-435): the author's notice that the system cancelled a scheduled announcement. Appended. Written
+  // for every channel like each non-secret key; the intake asks for in-app only (R47: in-app is enough).
+  notice('communications.announcement.auto_cancelled', 'staff_operational', [
+    'announcement.title',
+    'announcement.cancelReason',
+  ]),
 ];
 
 const BY_KEY: ReadonlyMap<string, CatalogueEntry> = new Map(NOTICE_CATALOGUE.map((e) => [e.templateKey, e]));
