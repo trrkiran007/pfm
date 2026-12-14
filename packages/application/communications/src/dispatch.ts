@@ -173,8 +173,9 @@ export class DispatchService {
       };
       if (property?.status === 'archived') return cancel('property_archived');
       // R43 / OQ-407: a queued or held dues reminder is sent only while the property's effective rule is enabled and still
-      // names its offset; otherwise it is cancelled (rule_disabled). In-app items already written stay.
-      if (row.templateKey === DUES_REMINDER_TEMPLATE_KEY) {
+      // names its offset; otherwise it is cancelled (rule_disabled). In-app items already written stay. Read only under the
+      // message's property scope (a tenant-wide read would see other properties' own rules).
+      if (row.templateKey === DUES_REMINDER_TEMPLATE_KEY && propertyId && row.propertyId === propertyId) {
         const rule = effectiveRule(await tx.reminderRules.listVisible(DUES_REMINDER_RULE_KIND));
         const offset = parseReminderSourceKey(row.sourceEventId)?.offsetDays ?? null;
         if (duesReminderRuleDecision(rule, offset).kind === 'cancel') return cancel('rule_disabled');
