@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { backfillJobIdOf, DUES_REMINDER_JOB, PREFERENCE_BACKFILL_JOB, communicationsScheduledJobs } from './jobs';
+import {
+  ANNOUNCEMENT_JOB,
+  backfillJobIdOf,
+  DUES_REMINDER_JOB,
+  PREFERENCE_BACKFILL_JOB,
+  communicationsScheduledJobs,
+} from './jobs';
 
 /**
  * R15 (OQ-360): the one-shot preference backfill is a tenant job without a scheduler transaction: the scheduler enumerates the
@@ -91,6 +97,51 @@ describe('COM-03 the dues reminder job', () => {
     expect(
       communicationsScheduledJobs({ backfill: { run: async () => ({ alreadyDone: true, seeded: 0, pages: 0 }) } }).some(
         (j) => j.name === DUES_REMINDER_JOB,
+      ),
+    ).toBe(false);
+  });
+});
+
+/**
+ * I7 slice 7 (COM-04, OQ-335, ADR-0006): the scheduled announcements are a tenant job without a scheduler transaction, every 5
+ * minutes, appended last: the parent enumerates the active tenants on ps_system and fans out; the child fires that tenant's due
+ * announcements (catch-up included) and resumes a stopped fan-out, each property under its own RLS scope.
+ */
+describe('COM-04 the scheduled announcement job', () => {
+  it('COM-04: one tenant job, no transaction, every 5 minutes, appended last; each child runs its own tenant; a failure throws; absent when not bound', async () => {
+    const calls: string[] = [];
+    let fail = false;
+    const jobs = communicationsScheduledJobs({
+      backfill: { run: async () => ({ alreadyDone: true, seeded: 0, pages: 0 }) },
+      reminders: { runTenant: async () => ({ properties: 0, runs: 0, occurrences: 0 }) },
+      announcements: {
+        runTenant: async (tenantId: string) => {
+          calls.push(tenantId);
+          if (fail) throw new Error('tenancy unavailable');
+          return { properties: 1, fired: 1, resumed: 0 };
+        },
+      },
+    });
+    const job = jobs.at(-1);
+    expect([job?.name, job?.kind, job && 'transaction' in job ? job.transaction : undefined, job?.everyMs]).toEqual([
+      ANNOUNCEMENT_JOB,
+      'tenant',
+      'none',
+      5 * 60_000,
+    ]);
+    expect(ANNOUNCEMENT_JOB).toBe('communications.announcements');
+    expect(jobs.at(-2)?.name).toBe(DUES_REMINDER_JOB);
+    if (!job || job.kind !== 'tenant' || job.transaction !== 'none') throw new Error('shape');
+    const now = new Date('2027-01-31T04:30:00Z');
+    await job.run({ tenantId: '0195f3a0-0000-7000-8000-000000000001', now, slot: now });
+    expect(calls).toEqual(['0195f3a0-0000-7000-8000-000000000001']);
+    fail = true;
+    await expect(job.run({ tenantId: '0195f3a0-0000-7000-8000-000000000002', now, slot: now })).rejects.toThrow(
+      /tenancy unavailable/,
+    );
+    expect(
+      communicationsScheduledJobs({ backfill: { run: async () => ({ alreadyDone: true, seeded: 0, pages: 0 }) } }).some(
+        (j) => j.name === ANNOUNCEMENT_JOB,
       ),
     ).toBe(false);
   });

@@ -209,3 +209,45 @@ describe('I7 slice 6 the dues reminder consumer', () => {
     expect(reminders.duesReminderDue).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * I7 slice 7 (COM-04, BR-COM-02; I7.md "Events"): `communications.announcement.send-requested.v1` runs the announcement fan-out
+ * under its own inbox consumer. Parsed strictly (the announcement id only); a malformed payload, or one without a property, throws
+ * (ids only), so the queue retries and dead-letters it.
+ */
+describe('COM-04 the announcement fan-out consumer', () => {
+  const SEND = 'communications.announcement.send-requested.v1';
+  const A = '0196f3e2-0000-7aaa-8bbb-000000000005';
+  const withAnnouncements = () => {
+    const base = services();
+    const reminders = { duesReminderDue: vi.fn(async () => OUT) };
+    const announcements = {
+      run: vi.fn(async () => ({ kind: 'sent' as const, recipients: 2, notified: 2 })),
+    };
+    const handlers = deliveryHandlers({ intake: base.intake, dispatch: base.dispatch, reminders, announcements });
+    return { handlers, announcements, handler: handlers.find((h) => h.eventType === SEND) };
+  };
+
+  it('COM-04: appended last when the composition binds it, under its own consumer; absent otherwise', () => {
+    const { handlers, handler } = withAnnouncements();
+    expect(handlers.at(-1)).toBe(handler);
+    expect([handler?.consumer, handler?.eventType]).toEqual(['communications.announcement-fanout', SEND]);
+    expect(services().handlers.some((h) => h.eventType === SEND)).toBe(false);
+  });
+
+  it('COM-04: the fan-out runs with the envelope ids and the announcement id', async () => {
+    const { announcements, handler } = withAnnouncements();
+    await handler!.handle(envelope(SEND, { announcementId: A }));
+    expect(announcements.run).toHaveBeenCalledWith({ tenantId: T, propertyId: P, announcementId: A, eventId: E });
+  });
+
+  it('COM-04: a malformed payload or a missing property throws (ids only); the fan-out is not run', async () => {
+    const { announcements, handler } = withAnnouncements();
+    await expect(handler!.handle(envelope(SEND, { announcementId: 'GM-1' }))).rejects.toThrow(
+      new RegExp(`malformed ${SEND} payload for event ${E}`),
+    );
+    await expect(handler!.handle(envelope(SEND, { announcementId: A, title: 'x' }))).rejects.toThrow(/malformed/);
+    await expect(handler!.handle(envelope(SEND, { announcementId: A }, null))).rejects.toThrow(/property/);
+    expect(announcements.run).not.toHaveBeenCalled();
+  });
+});
