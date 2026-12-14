@@ -552,3 +552,70 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   - At most three confirmed files per announcement. Unconfirmed requests do not count.
   - Downloads are signed for 300 s, on single reads only.
   - The platform signer gains `readPrefix`. The API refuses to start with a signer that cannot inspect stored objects.
+
+### Amendment F1 (2026-12-14, I7 slice 7 fix pass; owner rulings R46 to R50)
+
+This amendment changes Addendum F where it says otherwise.
+
+- **Migrations.** 0139 adds `announcement.cancel_reason`, `announcement.resume_count` and `announcement_attachment.expired_at`,
+  with their checks and the pending-upload index. 0140 adds `UNIQUE (tenant_id, property_id, id)` on `announcement` and composite
+  foreign keys from `announcement_attachment` and `announcement_recipient` to it (added NOT VALID, then validated; the 0138 keys
+  stay), so a file or a recipient always names an announcement of its own tenant and property. 0141 loads the WhatsApp mapping
+  `ps_communications_announcement_v2`, pending. 0142 loads the platform templates of `communications.announcement.auto_cancelled`.
+- **WhatsApp (R46, OQ-421, OQ-433).** The `_v2` mapping adds the variable `announcement.link` as a URL button (the announcement
+  id, the last path segment), loaded `pending` like 0132's receipt mappings. Until an approved mapping of
+  `communications.announcement` carries the link, the fan-out skips WhatsApp as `template_not_approved`: no message, no alert;
+  the preview counts 0 for WhatsApp. The v1 without the link is never used for an announcement. Generic intake and dispatch keep
+  their OQ-334 behaviour.
+- **Scheduled announcements at fire time (R47, OQ-417, OQ-434, OQ-435).** When the tenant job finds a due scheduled
+  announcement it decides on the row as it is:
+  - More than 24 hours after its time: cancelled `too_late` and the alert `announcement_schedule_missed` raised; it is never
+    sent. Exactly 24 hours late still fires.
+  - Otherwise the plan is checked again for the month the announcement fires in, and the audience resolved again: the plan used
+    up cancels it `plan_limit_reached`, an empty audience `audience_empty`.
+  - A system cancel moves `scheduled -> cancelled` at the version read (a row changed since waits for the next tick), stores the
+    reason in `cancel_reason`, is audited as the system (`communications.announcement.auto_cancelled`) and writes
+    `communications.announcement.auto-cancelled.v1` (the id, the reason and the author's user id, or null) in the same
+    transaction.
+  - Its consumer `communications.announcement-auto-cancelled` turns the event into the staff notice
+    `communications.announcement.auto_cancelled` to the author, in-app only (the property's holders of `announcement:update` when
+    there is no author). Like every staff notice it is offered where the property template's notification types carry
+    `staff_operational`. The send-time 422s are unchanged.
+  - The scheduler runs every 5 minutes, so a scheduled announcement goes out up to 5 minutes after its time (documented on the
+    send route). This replaces Addendum F's "catch-up has no age limit" and "the plan is checked at the request only".
+- **Defaulters (R48).** A defaulter is a billable account with an open (posted or partially paid), numbered, live invoice due on
+  or before the property day minus the minimum days. Receivables publishes only those accounts with their party
+  (`defaulterAccounts`: one unlocked statement, keyset on the account id); the bill-to snapshot read is gone. The recipient is the
+  account's current bill-to member: a member account's member, or a unit account's primary occupant on the day, read through
+  Residency's `getPrimaryOccupants` in batches. An account with no bill-to member is counted
+  (`announcement_defaulter_no_bill_to`) and skipped. Archived members are excluded.
+- **Send now on a scheduled announcement (R49, OQ-432).** Allowed: the plan and the audience are checked again, then
+  `scheduled -> sending` from the row's actual state. VERSION_CONFLICT is answered only when the version is really stale.
+- **Composing someone else's announcement (R49, OQ-423).** Upload, confirm and PATCH on another person's announcement need
+  `announcement:update`. A holder of `announcement:create` (accountant, front desk) may do them on an announcement they created;
+  otherwise 403 FORBIDDEN.
+- **Editing a scheduled announcement (R49, OQ-437).** PATCH is allowed on a draft or a scheduled announcement at its version. A
+  scheduled one may also take a new `scheduledAt` (re-validated: future, at most 90 days); a time on a draft is 400. On a
+  scheduled one the checks run again: an invalid property time zone, the plan when the time changes, the audience when it or the
+  time changes. The status stays `scheduled`.
+- **`/me/announcements` (R49).** It keeps listing every announcement addressed to the member (sending or sent), whatever the
+  member's preferences: the list is what was addressed to them, not what was delivered.
+- **Uploads (R50 M1, OQ-422).** The upload goes to a pending key `announcements-pending/<tenant>/<property>/<announcement>/<attachment>`.
+  The confirm checks the pending object, copies it server side (CopyObject) to the final key `announcements/...` (the row's
+  `storage_key`), checks the copy, confirms the row and moves the announcement's version by one (m5), then removes the pending
+  object (best effort). A later post under the still-valid upload policy changes only the pending key, so the checked file
+  never changes. At most 3 uploads may wait for their confirm (400 VALIDATION_FAILED). An upload not confirmed within 24 hours
+  cannot be confirmed (409 INVALID_STATE); the hourly tenant job `communications.announcement-upload-purge` expires such rows
+  first (`expired_at`), then deletes their pending and final objects; a failed delete is counted, never retried by row. The
+  platform signer gains `copyObject` and `deleteObject`; the API refuses to start without them; the worker binds the platform
+  S3 signer on the API's upload bucket (none locally without S3).
+- **Stopped fan-outs (R50 M3).** The scheduler resumes a stopped fan-out at most 5 times (`resume_count`); at the sixth it raises
+  `announcement_fanout_stuck` once and stops. Operator action: find the cause in the logs by announcement id, fix it, then reset
+  `resume_count` to 0 through a reviewed data fix (the next tick resumes it). A stored audience that no longer parses stops the
+  row at once (`resume_count` past the cap) with the alert `announcement_audience_unreadable`; it is never skipped silently.
+- **Time zones (R50 M3).** A property whose stored time zone is not a valid zone is 422 PROPERTY_TIMEZONE_INVALID at send,
+  preview and the PATCH of a scheduled announcement; the scheduler counts it (`announcement_scheduler_skipped`, reason
+  `invalid_timezone`) and skips the property.
+- **Locks and reads (R50 m1, m3).** Each recipient chunk of the resolve stage locks the announcement row, so a cancel or a second
+  worker cannot interleave. Residency's audience read is one SQL keyset read of member ids per page (`id > $after ORDER BY id
+  LIMIT`), no PII column read (OQ-429).
