@@ -4829,10 +4829,10 @@ export interface paths {
     options?: never;
     head?: never;
     /**
-     * Edit an announcement draft (version)
-     * @description COM-04 (I7 slice 7). Changes the title, body, audience or channels of a draft at the `version` read: a stale one is 409 VERSION_CONFLICT; one no longer a draft is 409 INVALID_STATE. Tenant admin and property manager (announcement update, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged); the communications module disabled is 403 MODULE_DISABLED. Audited.
+     * Edit an announcement draft or a scheduled announcement (version)
+     * @description COM-04 (I7 slice 7; fix pass R49, OQ-437, OQ-423). Changes the title, body, audience or channels of a draft or a scheduled announcement at the `version` read: a stale one is 409 VERSION_CONFLICT; one sending, sent or cancelled is 409 INVALID_STATE. A scheduled announcement may also move to a new `scheduledAt` (in the future, at most 90 days ahead; on a draft it is 400 VALIDATION_FAILED, the send schedules a draft) and stays scheduled; its checks run again: an invalid property time zone is 422 PROPERTY_TIMEZONE_INVALID, a new time at or above 100% of the plan's monthly volume is 422 PLAN_LIMIT_REACHED, and a new audience or time that resolves no member is 422 AUDIENCE_EMPTY. Tenant admin and property manager (announcement update) edit any announcement; the other holders of announcement create (accountant, front desk) only their own (OQ-423); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged); the communications module disabled is 403 MODULE_DISABLED. Audited.
      *
-     *     Requirements: COM-04, OQ-338, BR-ACC-01
+     *     Requirements: COM-04, OQ-338, BR-ACC-01, OQ-437, OQ-423
      */
     patch: operations['updateAnnouncement'];
     trace?: never;
@@ -4848,7 +4848,7 @@ export interface paths {
     put?: never;
     /**
      * How many recipients, and how many per channel (counts only)
-     * @description COM-04 / BR-COM-05 / COM-06 (I7 slice 7). Resolves the audience now and counts, per channel, the recipients the policy reaches after the property's channels, the plan, opt-outs, WhatsApp consent and contact points (quiet hours only delay). Counts only, never a person. An audience that resolves no member is 422 AUDIENCE_EMPTY. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged).
+     * @description COM-04 / BR-COM-05 / COM-06 (I7 slice 7). Resolves the audience now and counts, per channel, the recipients the policy reaches after the property's channels, the plan, opt-outs, WhatsApp consent and contact points (quiet hours only delay). Counts only, never a person. WhatsApp is counted only once an approved provider template carries the announcement link (R46); until then it is 0. An audience that resolves no member is 422 AUDIENCE_EMPTY; a property whose stored time zone is not valid is 422 PROPERTY_TIMEZONE_INVALID. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged).
      *
      *     Requirements: COM-04, BR-COM-05, COM-06, OQ-338, BR-ACC-01
      */
@@ -4870,9 +4870,9 @@ export interface paths {
     put?: never;
     /**
      * Send an announcement now, or schedule it (Idempotency-Key)
-     * @description COM-04 / OQ-335 / OQ-336 (I7 slice 7). Without `scheduledAt` the draft moves to `sending` and the fan-out starts (recipients are resolved then, each notified once per channel, BR-COM-02); with a future `scheduledAt` (at most 90 days ahead) it moves to `scheduled` and the scheduler sends it then. At or above 100% of the plan's monthly notification volume the send is 422 PLAN_LIMIT_REACHED (transactional notices are never blocked); an audience that resolves no member is 422 AUDIENCE_EMPTY. The same Idempotency-Key replays the first answer; another key once the draft has moved is 409 INVALID_STATE; a stale `version` is 409 VERSION_CONFLICT. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged). Audited.
+     * @description COM-04 / OQ-335 / OQ-336 (I7 slice 7; fix pass R47, R49, OQ-432, OQ-435). Without `scheduledAt` a draft, or a scheduled announcement (send now), moves to `sending` and the fan-out starts (recipients are resolved then, each notified once per channel, BR-COM-02); with a future `scheduledAt` (at most 90 days ahead) a draft moves to `scheduled` and the scheduler sends it then: the scheduler runs every 5 minutes, so a scheduled announcement goes out up to 5 minutes after its time. When it falls due the plan (for the month it fires in) and the audience are checked again; if either fails, or the scheduler reaches it more than 24 hours late, the system cancels it (`cancelReason`) and tells the author in-app. At or above 100% of the plan's monthly notification volume the send is 422 PLAN_LIMIT_REACHED (transactional notices are never blocked); an audience that resolves no member is 422 AUDIENCE_EMPTY; a property whose stored time zone is not valid is 422 PROPERTY_TIMEZONE_INVALID. The same Idempotency-Key replays the first answer; another key once the draft has moved is 409 INVALID_STATE; a stale `version` is 409 VERSION_CONFLICT. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); others are 403 FORBIDDEN; another tenant's or property's announcement is 404 (logged). Audited.
      *
-     *     Requirements: COM-04, OQ-335, OQ-336, OQ-338, BR-COM-02, BR-ACC-01
+     *     Requirements: COM-04, OQ-335, OQ-336, OQ-338, BR-COM-02, BR-ACC-01, OQ-432, OQ-435
      */
     post: operations['sendAnnouncement'];
     delete?: never;
@@ -4914,9 +4914,9 @@ export interface paths {
     put?: never;
     /**
      * Signed upload for an announcement file (PDF, PNG or JPEG, at most 5 MB; confirm afterwards)
-     * @description COM-04 / OQ-326 / API-07 (I7 slice 7). A presigned POST under a key built from UUIDs only, valid for a few minutes, for one file of a draft; at most three confirmed files per announcement (400 VALIDATION_FAILED). Confirm the upload afterwards. A draft only (409 INVALID_STATE otherwise). Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); another tenant's or property's announcement is 404 (logged). Audited.
+     * @description COM-04 / OQ-326 / API-07 (I7 slice 7; fix pass R50 M1, OQ-422, OQ-423). A presigned POST under the pending key `announcements-pending/<tenant>/<property>/<announcement>/<attachment>` (UUIDs only), valid for a few minutes, for one file of a draft or a scheduled announcement; at most three confirmed files per announcement and at most 3 uploads waiting for their confirm (400 VALIDATION_FAILED). Confirm the upload afterwards: the confirm copies the checked object to its final key, so a later post to the upload link changes nothing that was checked. An upload not confirmed within 24 hours expires (confirming it is 409 INVALID_STATE) and its objects are purged. Sending, sent or cancelled is 409 INVALID_STATE. Tenant admin and property manager (announcement update) on any announcement; accountant and front desk (announcement create) on their own (OQ-423, 403 FORBIDDEN otherwise); another tenant's or property's announcement is 404 (logged). Audited.
      *
-     *     Requirements: COM-04, OQ-326, API-07, OQ-338
+     *     Requirements: COM-04, OQ-326, API-07, OQ-338, OQ-422, OQ-423
      */
     post: operations['requestAnnouncementAttachmentUpload'];
     delete?: never;
@@ -4936,9 +4936,9 @@ export interface paths {
     put?: never;
     /**
      * Attach an uploaded file after checking the stored object (type, size and magic bytes)
-     * @description COM-04 / OQ-326 / API-07 (I7 slice 7). The stored object must exist (404 otherwise), carry the declared type and size, and its leading bytes must show a PDF, PNG or JPEG (400 VALIDATION_FAILED, field `file`). Confirming twice answers the same file. Tenant admin, property manager, accountant and front desk (announcement create, OQ-338); another tenant's or property's announcement is 404 (logged). Audited.
+     * @description COM-04 / OQ-326 / API-07 (I7 slice 7). The stored object must exist (404 otherwise), carry the declared type and size, and its leading bytes must show a PDF, PNG or JPEG (400 VALIDATION_FAILED, field `file`). Confirming twice answers the same file. The checked object is copied from the pending key to its final key `announcements/...` and the copy is checked again; the downloads sign the final key; the announcement's version moves by one (R50 M1, m5). An upload older than 24 hours is 409 INVALID_STATE. Tenant admin and property manager (announcement update) on any announcement; accountant and front desk (announcement create) on their own (OQ-423, 403 FORBIDDEN otherwise); another tenant's or property's announcement is 404 (logged). Audited.
      *
-     *     Requirements: COM-04, OQ-326, API-07, OQ-338
+     *     Requirements: COM-04, OQ-326, API-07, OQ-338, OQ-422, OQ-423
      */
     post: operations['confirmAnnouncementAttachment'];
     delete?: never;
@@ -10373,6 +10373,11 @@ export interface components {
       cancelledAt: string | null;
       /** @description Set once the recipients are resolved when sending starts. */
       recipientCount: number | null;
+      /**
+       * @description R47: why the system cancelled a scheduled announcement when it fell due (the plan used up in that month, an empty audience, or more than 24 hours late); null otherwise.
+       * @enum {string|null}
+       */
+      cancelReason: 'plan_limit_reached' | 'audience_empty' | 'too_late' | null;
       attachments: components['schemas']['AnnouncementAttachment'][];
       /** Format: date-time */
       createdAt: string;
@@ -10400,6 +10405,11 @@ export interface components {
       body?: string;
       audience?: components['schemas']['AnnouncementAudience'];
       channels?: components['schemas']['TemplateChannel'][];
+      /**
+       * Format: date-time
+       * @description A scheduled announcement only (a draft is scheduled by the send): its new instant, in the future and at most 90 days ahead.
+       */
+      scheduledAt?: string;
     };
     AnnouncementAudienceCounts: {
       recipients: number;
@@ -10428,7 +10438,7 @@ export interface components {
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       attachmentId: string;
-      /** @description The object key, built from UUIDs only (never a number or a name). */
+      /** @description The pending object key `announcements-pending/...`, built from UUIDs only (never a number or a name); the confirm copies the checked object to its final key. */
       key: string;
       url: string;
       fields: {
@@ -43207,6 +43217,7 @@ export interface operations {
            *           "sentAt": null,
            *           "cancelledAt": null,
            *           "recipientCount": null,
+           *           "cancelReason": null,
            *           "attachments": [],
            *           "createdAt": "2026-12-10T04:30:00.000Z",
            *           "updatedAt": "2026-12-10T04:30:00.000Z",
@@ -43360,6 +43371,7 @@ export interface operations {
            *       "sentAt": null,
            *       "cancelledAt": null,
            *       "recipientCount": null,
+           *       "cancelReason": null,
            *       "attachments": [],
            *       "createdAt": "2026-12-10T04:30:00.000Z",
            *       "updatedAt": "2026-12-10T04:30:00.000Z",
@@ -43519,6 +43531,7 @@ export interface operations {
            *       "sentAt": null,
            *       "cancelledAt": null,
            *       "recipientCount": null,
+           *       "cancelReason": null,
            *       "attachments": [
            *         {
            *           "id": "0196f3e4-5555-7aaa-8bbb-000000000012",
@@ -43637,7 +43650,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Edit an announcement draft (version) */
+      /** @description Edit an announcement draft or a scheduled announcement (version) */
       200: {
         headers: {
           [name: string]: unknown;
@@ -43665,6 +43678,7 @@ export interface operations {
            *       "sentAt": null,
            *       "cancelledAt": null,
            *       "recipientCount": null,
+           *       "cancelReason": null,
            *       "attachments": [],
            *       "createdAt": "2026-12-10T04:30:00.000Z",
            *       "updatedAt": "2026-12-10T04:30:00.000Z",
@@ -43768,7 +43782,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, PLAN_LIMIT_REACHED, AUDIENCE_EMPTY, PROPERTY_TIMEZONE_INVALID. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -43878,7 +43892,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: AUDIENCE_EMPTY. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: AUDIENCE_EMPTY, PROPERTY_TIMEZONE_INVALID. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -43961,6 +43975,7 @@ export interface operations {
            *       "sentAt": null,
            *       "cancelledAt": null,
            *       "recipientCount": null,
+           *       "cancelReason": null,
            *       "attachments": [],
            *       "createdAt": "2026-12-10T04:30:00.000Z",
            *       "updatedAt": "2026-12-10T04:30:00.000Z",
@@ -44064,7 +44079,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PLAN_LIMIT_REACHED, AUDIENCE_EMPTY, PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PLAN_LIMIT_REACHED, AUDIENCE_EMPTY, PROPERTY_ARCHIVED, PROPERTY_TIMEZONE_INVALID, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -44145,6 +44160,7 @@ export interface operations {
            *       "sentAt": null,
            *       "cancelledAt": "2026-12-10T04:30:00.000Z",
            *       "recipientCount": null,
+           *       "cancelReason": null,
            *       "attachments": [],
            *       "createdAt": "2026-12-10T04:30:00.000Z",
            *       "updatedAt": "2026-12-10T04:30:00.000Z",
@@ -44312,10 +44328,10 @@ export interface operations {
           /**
            * @example {
            *       "attachmentId": "0196f3e4-5555-7aaa-8bbb-000000000012",
-           *       "key": "announcements/0196f3e4-0000-7aaa-8bbb-000000000010/0196f3e2-3333-7aaa-8bbb-000000000006/0196f3e4-5555-7aaa-8bbb-000000000013/0196f3e4-5555-7aaa-8bbb-000000000012",
+           *       "key": "announcements-pending/0196f3e4-0000-7aaa-8bbb-000000000010/0196f3e2-3333-7aaa-8bbb-000000000006/0196f3e4-5555-7aaa-8bbb-000000000013/0196f3e4-5555-7aaa-8bbb-000000000012",
            *       "url": "https://files.example.test/upload",
            *       "fields": {
-           *         "key": "announcements/0196f3e4-0000-7aaa-8bbb-000000000010/0196f3e2-3333-7aaa-8bbb-000000000006/0196f3e4-5555-7aaa-8bbb-000000000013/0196f3e4-5555-7aaa-8bbb-000000000012"
+           *         "key": "announcements-pending/0196f3e4-0000-7aaa-8bbb-000000000010/0196f3e2-3333-7aaa-8bbb-000000000006/0196f3e4-5555-7aaa-8bbb-000000000013/0196f3e4-5555-7aaa-8bbb-000000000012"
            *       },
            *       "expiresAt": "2026-12-10T04:30:00.000Z",
            *       "maxBytes": 182044

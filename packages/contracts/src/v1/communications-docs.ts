@@ -207,19 +207,20 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE'],
-    422: ['PROPERTY_ARCHIVED'],
+    // R49 (OQ-437): editing a scheduled announcement re-runs the send checks (appended, R12).
+    422: ['PROPERTY_ARCHIVED', 'PLAN_LIMIT_REACHED', 'AUDIENCE_EMPTY', 'PROPERTY_TIMEZONE_INVALID'],
   },
   previewAnnouncementAudience: {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    422: ['AUDIENCE_EMPTY'],
+    422: ['AUDIENCE_EMPTY', 'PROPERTY_TIMEZONE_INVALID'],
   },
   sendAnnouncement: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE'],
-    422: ['PLAN_LIMIT_REACHED', 'AUDIENCE_EMPTY', 'PROPERTY_ARCHIVED'],
+    422: ['PLAN_LIMIT_REACHED', 'AUDIENCE_EMPTY', 'PROPERTY_ARCHIVED', 'PROPERTY_TIMEZONE_INVALID'],
   },
   cancelAnnouncement: {
     400: ['VALIDATION_FAILED'],
@@ -307,6 +308,7 @@ const ANNOUNCEMENT = {
   sentAt: null,
   cancelledAt: null,
   recipientCount: null,
+  cancelReason: null,
   attachments: [] as (typeof ANNOUNCEMENT_FILE)[],
   createdAt: AT,
   updatedAt: AT,
@@ -471,9 +473,11 @@ export const examples = {
     request: { fileName: 'water-schedule.pdf', contentType: 'application/pdf', sizeBytes: 182044 },
     response: {
       attachmentId: ANNOUNCEMENT_FILE.id,
-      key: `announcements/${TENANT_EXAMPLE}/${PROPERTY}/${ANNOUNCEMENT.id}/${ANNOUNCEMENT_FILE.id}`,
+      key: `announcements-pending/${TENANT_EXAMPLE}/${PROPERTY}/${ANNOUNCEMENT.id}/${ANNOUNCEMENT_FILE.id}`,
       url: 'https://files.example.test/upload',
-      fields: { key: `announcements/${TENANT_EXAMPLE}/${PROPERTY}/${ANNOUNCEMENT.id}/${ANNOUNCEMENT_FILE.id}` },
+      fields: {
+        key: `announcements-pending/${TENANT_EXAMPLE}/${PROPERTY}/${ANNOUNCEMENT.id}/${ANNOUNCEMENT_FILE.id}`,
+      },
       expiresAt: AT,
       maxBytes: 182044,
     },

@@ -63,6 +63,10 @@ function fanOut(): AnnouncementFanOut {
           new Map((await s.tenancyQueries.getProperties(t, list)).map((b) => [b.id, b.timezone] as const)),
       }),
       defaulters: createAnnouncementAudienceQueries(new PgReceivablesUnitOfWork(deps)),
+      // R48: a unit account's bill-to member through Residency.
+      occupants: {
+        getPrimaryOccupants: (t, p, unitIds, asOf) => s.residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      },
     },
   });
 }

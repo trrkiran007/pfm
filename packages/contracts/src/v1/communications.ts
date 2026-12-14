@@ -544,7 +544,7 @@ export const CreateAnnouncementBody = z
   .strict()
   .openapi('CreateAnnouncement');
 
-/** COM-04: a change to a draft at the version read; at least one field. */
+/** COM-04: a change to a draft or a scheduled announcement at the version read; at least one field (R49, OQ-437). */
 export const UpdateAnnouncementBody = z
   .object({
     version: VersionSchema,
@@ -552,11 +552,20 @@ export const UpdateAnnouncementBody = z
     body: AnnouncementBodyText.optional(),
     audience: AnnouncementAudienceSchema.optional(),
     channels: AnnouncementChannels.optional(),
+    scheduledAt: IsoInstant.optional().openapi({
+      description:
+        'A scheduled announcement only (a draft is scheduled by the send): its new instant, in the future and at most 90 days ahead.',
+    }),
   })
   .strict()
   .refine(
-    (b) => b.title !== undefined || b.body !== undefined || b.audience !== undefined || b.channels !== undefined,
-    { message: 'must change at least one of title, body, audience or channels' },
+    (b) =>
+      b.title !== undefined ||
+      b.body !== undefined ||
+      b.audience !== undefined ||
+      b.channels !== undefined ||
+      b.scheduledAt !== undefined,
+    { message: 'must change at least one of title, body, audience, channels or scheduledAt' },
   )
   .openapi('UpdateAnnouncement');
 
@@ -594,7 +603,10 @@ export const AnnouncementAttachmentUploadBody = z
 export const AnnouncementAttachmentUploadView = z
   .object({
     attachmentId: UuidV7Schema,
-    key: z.string().openapi({ description: 'The object key, built from UUIDs only (never a number or a name).' }),
+    key: z.string().openapi({
+      description:
+        'The pending object key `announcements-pending/...`, built from UUIDs only (never a number or a name); the confirm copies the checked object to its final key.',
+    }),
     url: z.string(),
     fields: z.record(z.string()),
     expiresAt: IsoInstant,
@@ -632,6 +644,10 @@ export const AnnouncementSchema = z
       .int()
       .nullable()
       .openapi({ description: 'Set once the recipients are resolved when sending starts.' }),
+    cancelReason: z.enum(['plan_limit_reached', 'audience_empty', 'too_late']).nullable().openapi({
+      description:
+        'R47: why the system cancelled a scheduled announcement when it fell due (the plan used up in that month, an empty audience, or more than 24 hours late); null otherwise.',
+    }),
     attachments: z.array(AnnouncementAttachmentSchema),
     createdAt: IsoInstant,
     updatedAt: IsoInstant,

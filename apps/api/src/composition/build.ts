@@ -988,6 +988,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       units: { getUnitFacts: (t: string, p: string) => registryQueries.getUnitFacts(t, p, null) },
       members: createResidencyAudienceQueries(residencyUow, residencyProperties),
       defaulters: createAnnouncementAudienceQueries(receivablesDeps.uow),
+      // R48: the bill-to member of a unit account is its primary occupant on the day, through Residency (batched).
+      occupants: {
+        getPrimaryOccupants: (t: string, p: string, unitIds: readonly string[], asOf: Date) =>
+          residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      },
     },
   };
   const communications = {
@@ -1080,17 +1085,22 @@ function fakeCheckoutOf(gateway: FakePaymentGateway): FakeCheckoutPort {
 
 /**
  * OQ-326 / API-07: the announcement files go through the shared signed-upload store (the platform signer, or the local and test
- * fake). The confirm step reads the stored object's type and size and its leading bytes; a signer without those reads refuses to
- * start rather than accept unchecked files.
+ * fake). The confirm step reads the stored object's type and size and its leading bytes, then copies it from its pending key to
+ * its final key and removes the pending object (R50 M1, OQ-422); a signer without those operations refuses to start rather than
+ * accept unchecked files.
  */
 function announcementStorage(uploads: object): AnnouncementAttachmentStorage {
   const u = uploads as Partial<AnnouncementAttachmentStorage>;
   if (!u.presignUpload || !u.presignDownload || !u.inspectObject || !u.readPrefix)
     throw new Error('the upload signer cannot inspect stored objects (announcement attachments, OQ-326)');
+  if (!u.copyObject || !u.deleteObject)
+    throw new Error('the upload signer cannot copy or delete stored objects (announcement attachments, OQ-422)');
   return {
     presignUpload: (input) => u.presignUpload!.call(uploads, input),
     presignDownload: (key, seconds) => u.presignDownload!.call(uploads, key, seconds),
     inspectObject: (key) => u.inspectObject!.call(uploads, key),
     readPrefix: (key, bytes) => u.readPrefix!.call(uploads, key, bytes),
+    copyObject: (from, to) => u.copyObject!.call(uploads, from, to),
+    deleteObject: (key) => u.deleteObject!.call(uploads, key),
   };
 }

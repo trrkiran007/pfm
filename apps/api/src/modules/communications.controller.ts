@@ -488,7 +488,15 @@ export class AnnouncementsController {
         actor,
         propertyId,
         announcementId,
-        { version: b.version, title: b.title, body: b.body, audience: b.audience, channels: b.channels },
+        {
+          version: b.version,
+          title: b.title,
+          body: b.body,
+          audience: b.audience,
+          channels: b.channels,
+          // R49 (OQ-437): a scheduled announcement's new time.
+          scheduledAt: b.scheduledAt === undefined ? undefined : new Date(b.scheduledAt),
+        },
         meta,
       ),
     );

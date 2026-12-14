@@ -10,3 +10,20 @@ export const ANNOUNCEMENT_SEND_REQUESTED_V1 = 'communications.announcement.send-
 
 export const AnnouncementSendRequestedPayloadSchema = z.object({ announcementId: UuidSchema }).strict();
 export type AnnouncementSendRequestedPayload = z.infer<typeof AnnouncementSendRequestedPayloadSchema>;
+
+/**
+ * I7 slice 7 fix pass (owner ruling R47, OQ-434): the system cancelled a due scheduled announcement at fire time (the plan used
+ * up in the month it fires in, an empty audience, or more than 24 hours late). Written in the same transaction as the cancel;
+ * Communications consumes it and tells the author in-app (the editors when there is no author). Ids and the reason code only
+ * (no title, body or person). Additive only.
+ */
+export const ANNOUNCEMENT_AUTO_CANCELLED_V1 = 'communications.announcement.auto-cancelled.v1';
+
+export const AnnouncementAutoCancelledPayloadSchema = z
+  .object({
+    announcementId: UuidSchema,
+    cancelReason: z.enum(['plan_limit_reached', 'audience_empty', 'too_late']),
+    authorUserId: UuidSchema.nullable(),
+  })
+  .strict();
+export type AnnouncementAutoCancelledPayload = z.infer<typeof AnnouncementAutoCancelledPayloadSchema>;

@@ -821,13 +821,13 @@ describe('CT OQ-326 the API refuses to start without a signer that can inspect s
       for (const k of Object.getOwnPropertyNames(Object.getPrototypeOf(h.uploads)))
         if (k !== 'constructor' && k !== drop)
           partial[k] = (h.uploads as unknown as Record<string, (...a: unknown[]) => unknown>)[k]!.bind(h.uploads);
-      let built: { pool?: { end(): Promise<void> } } | null = null;
+      let built = null as { pool?: { end(): Promise<void> } } | null;
       try {
         built = (await ctBuildServices({
           env: ctLoadEnv({ NODE_ENV: 'test', DATABASE_URL: h.db.url('ps_app'), REDIS_URL: 'redis://127.0.0.1:6399' }),
           clock: h.clock,
           uploads: partial as never,
-        })) as never;
+        })) as unknown as typeof built;
       } catch (e) {
         expect(String(e), drop).toMatch(/cannot inspect stored objects/);
         continue;
@@ -977,5 +977,30 @@ describe('R47 / R50 the view, the time zone and the uploads through HTTP', () =>
     for (let i = 0; i < 3; i += 1) expect((await upload()).status).toBe(200);
     const fourth = await upload();
     expect([fourth.status, fourth.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+  });
+});
+
+describe('R50 M1 / OQ-422 the API refuses to start without a signer that can copy and delete stored objects', () => {
+  it('OQ-422: a signer without copyObject or deleteObject makes buildServices throw (the confirm copies to the final key)', async () => {
+    for (const drop of ['copyObject', 'deleteObject']) {
+      const partial: Record<string, unknown> = {};
+      for (const k of Object.getOwnPropertyNames(Object.getPrototypeOf(h.uploads)))
+        if (k !== 'constructor' && k !== drop)
+          partial[k] = (h.uploads as unknown as Record<string, (...a: unknown[]) => unknown>)[k]!.bind(h.uploads);
+      let built = null as { pool?: { end(): Promise<void> } } | null;
+      try {
+        built = (await ctBuildServices({
+          env: ctLoadEnv({ NODE_ENV: 'test', DATABASE_URL: h.db.url('ps_app'), REDIS_URL: 'redis://127.0.0.1:6399' }),
+          clock: h.clock,
+          uploads: partial as never,
+        })) as unknown as typeof built;
+      } catch (e) {
+        expect(String(e), drop).toMatch(/cannot copy or delete stored objects/);
+        continue;
+      } finally {
+        await built?.pool?.end().catch(() => undefined);
+      }
+      expect.fail(`buildServices started with a signer lacking ${drop}`);
+    }
   });
 });
