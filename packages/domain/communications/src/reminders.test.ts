@@ -8,12 +8,20 @@ import {
   formatSendTime,
   isReminderOccurrenceKey,
   localClockIn,
+  missedReminderDates,
+  parseReminderSourceKey,
   parseSendTime,
+  REMINDER_MISSED_LOOKBACK_DAYS,
+  REMINDER_SEND_TIME_STEP_MINUTES,
   reminderDueDates,
   reminderOccurrenceDate,
   reminderOccurrenceKey,
   reminderRequestKey,
   reminderRunDue,
+  reminderRunWindow,
+  duesReminderRuleDecision,
+  IntakeSkipReasons,
+  MessageCancelReasons,
   validateDuesReminderRule,
   validateReminderChannels,
   validateReminderOffsets,
@@ -61,8 +69,9 @@ describe('COM-03 the reminder schedule (offsets in days)', () => {
   it('COM-03: the local send time is HH:mm on the 24-hour clock', () => {
     expect(parseSendTime('10:00')).toEqual({ ok: true, value: 600 });
     expect(parseSendTime('00:00')).toEqual({ ok: true, value: 0 });
-    expect(parseSendTime('23:59')).toEqual({ ok: true, value: 1439 });
-    for (const bad of ['24:00', '9:00', '10:0', '10:60', '1000', '', ' 10:00', '10:00:00', 600]) {
+    // A15 (R40 / OQ-405): 23:59 is off the 5-minute grid of the tenant job, so it is refused; 23:55 is the last time.
+    expect(parseSendTime('23:55')).toEqual({ ok: true, value: 1435 });
+    for (const bad of ['24:00', '9:00', '10:0', '10:60', '1000', '', ' 10:00', '10:00:00', 600, '23:59']) {
       const r = parseSendTime(bad as string);
       expect(r.ok, String(bad)).toBe(false);
       if (!r.ok) expect(r.error.details?.[0]).toMatchObject({ field: 'sendTime' });
@@ -212,5 +221,138 @@ describe('BR-COM-03 the send-time decision', () => {
     expect(duesReminderSendDecision(null)).toEqual({ kind: 'unavailable' });
     expect(duesReminderSendDecision('draft')).toEqual({ kind: 'unavailable' });
     expect(duesReminderSendDecision('overdue')).toEqual({ kind: 'unavailable' });
+  });
+});
+
+// ---------------------------------------------------------------- contract tester additions (I7 slice 6) ---------------------
+describe('COM-03 / BR-COM-02 contract tester additions: bounds and the occurrence key', () => {
+  it('COM-03: exactly the maximum number of offsets (10) is accepted; one more is refused', () => {
+    const ten = [-30, -3, 0, 1, 2, 3, 7, 15, 30, 90];
+    expect(validateReminderOffsets(ten)).toEqual({ ok: true, value: ten });
+    expect(validateReminderOffsets([...ten, 60]).ok).toBe(false);
+  });
+
+  it('BR-COM-02 / ADR-0008: an upper-case invoice id is refused (isUuid is lower-case only), so no second spelling of a key exists', () => {
+    expect(() => reminderOccurrenceKey(INVOICE.toUpperCase(), 3)).toThrow(TypeError);
+  });
+
+  it('BR-COM-02 / COM-03: the key refuses an offset outside -30..90 (as the migration 0135 CHECK does)', () => {
+    expect(() => reminderOccurrenceKey(INVOICE, -31)).toThrow(RangeError);
+    expect(() => reminderOccurrenceKey(INVOICE, 91)).toThrow(RangeError);
+    expect(reminderOccurrenceKey(INVOICE, -30)).toBe(`dues-reminder:${INVOICE}:-30`);
+    expect(reminderOccurrenceKey(INVOICE, 90)).toBe(`dues-reminder:${INVOICE}:90`);
+  });
+
+  it('BR-COM-02: a negative-offset key is recognised as an occurrence key', () => {
+    expect(isReminderOccurrenceKey(reminderOccurrenceKey(INVOICE, -3))).toBe(true);
+    expect(isReminderOccurrenceKey(`dues-reminder:${INVOICE}:-3:email`)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- I7 slice 6 fix pass (owner rulings R40 to R44) -----------
+describe('R40 / OQ-405 the send time is on the 5-minute grid of the tenant job (00:00 to 23:55)', () => {
+  it('R40 / OQ-405: every multiple of 5 minutes from 00:00 to 23:55 is accepted; any other minute is refused naming sendTime', () => {
+    expect(REMINDER_SEND_TIME_STEP_MINUTES).toBe(5);
+    for (let m = 0; m < 24 * 60; m += 1) {
+      const text = formatSendTime(m);
+      const r = parseSendTime(text);
+      if (m % 5 === 0) expect(r, text).toEqual({ ok: true, value: m });
+      else {
+        expect(r.ok, text).toBe(false);
+        if (!r.ok) expect(r.error.details?.[0]).toMatchObject({ field: 'sendTime' });
+      }
+    }
+    const rule = validateDuesReminderRule({ offsetsDays: [0], sendTime: '23:57', channels: ['email'], enabled: true });
+    expect(rule.ok ? null : rule.error.details?.[0]).toMatchObject({ field: 'sendTime' });
+  });
+});
+
+describe('R40 / OQ-405 the run window of a tick: today when the send time is reached, and yesterday', () => {
+  it('R40 / OQ-405: at 23:55 IST the send time 23:55 is reached for today; yesterday is the previous local date', () => {
+    expect(reminderRunWindow(new Date('2027-01-31T18:25:00Z'), 'Asia/Kolkata', 1435)).toEqual({
+      ok: true,
+      value: { today: '2027-01-31', yesterday: '2027-01-30', todayDue: true },
+    });
+  });
+
+  it('R40 / OQ-405: at 00:03 IST nothing is due today and yesterday is the date the 23:55 run belonged to (across month and year ends)', () => {
+    expect(reminderRunWindow(new Date('2027-01-31T18:33:00Z'), 'Asia/Kolkata', 1435)).toEqual({
+      ok: true,
+      value: { today: '2027-02-01', yesterday: '2027-01-31', todayDue: false },
+    });
+    expect(reminderRunWindow(new Date('2026-12-31T18:33:00Z'), 'Asia/Kolkata', 600)).toEqual({
+      ok: true,
+      value: { today: '2027-01-01', yesterday: '2026-12-31', todayDue: false },
+    });
+  });
+
+  it('OQ-409: an invalid property timezone is an error result (never a throw), naming timezone', () => {
+    const r = reminderRunWindow(new Date('2027-01-31T04:30:00Z'), 'Not/AZone', 600);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.details?.[0]).toMatchObject({ field: 'timezone' });
+  });
+});
+
+describe('R40 / OQ-405 the dates older than yesterday that never ran (missed, alerted once, never sent)', () => {
+  it('R40 / OQ-405: after the last run, every date before yesterday is missed (an outage of two days misses the day before yesterday)', () => {
+    expect(missedReminderDates('2027-01-29', '2027-01-31')).toEqual(['2027-01-30']);
+    expect(missedReminderDates('2027-01-27', '2027-01-31')).toEqual(['2027-01-28', '2027-01-29', '2027-01-30']);
+    expect(missedReminderDates('2026-12-30', '2027-01-02')).toEqual(['2026-12-31', '2027-01-01']);
+  });
+
+  it('R40 / OQ-405: nothing is missed when the last run was yesterday or the day before, or when the property never ran', () => {
+    expect(missedReminderDates('2027-01-30', '2027-01-31')).toEqual([]);
+    expect(missedReminderDates('2027-01-31', '2027-01-31')).toEqual([]);
+    expect(missedReminderDates(null, '2027-01-31')).toEqual([]);
+  });
+
+  it('R40 / OQ-405: the look-back is bounded (the most recent REMINDER_MISSED_LOOKBACK_DAYS dates before yesterday)', () => {
+    expect(REMINDER_MISSED_LOOKBACK_DAYS).toBe(30);
+    const out = missedReminderDates('2026-01-01', '2027-01-31');
+    expect(out).toHaveLength(30);
+    expect(out[0]).toBe('2027-01-01');
+    expect(out.at(-1)).toBe('2027-01-30');
+  });
+});
+
+describe('R41 / R43 the reasons of a skipped or cancelled dues reminder (appended)', () => {
+  it('R41 / OQ-406: intake skips a dues reminder of a settled invoice as invoice_settled (appended at the end)', () => {
+    expect(IntakeSkipReasons.at(-1)).toBe('invoice_settled');
+    expect(IntakeSkipReasons.indexOf('property_archived')).toBe(IntakeSkipReasons.length - 2);
+  });
+
+  it('R43 / OQ-407: a queued or held dues reminder of a disabled rule, or of an offset no longer in it, is cancelled as rule_disabled (appended)', () => {
+    expect(MessageCancelReasons).toEqual(['opted_out', 'property_archived', 'invoice_settled', 'rule_disabled']);
+  });
+});
+
+describe('R43 / OQ-407 the rule re-check at send time', () => {
+  it('R43 / OQ-407: the source key of a reminder names its invoice, offset and (when one) channel; anything else is null', () => {
+    const key = reminderOccurrenceKey(INVOICE, -3);
+    expect(parseReminderSourceKey(key)).toEqual({ invoiceId: INVOICE, offsetDays: -3, channel: null });
+    expect(parseReminderSourceKey(reminderRequestKey(key, 'email'))).toEqual({
+      invoiceId: INVOICE,
+      offsetDays: -3,
+      channel: 'email',
+    });
+    for (const bad of [`${key}:sms`, 'dues-reminder:INV-0001:3', `x${key}`, '', null, 7])
+      expect(parseReminderSourceKey(bad as string), String(bad)).toBeNull();
+  });
+
+  it('R43 / OQ-407: an enabled rule that still names the offset sends; a disabled rule, a dropped offset or no rule cancels rule_disabled', () => {
+    expect(duesReminderRuleDecision({ enabled: true, offsetsDays: [-3, 0, 7] }, 0)).toEqual({ kind: 'send' });
+    expect(duesReminderRuleDecision({ enabled: false, offsetsDays: [-3, 0, 7] }, 0)).toEqual({
+      kind: 'cancel',
+      reason: 'rule_disabled',
+    });
+    expect(duesReminderRuleDecision({ enabled: true, offsetsDays: [-3, 7] }, 0)).toEqual({
+      kind: 'cancel',
+      reason: 'rule_disabled',
+    });
+    expect(duesReminderRuleDecision(null, 0)).toEqual({ kind: 'cancel', reason: 'rule_disabled' });
+    expect(duesReminderRuleDecision({ enabled: true, offsetsDays: [0] }, null)).toEqual({
+      kind: 'cancel',
+      reason: 'rule_disabled',
+    });
   });
 });

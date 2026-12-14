@@ -84,6 +84,8 @@ const BRD_MATRIX: Record<string, [string, string, string, string, string, string
   notification_template: ['RU', 'RU', 'R', 'R', 'R', ''],
   // I7 slice 3 fix (COM-07, OQ-368, owner ruling R24 2026-12-12): the delivery log. Appended (additive).
   notification_message: ['R', 'R', 'R', 'R', 'R', ''],
+  // I7 slice 6 fix (COM-03, OQ-408, owner ruling R43 2026-12-14): the dues reminder schedule. Appended (additive).
+  notification_rule: ['RU', 'RU', 'RU', '', '', ''],
 };
 const COLUMNS: TenantRole[] = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'];
 const ACTIONS: Action[] = ['create', 'read', 'update', 'delete', 'approve', 'request'];
