@@ -104,11 +104,17 @@ describe('COM-06 / COM-08 / BR-COM-06 settings contracts', () => {
     });
     // R14 m3: a consumer without a member in the active property has no matrix to read either.
     expect(codesOf(OP('getMyNotificationPreferences'))).toMatchObject({ 422: ['ACTIVE_PROPERTY_REQUIRED'] });
+    // A15 (I7 slice 8, Q-12 / R1): the pinned code lists gain FEATURE_DISABLED and PROPERTY_TIMEZONE_INVALID at the end.
     expect(codesOf(OP('updateCommunicationSettings'))).toMatchObject({
       403: ['FORBIDDEN', 'MODULE_DISABLED'],
-      404: ['NOT_FOUND'],
+      404: ['NOT_FOUND', 'FEATURE_DISABLED'],
       409: ['VERSION_CONFLICT'],
-      422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'CHANNEL_NOT_IN_PLAN', 'PROPERTY_ARCHIVED'],
+      422: [
+        'FINANCIAL_NOTICE_CHANNEL_REQUIRED',
+        'CHANNEL_NOT_IN_PLAN',
+        'PROPERTY_ARCHIVED',
+        'PROPERTY_TIMEZONE_INVALID',
+      ],
     });
     expect(codesOf(OP('getNotificationUsage'))).toMatchObject({ 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN'] });
   });
@@ -136,5 +142,53 @@ describe('COM-06 / COM-08 / BR-COM-06 settings contracts', () => {
       ...I7S1_OPS,
       ...I7S2_OPS,
     ]);
+  });
+});
+
+describe('COM-09 quiet hours on the communication settings (I7 slice 8, flag com.quiet_hours)', () => {
+  const night = { enabled: true, start: '22:00', end: '07:00' };
+
+  it("COM-09: the update takes optional quiet hours (enabled, start, end, all three; strict); the HH:MM rule is the domain's (400)", () => {
+    expect(
+      UpdateCommunicationSettingsBody.parse({ version: 1, enabledChannels: ['in_app', 'email'], quietHours: night }),
+    ).toEqual({ version: 1, enabledChannels: ['in_app', 'email'], quietHours: night });
+    for (const bad of [
+      { version: 0, enabledChannels: ['in_app'], quietHours: { start: '22:00', end: '07:00' } },
+      { version: 0, enabledChannels: ['in_app'], quietHours: { ...night, bypass: ['announcement'] } },
+      { version: 0, enabledChannels: ['in_app'], quietHours: { ...night, enabled: 'yes' } },
+      { version: 0, enabledChannels: ['in_app'], quietHours: { ...night, start: 2200 } },
+      { version: 0, enabledChannels: ['in_app'], quietHours: null },
+    ])
+      expect(UpdateCommunicationSettingsBody.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('COM-09 / Q-12: the settings answer carries quiet hours only while the flag is on (optional; an answer without them parses)', () => {
+    const base = {
+      propertyId: '01936f00-0000-7000-8000-000000000001',
+      enabledChannels: ['in_app', 'email'],
+      planChannels: ['in_app', 'email'],
+      version: 1,
+      updatedAt: '2026-12-14T18:00:00.000Z',
+    };
+    expect(CommunicationSettingsSchema.parse(base)).toEqual(base);
+    expect(CommunicationSettingsSchema.parse({ ...base, quietHours: night }).quietHours).toEqual(night);
+  });
+
+  it('COM-09: the GET and PUT descriptions document the flag, the default and the codes; the examples carry quiet hours', () => {
+    for (const id of ['getCommunicationSettings', 'updateCommunicationSettings']) {
+      expect(OP(id).description).toContain('COM-09');
+      expect(OP(id).description).toContain('com.quiet_hours');
+      expect(OP(id).requirements).toContain('COM-09');
+    }
+    expect(OP('updateCommunicationSettings').description).toContain('FEATURE_DISABLED');
+    expect(OP('updateCommunicationSettings').description).toContain('PROPERTY_TIMEZONE_INVALID');
+    expect(CommunicationSettingsSchema.parse(OP('getCommunicationSettings').examples?.response).quietHours).toEqual({
+      enabled: true,
+      start: '22:00',
+      end: '07:00',
+    });
+    expect(
+      UpdateCommunicationSettingsBody.parse(OP('updateCommunicationSettings').examples?.request).quietHours,
+    ).toBeDefined();
   });
 });
