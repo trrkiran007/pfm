@@ -64,7 +64,7 @@ describe('COM-07 / COM-15 POST /webhooks/messaging/{provider} contract', () => {
 
 describe('R34 (M5) POST /tenant/invitations/{invitationId}/share contract', () => {
   // A15 (R12, I7 slice 6): "the last route" became "right after the webhook route" (slice 6 appends after it).
-  it('R12 / R34: appended as the last route; authenticated; the version body; 400, 403, 404, 409 documented', () => {
+  it('R12 / R34: appended right after the webhook route; authenticated; the version body; 400, 403, 404, 409 documented', () => {
     const at = V1_ROUTES.findIndex((r) => r.operationId === 'receiveMessagingWebhook');
     const share = V1_ROUTES[at + 1]!;
     expect(share.operationId).toBe('shareInvitation');

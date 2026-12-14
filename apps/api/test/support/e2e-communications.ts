@@ -11,7 +11,7 @@ import {
   createStaffRecipientQueries,
   createUserContactQueries,
 } from '@propsquare/application-identity';
-import { createNoticeDisplayQueries } from '@propsquare/application-receivables';
+import { createDuesReminderQueries, createNoticeDisplayQueries } from '@propsquare/application-receivables';
 import { parseNotificationRequestedLeniently } from '@propsquare/contracts';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import {
@@ -52,6 +52,7 @@ export function communicationsPipeline(
   const audit = { pool: h.built.pool, kek, ids, clock: h.clock };
   const identity = new PgIdentityUnitOfWork(audit);
   const receivableNotices = createNoticeDisplayQueries(new PgReceivablesUnitOfWork(audit));
+  const dues = createDuesReminderQueries(new PgReceivablesUnitOfWork(audit));
   const bookingNotices = createBookingNoticeDisplayQueries(new PgBookingsUnitOfWork(audit));
   const email = new FakeEmailChannel();
   const whatsapp = new FakeWhatsAppChannel();
@@ -86,6 +87,8 @@ export function communicationsPipeline(
     // apply). The deferral on a missing marker is proven in the worker suite.
     backfill: { isDone: async () => true, schedule: async () => undefined },
     monitor: { count: () => undefined, alert: () => undefined },
+    // R44 m3: required; Receivables' published state read, as the worker binds it.
+    invoiceStatus: { forInvoices: (t, p, list) => dues.forInvoices(t, p, list) },
     webBaseUrl: 'http://localhost:3001',
     ...(opts.receiptAttachments ? { receiptAttachments: opts.receiptAttachments } : {}),
   };
