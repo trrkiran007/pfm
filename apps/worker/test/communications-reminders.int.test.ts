@@ -130,6 +130,14 @@ function harness() {
 const DUE = 'communications.dues-reminder.due.v1';
 const QUEUED = 'communications.message.queued.v1';
 
+/** ORG-04: the property's communications module row (Tenancy's own table), on or off. */
+const setCommunicationsModule = (tenantId: string, propertyId: string, enabled: boolean) =>
+  db.superPool.query(
+    `INSERT INTO tenancy.property_module (tenant_id, property_id, module_code, enabled) VALUES ($1, $2, 'communications', $3)
+     ON CONFLICT (property_id, module_code) DO UPDATE SET enabled = EXCLUDED.enabled`,
+    [tenantId, propertyId, enabled],
+  );
+
 /** A tenant (backfilled preferences) with a property in Asia/Kolkata and its billing, as the API leaves them. */
 async function seedWorld(): Promise<{ tenantId: string; propertyId: string; units: string[] }> {
   const tenantId = ids.next();
@@ -146,6 +154,8 @@ async function seedWorld(): Promise<{ tenantId: string; propertyId: string; unit
     `INSERT INTO communications.inbox_event (consumer, event_id, tenant_id) VALUES ($1, $2, $2)`,
     [PREFERENCE_BACKFILL_CONSUMER, tenantId],
   );
+  // R43 / OQ-403: the scheduler runs a property whose communications module is on (the template default the API stores).
+  await setCommunicationsModule(tenantId, propertyId, true);
   return { tenantId, propertyId, units };
 }
 
@@ -195,6 +205,15 @@ const markPaid = (invoiceId: string) =>
   db.superPool.query(`UPDATE receivables.invoice SET status = 'paid', amount_paid_minor = total_minor WHERE id = $1`, [
     invoiceId,
   ]);
+
+const inAppOf = async (tenantId: string, sourceKey: string) =>
+  (
+    await db.superPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM communications.in_app_item
+        WHERE tenant_id = $1 AND template_key = 'receivables.dues.reminder' AND source_event_id = $2`,
+      [tenantId, sourceKey],
+    )
+  ).rows[0]!.n;
 
 const messagesOf = async (tenantId: string) =>
   (
@@ -279,6 +298,9 @@ describe('COM-03 the dues reminders on the simulated clock (IST)', () => {
     const email = (await messagesOf(w.tenantId)).filter((m) => m.channel === 'email');
     expect(email.map((m) => [m.status, m.failure_code])).toEqual([['cancelled', 'invoice_settled']]);
     expect(h.email.sent).toHaveLength(0);
+    // R41 / OQ-406 (architect M2): intake ran while the invoice was open, so its in-app item was written then and stays (an
+    // item already written is never withdrawn, OQ-407); an invoice settled before intake gets none (probe F2 below).
+    expect(await inAppOf(w.tenantId, `dues-reminder:${inv!.id}:0`)).toBe(1);
     // OQ-323: no escalation (no further notice of any kind for the invoice).
     const { rows } = await db.superPool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM communications.notification WHERE tenant_id = $1`,
@@ -354,5 +376,146 @@ describe('COM-03 replicas and isolation', () => {
       [DUE, [a.tenantId, b.tenantId]],
     );
     expect(rows.map((r) => r.tenant_id)).toEqual([a.tenantId]);
+  });
+});
+
+// ---------------------------------------------------------------- contract tester additions (I7 slice 6) ---------------------
+describe('COM-03 / BR-COM-02 / BR-COM-03 contract tester additions', () => {
+  it('BR-COM-02: a communications.dues-reminder.due.v1 delivered twice (a second worker redelivers it) gives one notification and one message per channel', async () => {
+    const h = harness();
+    const again = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const [inv] = await postDue(w, ['2027-01-31']);
+    now = new Date('2027-01-31T04:30:00.000Z');
+    await h.ports.reminders.runTenant(w.tenantId);
+    await h.pump(w.tenantId, [DUE]);
+    await again.pump(w.tenantId, [DUE]); // the same event ids, delivered again
+    await h.pump(w.tenantId, [QUEUED]);
+    const key = `dues-reminder:${inv!.id}:0`;
+    expect((await messagesOf(w.tenantId)).map((m) => [m.channel, m.source_event_id])).toEqual([['email', key]]);
+    const { rows } = await db.superPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM communications.notification WHERE tenant_id = $1 AND source_event_id = $2`,
+      [w.tenantId, key],
+    );
+    expect(rows[0]!.n).toBe(1);
+    expect(h.email.sent.length + again.email.sent.length).toBe(1);
+  });
+
+  it('BR-COM-03: a reminder queued before its invoice is cancelled is cancelled at send time (invoice_settled); no provider call', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const [inv] = await postDue(w, ['2027-01-31']);
+    now = new Date('2027-01-31T04:30:00.000Z');
+    await h.ports.reminders.runTenant(w.tenantId);
+    await h.pump(w.tenantId, [DUE]);
+    await db.superPool.query(
+      `UPDATE receivables.invoice SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'Synthetic cancellation' WHERE id = $1`,
+      [inv!.id],
+    );
+    await h.pump(w.tenantId, [QUEUED]);
+    expect((await messagesOf(w.tenantId)).map((m) => [m.status, m.failure_code])).toEqual([
+      ['cancelled', 'invoice_settled'],
+    ]);
+    expect(h.email.sent).toHaveLength(0);
+  });
+
+  it('COM-03: a cancelled invoice due on the day is never selected (no occurrence, no event)', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const [inv] = await postDue(w, ['2027-01-31']);
+    await db.superPool.query(
+      `UPDATE receivables.invoice SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'Synthetic cancellation' WHERE id = $1`,
+      [inv!.id],
+    );
+    now = new Date('2027-01-31T04:30:00.000Z');
+    await h.ports.reminders.runTenant(w.tenantId);
+    const { rows } = await db.superPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM communications.reminder_occurrence WHERE tenant_id = $1`,
+      [w.tenantId],
+    );
+    expect(rows[0]!.n).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------- contract tester probe F2 (I7 slice 6) ----------------------
+describe('BR-COM-03 / OQ-406 probe F2 (adapted to R41): the in-app reminder of an invoice paid concurrently with the tick', () => {
+  it('BR-COM-03 probe F2 (control): an open invoice gets its in-app reminder', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const [inv] = await postDue(w, ['2027-01-31']);
+    now = new Date('2027-01-31T04:30:00.000Z');
+    await h.ports.reminders.runTenant(w.tenantId);
+    await h.pump(w.tenantId, [DUE, QUEUED]);
+    expect(await inAppOf(w.tenantId, `dues-reminder:${inv!.id}:0`)).toBe(1);
+  });
+
+  it('BR-COM-03 @concurrency probe F2: an invoice paid after the scheduler read it but before intake is not reminded in-app either', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const [inv] = await postDue(w, ['2027-01-31']);
+    now = new Date('2027-01-31T04:30:00.000Z');
+    await h.ports.reminders.runTenant(w.tenantId); // the occurrence and its due event are written
+    await markPaid(inv!.id); // paid concurrently with the tick: before the due event reaches intake
+    await h.pump(w.tenantId, [DUE, QUEUED]);
+    // R41 / OQ-406: intake re-checks BR-COM-03 before writing: no channel is reminded, in-app included; no message at all.
+    expect(await messagesOf(w.tenantId)).toEqual([]);
+    expect(h.email.sent).toHaveLength(0);
+    expect(await inAppOf(w.tenantId, `dues-reminder:${inv!.id}:0`)).toBe(0);
+    const { rows } = await db.superPool.query<{ decisions: unknown }>(
+      `SELECT decisions FROM communications.notification WHERE tenant_id = $1 AND source_event_id = $2`,
+      [w.tenantId, `dues-reminder:${inv!.id}:0`],
+    );
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows[0]!.decisions)).toContain('invoice_settled');
+  });
+});
+
+describe('R40 / R43 through the worker composition', () => {
+  it('R43 / OQ-403: a property whose communications module is disabled is skipped by the tenant job (recorded module_disabled, nothing requested); enabled again the same day, it runs', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    await postDue(w, ['2027-01-31']);
+    await setCommunicationsModule(w.tenantId, w.propertyId, false);
+    now = new Date('2027-01-31T04:30:00.000Z');
+    expect(await h.ports.reminders.runTenant(w.tenantId)).toEqual({ properties: 1, runs: 0, occurrences: 0 });
+    const runs = async () =>
+      (
+        await db.superPool.query<{ outcome: string; occurrences: number | null }>(
+          `SELECT outcome, occurrences FROM communications.reminder_run WHERE tenant_id = $1`,
+          [w.tenantId],
+        )
+      ).rows;
+    expect(await runs()).toEqual([{ outcome: 'module_disabled', occurrences: 0 }]);
+    const { rows } = await db.superPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM communications.outbox_event WHERE tenant_id = $1 AND type = $2`,
+      [w.tenantId, DUE],
+    );
+    expect(rows[0]!.n).toBe(0);
+    await setCommunicationsModule(w.tenantId, w.propertyId, true);
+    now = new Date('2027-01-31T05:00:00.000Z');
+    expect(await h.ports.reminders.runTenant(w.tenantId)).toEqual({ properties: 1, runs: 1, occurrences: 1 });
+    expect(await runs()).toEqual([{ outcome: 'run', occurrences: 1 }]);
+  });
+
+  it('R40 / OQ-405: the tick at 00:03 IST runs the date whose 10:00 run was missed (yesterday), once', async () => {
+    const h = harness();
+    const w = await seedWorld();
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const [inv] = await postDue(w, ['2027-01-31']);
+    now = new Date('2027-01-30T04:30:00.000Z');
+    await h.ports.reminders.runTenant(w.tenantId); // 30 January ran
+    now = new Date('2027-01-31T18:33:00.000Z'); // 00:03 IST on 1 February: 31 January never ran
+    expect(await h.ports.reminders.runTenant(w.tenantId)).toEqual({ properties: 1, runs: 1, occurrences: 1 });
+    expect(await h.ports.reminders.runTenant(w.tenantId)).toEqual({ properties: 1, runs: 0, occurrences: 0 });
+    await h.pump(w.tenantId, [DUE, QUEUED]);
+    expect((await messagesOf(w.tenantId)).map((m) => [m.channel, m.source_event_id])).toEqual([
+      ['email', `dues-reminder:${inv!.id}:0`],
+    ]);
   });
 });
