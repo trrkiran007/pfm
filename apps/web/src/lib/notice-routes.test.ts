@@ -50,14 +50,16 @@ describe('R33 (M4) the notice links resolve to real pages', () => {
   it.each(Object.keys(NOTICE_ROUTES))('R33: /%s/{id} is a page that redirects to an existing /app page', (path) => {
     expect(pageFor(`/${path}/${ID}`), `route /${path}/[id]`).not.toBeNull();
     const target = noticeRedirect(path, ID);
-    // A15 (R50 B1): only the announcement link lands on the app home itself (no consumer announcement page in the MVP web).
-    expect(target === '/app' ? path === 'me/announcements' : target.startsWith('/app/'), target).toBe(true);
+    // A15 (I7 slice 9, OQ-430 / OQ-445): the announcement link has its own page now; every link lands on an /app/ page.
+    expect(target.startsWith('/app/'), target).toBe(true);
     expect(pageFor(target), `target ${target}`).not.toBeNull();
   });
 
-  it('R50 B1 / COM-04: /me/announcements/{id} lands on the app home (no consumer announcement page yet)', () => {
-    expect(noticeRedirect('me/announcements', ID)).toBe('/app');
+  // A15 (I7 slice 9, OQ-430 / OQ-445): the interim landing on the app home (R50 B1) is replaced by the consumer page.
+  it('COM-04 / OQ-430: /me/announcements/{id} lands on the consumer announcement page of that id', () => {
+    expect(noticeRedirect('me/announcements', ID)).toBe(`/app/my-announcements/${ID}`);
     expect(pageFor(`/me/announcements/${ID}`)).not.toBeNull();
+    expect(pageFor(`/app/my-announcements/${ID}`)).not.toBeNull();
   });
 
   it('ADR-0008: only a UUID is carried; anything else lands on the app home', () => {

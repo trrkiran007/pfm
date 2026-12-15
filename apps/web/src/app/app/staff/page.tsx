@@ -1,9 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, Field, Notice, Select } from '../../../components/ui';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { api, errorText } from '../../../lib/api';
+import { canShareInvitations } from '../../../lib/communications';
 import { t } from '../../../lib/i18n';
 import { useSession } from '../../../lib/session';
 
@@ -134,10 +136,24 @@ export default function StaffPage() {
               <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span>
                   {i.target} · {t(`role.${i.role}`)}
+                  {/* OQ-396 (R34): the delivery state the server reports; a mobile invitation waits for an in-person share. */}
+                  <span className="block text-xs text-slate-600 dark:text-slate-400">
+                    {i.delivery === 'awaiting_in_person' ? t('comms.share.awaiting') : t('comms.share.sent')}
+                  </span>
                 </span>
-                <Button variant="secondary" onClick={() => void revoke(i.id)}>
-                  {t('staff.revoke')}
-                </Button>
+                <span className="flex flex-wrap gap-2">
+                  {i.delivery === 'awaiting_in_person' && canShareInvitations(me?.grants.map((g) => g.role) ?? []) && (
+                    <Link
+                      className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium underline dark:border-slate-700"
+                      href={`/app/staff/invitations/${i.id}/share`}
+                    >
+                      {t('comms.share.open')}
+                    </Link>
+                  )}
+                  <Button variant="secondary" onClick={() => void revoke(i.id)}>
+                    {t('staff.revoke')}
+                  </Button>
+                </span>
               </li>
             ))}
           </ul>

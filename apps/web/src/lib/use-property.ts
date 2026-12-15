@@ -6,7 +6,7 @@ import { api } from './api';
 import { useSession } from './session';
 
 export type PropertyItem = ResponseOf<'/api/v1/properties', 'get'>['items'][number];
-export type ModuleName = 'amenities' | 'booking' | 'billing';
+export type ModuleName = 'amenities' | 'booking' | 'billing' | 'communications';
 
 export interface ActiveProperty {
   readonly propertyId: string | null;

@@ -5,6 +5,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 import { canUseBilling, canUseConsumerBilling } from '../../lib/billing/access';
 import { canUsePayments } from '../../lib/payments/access';
+import { NotificationBell } from '../../components/communications-ui';
+import { canReadComms } from '../../lib/communications';
 import { t } from '../../lib/i18n';
 import { SessionProvider, useSession } from '../../lib/session';
 import { useActiveProperty } from '../../lib/use-property';
@@ -95,6 +97,17 @@ function AppShell({ children }: { children: ReactNode }) {
           ...(prop.enabled('billing') && canUseConsumerBilling([...roles])
             ? [{ href: '/app/my-billing', label: t('nav.myBilling') }]
             : []),
+          // I7 slice 9 (COM-01..COM-09, OQ-338): staff communications and the consumer's announcements and preferences when the
+          // communications module is on for the active property (ORG-04); the server enforces every read.
+          ...(prop.enabled('communications') && canReadComms([...roles])
+            ? [{ href: '/app/communications', label: t('nav.communications') }]
+            : []),
+          ...(prop.enabled('communications') && roles.has('CONSUMER')
+            ? [{ href: '/app/my-announcements', label: t('nav.myAnnouncements') }]
+            : []),
+          ...(me.context.propertyId
+            ? [{ href: '/app/notification-preferences', label: t('nav.notificationPreferences') }]
+            : []),
         ];
 
   return (
@@ -136,6 +149,7 @@ function AppShell({ children }: { children: ReactNode }) {
             </Link>
           ))}
         </nav>
+        {me.context.scope !== 'platform' && <NotificationBell />}
         <span className="ml-auto truncate text-sm text-slate-600 dark:text-slate-400">
           {me.user.displayName ?? me.user.email ?? me.user.mobile}
         </span>
