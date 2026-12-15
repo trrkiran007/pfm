@@ -207,6 +207,7 @@ describe('ADR-0006 registration of the catalogue notices', () => {
     ids: { next: () => ID },
     clock: { now: () => new Date('2026-12-13T04:30:00Z') },
     pepper: 'worker-test-pepper-0123456789',
+    nodeEnv: 'test',
     invitationSender: { send: async () => undefined } as never,
   };
   it('OQ-332: a composition asking for the catalogue notices (production) registers both consumers on their events', () => {

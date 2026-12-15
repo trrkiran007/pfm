@@ -116,6 +116,7 @@ describe('BKG-10 the deposit notices', () => {
       ids: { next: () => ID },
       clock: { now: () => new Date('2026-12-08T10:00:00Z') },
       pepper: 'worker-test-pepper-0123456789',
+      nodeEnv: 'test',
       invitationSender: { send: async () => undefined } as never,
       notifications: { send: async () => ({ status: 'sent' as const, deliveryId: ID }) },
     };
@@ -132,6 +133,7 @@ describe('BKG-10 the deposit notices', () => {
       ids: { next: () => ID },
       clock: { now: () => new Date('2026-12-08T10:00:00Z') },
       pepper: 'worker-test-pepper-0123456789',
+      nodeEnv: 'test',
       invitationSender: { send: async () => undefined } as never,
       notifications: { send: async () => ({ status: 'sent' as const, deliveryId: ID }) },
     };

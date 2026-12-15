@@ -34,6 +34,7 @@ export function workerDeps(db: WorkerDb, kek: Buffer, invitationSender: Invitati
     ids: new UuidV7Generator(),
     clock: new SystemClock(),
     pepper: TEST_PEPPER,
+    nodeEnv: 'test',
     invitationSender,
     tenancy: fakeTenancy(),
   };

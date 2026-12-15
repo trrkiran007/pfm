@@ -186,6 +186,8 @@ async function main(): Promise<void> {
     pool: appPool,
     // R28 M1, R29 nit, OQ-381: the communications platform jobs call their definer functions on ps_system.
     systemPool,
+    // R67 (T-n1): outside development and test the composition refuses to start without systemPool.
+    nodeEnv: env.NODE_ENV,
     backfillQueue,
     kek,
     ids: new UuidV7Generator(),

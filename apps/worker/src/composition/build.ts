@@ -135,6 +135,11 @@ export interface WorkerDeps {
    * its tenant's transaction on `pool`. Omitted (tests without these jobs): `pool`, where those functions are refused (fail closed).
    */
   readonly systemPool?: Pool;
+  /**
+   * R67 (T-n1): the environment the worker runs in (NODE_ENV). Outside development and test, `systemPool` is required: the worker
+   * refuses to start without it (see platformPoolOf). A composition that names no environment is treated as production.
+   */
+  readonly nodeEnv: string;
   /** Key-encryption key for audit PII (ADR-0014); the audit rows written by a consumer are encrypted like the API's. */
   readonly kek: Buffer;
   readonly ids: IdGenerator;
@@ -490,6 +495,17 @@ function refusedTokens(): never {
  * port is the recorded consent (rebound from NoRecordedConsent, as in the API); the usage meter is what slice 3's dispatcher
  * calls when a provider accepts an external message; the seeder backs the preference consumers.
  */
+/**
+ * R67 (T-n1; ADR-0004, ADR-0010 addendum): the ps_system pool of the cross-tenant platform jobs. Only development and test may
+ * omit it (the runtime pool is used, where the definer functions are refused, so those jobs fail closed); anywhere else the worker
+ * refuses to start rather than run them on the runtime role.
+ */
+export function platformPoolOf(deps: Pick<WorkerDeps, 'pool' | 'systemPool' | 'nodeEnv'>): Pool {
+  if (deps.systemPool) return deps.systemPool;
+  if (deps.nodeEnv === 'development' || deps.nodeEnv === 'test') return deps.pool;
+  throw new Error('the worker needs its ps_system pool (DATABASE_SYSTEM_URL) outside development and test');
+}
+
 export function communicationsWorkerPorts(deps: WorkerDeps): {
   readonly consent: RecordedWhatsAppConsent;
   readonly usage: UsageService;
@@ -554,7 +570,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
     residency: { membersForPreferenceBackfill: (i) => residency.membersForPreferenceBackfill(i) },
   });
   const opsSettings = new PgCommunicationsOpsSettings(deps.pool);
-  const platformCallbacks = new PgUnmatchedCallbackStore(deps.systemPool ?? deps.pool);
+  const platformPool = platformPoolOf(deps);
+  const platformCallbacks = new PgUnmatchedCallbackStore(platformPool);
   // I7 slice 6 (COM-03, BR-COM-03): Receivables' published dues reads (its own transactions, never inside ours).
   const dues = createDuesReminderQueries(
     new PgReceivablesUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -611,7 +628,7 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
     }),
     callbackPurge: new CallbackPurge({ unmatched: platformCallbacks, clock: deps.clock }),
     secretMessagePurge: new SecretMessagePurge({
-      store: new PgSecretMessagePurgeStore(deps.systemPool ?? deps.pool),
+      store: new PgSecretMessagePurgeStore(platformPool),
       clock: deps.clock,
     }),
     // I7 slice 6 (COM-03, ADR-0006, NFR-08): the tenant child enumerates its own properties through Tenancy's published query

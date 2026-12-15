@@ -152,6 +152,7 @@ describe('ADR-0006 the worker registers the saga consumers in production (paidBo
     ids: { next: () => ID },
     clock: { now: () => new Date('2026-12-01T10:00:00Z') },
     pepper: 'worker-test-pepper-0123456789',
+    nodeEnv: 'test',
     invitationSender: { send: async () => undefined } as never,
     notifications: { send: async () => ({ status: 'sent' as const, deliveryId: ID }) },
   };
