@@ -903,6 +903,29 @@ describe("R49 / OQ-423 own-or-update: composing someone else's announcement need
   });
 });
 
+describe("R69 / OQ-423 sending or scheduling someone else's announcement needs announcement:update", () => {
+  it("R69: front desk and the accountant get 403 on the admin's draft (now and scheduled); on their own it is sent; the property manager sends another's", async () => {
+    const theirs = await create(w.alpha.admin.accessToken, w.alpha.p1);
+    const at = new Date(h.clock.now().getTime() + 3_600_000).toISOString();
+    for (const who of [w.alpha.frontDesk, w.alpha.accountant]) {
+      for (const body of [{ version: 1 }, { version: 1, scheduledAt: at }]) {
+        const r = await send(w.alpha.p1, theirs.id, who.accessToken, body);
+        expect([r.status, r.body.error?.code], JSON.stringify(r.body)).toEqual([403, 'FORBIDDEN']);
+        expect(ErrorEnvelopeSchema.safeParse(r.body).success).toBe(true);
+      }
+    }
+    expect((await h.get(one(w.alpha.p1, theirs.id), w.alpha.admin.accessToken)).body).toMatchObject({
+      status: 'draft',
+      version: 1,
+    });
+    const own = await create(w.alpha.accountant.accessToken, w.alpha.p1);
+    const scheduled = await send(w.alpha.p1, own.id, w.alpha.accountant.accessToken, { version: 1, scheduledAt: at });
+    expect([scheduled.status, scheduled.body.status], JSON.stringify(scheduled.body)).toEqual([200, 'scheduled']);
+    const pm = await send(w.alpha.p1, theirs.id, w.alpha.pm.accessToken, { version: 1 });
+    expect([pm.status, pm.body.status], JSON.stringify(pm.body)).toEqual([200, 'sending']);
+  });
+});
+
 describe('R49 / OQ-437 PATCH a scheduled announcement', () => {
   it('OQ-437: a scheduled one is edited and moved at its version and stays scheduled; a time on a draft is 400', async () => {
     const tok = w.alpha.admin.accessToken;

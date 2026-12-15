@@ -2142,6 +2142,49 @@ describe('R49 / OQ-423 an author holding announcement:create composes their own 
   });
 });
 
+describe('R69 / OQ-423 sending or scheduling someone else’s announcement needs announcement:update', () => {
+  const at = () => new Date(NOW.getTime() + 3_600_000);
+  const sendAs = (who: Actor, id: string, version: number, scheduledAt: Date | null, key: string) =>
+    new AnnouncementService(serviceDeps()).send(
+      who,
+      PROPERTY,
+      id,
+      { version, scheduledAt, idempotency: idem(key) },
+      meta,
+    );
+
+  it("R69: front desk and the accountant may not send now or schedule another user's draft (403, nothing moves)", async () => {
+    const a = await draft();
+    for (const role of ['FRONT_DESK', 'ACCOUNTANT'] as const) {
+      const other = actor(role, { userId: ID(17) });
+      for (const scheduledAt of [null, at()]) {
+        const r = await sendAs(other, a.id, a.version, scheduledAt, `r69-${role}-${scheduledAt ? 's' : 'n'}`);
+        expect(r.ok || r.error).toMatchObject({ code: 'FORBIDDEN', details: [{ permission: 'announcement:update' }] });
+      }
+    }
+    expect(stored(a.id)).toMatchObject({ status: 'draft', version: a.version });
+  });
+
+  it('R69: an author holding only announcement:create sends and schedules their own draft', async () => {
+    const author = actor('ACCOUNTANT', { userId: ID(18) });
+    const s = new AnnouncementService(serviceDeps());
+    const now = await s.create(author, PROPERTY, draftInput(), meta);
+    const later = await s.create(author, PROPERTY, draftInput(), meta);
+    if (!now.ok || !later.ok) throw new Error('create');
+    const sent = await sendAs(author, now.value.id, now.value.version, null, 'r69-own-now');
+    expect(sent.ok && sent.value.body.status).toBe('sending');
+    const scheduled = await sendAs(author, later.value.id, later.value.version, at(), 'r69-own-later');
+    expect(scheduled.ok && scheduled.value.body.status).toBe('scheduled');
+  });
+
+  it("R69: the property manager (announcement:update) sends someone else's draft", async () => {
+    const a = await draft();
+    const pm = actor('PROPERTY_MANAGER', { userId: ID(19) });
+    const sent = await sendAs(pm, a.id, a.version, null, 'r69-pm');
+    expect(sent.ok && sent.value.body.status).toBe('sending');
+  });
+});
+
 describe('R49 / OQ-437 a scheduled announcement is edited until it is due', () => {
   const at = new Date(NOW.getTime() + 3_600_000);
 
