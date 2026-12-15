@@ -1,7 +1,9 @@
 import { ErrorEnvelopeSchema, TenantResponse } from '@propsquare/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AuthController } from '../src/modules/auth.controller';
+import { TenantController } from '../src/modules/tenant.controller';
 import { startHarness, type Harness } from './support/harness';
-import { buildWorld, freshToken, uniqueEmail, type World } from './support/world';
+import { buildWorld, freshToken, login, uniqueEmail, type World } from './support/world';
 
 /**
  * I7 exit fix pass (owner ruling R68; security review S-M1; IAM-03, NFR-07, NFR-08): every invitation link issued (a new
@@ -48,6 +50,75 @@ const expectLimited = (r: { status: number; body: Record<string, any> }, scope: 
   expect(ErrorEnvelopeSchema.safeParse(r.body).success).toBe(true);
   expect(r.body.error.details).toEqual([{ window: '1h', limit, scope }]);
 };
+
+describe('R67 / S-N1 responses carrying a live secret are not cached (Cache-Control: no-store)', () => {
+  const noStore = (r: { headers: Record<string, string | undefined> }) =>
+    expect(r.headers['cache-control']).toBe('no-store');
+
+  it('S-N1: sign-in, refresh and a context switch (tokens) answer Cache-Control: no-store', async () => {
+    const signIn = await h.post('/auth/login', null, {
+      email: w.alpha.pm.email,
+      password: w.alpha.pm.password,
+      device: { platform: 'web', appVersion: '0.1.0' },
+    });
+    expect(signIn.status, JSON.stringify(signIn.body)).toBe(200);
+    noStore(signIn);
+    const refreshed = await h.post('/auth/refresh', null, { refreshToken: signIn.body.refreshToken });
+    expect(refreshed.status).toBe(200);
+    noStore(refreshed);
+    const t = await login(h, w.alpha.admin.email, w.alpha.admin.password);
+    const ctx = await h.post('/auth/context', t.accessToken, { tenantId: w.alpha.tenantId });
+    expect(ctx.status, JSON.stringify(ctx.body)).toBe(200);
+    noStore(ctx);
+  });
+
+  it('S-N1: creating an invitation and sharing one in person (a fresh token) answer Cache-Control: no-store', async () => {
+    const admin = w.alpha.admin;
+    const created = await h.post('/tenant/invitations', admin.accessToken, {
+      mobile: mobile(),
+      role: 'CONSUMER',
+      propertyIds: [w.alpha.p1],
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    noStore(created);
+    // FIXTURE: the harness's sender delivers every invitation; production records a mobile invitation as awaiting an in-person
+    // share (OQ-396), the only state a share accepts. No API sets it, so the row is set by id.
+    await h.db.superPool.query(
+      `UPDATE identity.invitation SET delivery_status = 'awaiting_in_person', sent_at = NULL WHERE id = $1`,
+      [created.body.id],
+    );
+    const read = await h.get(`/tenant/invitations/${created.body.id}`, admin.accessToken);
+    const shared = await h.post(`/tenant/invitations/${created.body.id}/share`, admin.accessToken, {
+      version: read.body.version,
+    });
+    expect(shared.status, JSON.stringify(shared.body)).toBe(200);
+    expect(typeof shared.body.token).toBe('string');
+    noStore(shared);
+  });
+
+  it('S-N1: every handler whose answer carries a token or a secret declares Cache-Control: no-store', () => {
+    const headersOf = (target: object, name: string) =>
+      (Reflect.getMetadata('__headers__', (target as Record<string, unknown>)[name] as object) ?? []) as {
+        name: string;
+        value: string;
+      }[];
+    const handlers: [object, string][] = [
+      [AuthController.prototype, 'otpLogin'],
+      [AuthController.prototype, 'login'],
+      [AuthController.prototype, 'refresh'],
+      [AuthController.prototype, 'accept'],
+      [AuthController.prototype, 'switchContext'],
+      [AuthController.prototype, 'mfaEnroll'],
+      [TenantController.prototype, 'invite'],
+      [TenantController.prototype, 'share'],
+    ];
+    for (const [target, name] of handlers)
+      expect(
+        headersOf(target, name).some((x) => x.name.toLowerCase() === 'cache-control' && x.value === 'no-store'),
+        name,
+      ).toBe(true);
+  });
+});
 
 describe('R68 / S-M1 invitation issuance limits through HTTP', () => {
   it('R68: GET /tenant shows the default limits (20 per user, 100 per tenant); a PATCH outside the bounds is 400', async () => {
