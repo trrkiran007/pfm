@@ -49,6 +49,10 @@ export interface BrowserLocator {
   getByLabel(text: string, options?: { exact?: boolean }): BrowserLocator;
   /** I5 slice 9 (additive): a file chosen in a file input (the settlement report upload). */
   setInputFiles(files: { name: string; mimeType: string; buffer: Buffer }): Promise<void>;
+  /** I7 slice 9 fix pass (additive, R64 M1, R61): a field's value and a control's enabled state. */
+  inputValue(): Promise<string>;
+  isDisabled(): Promise<boolean>;
+  isEnabled(): Promise<boolean>;
 }
 export interface BrowserPage {
   url(): string;
