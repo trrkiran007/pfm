@@ -45,10 +45,14 @@ async function patchSettings(token: string, settings: Record<string, number>) {
   const t = await h.get('/tenant', token);
   return h.patch('/tenant', token, { version: t.body.version, settings });
 }
-const expectLimited = (r: { status: number; body: Record<string, any> }, scope: 'user' | 'tenant', limit: number) => {
+const expectLimited = (
+  r: { status: number; body: { error?: { code?: string; details?: unknown } } },
+  scope: 'user' | 'tenant',
+  limit: number,
+) => {
   expect([r.status, r.body.error?.code], JSON.stringify(r.body)).toEqual([429, 'RATE_LIMITED']);
   expect(ErrorEnvelopeSchema.safeParse(r.body).success).toBe(true);
-  expect(r.body.error.details).toEqual([{ window: '1h', limit, scope }]);
+  expect(r.body.error?.details).toEqual([{ window: '1h', limit, scope }]);
 };
 
 describe('R67 / S-N1 responses carrying a live secret are not cached (Cache-Control: no-store)', () => {
