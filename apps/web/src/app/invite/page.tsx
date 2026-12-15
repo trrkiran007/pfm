@@ -19,12 +19,12 @@ export default function InvitePage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  // R32 m9: the token is read from the fragment (#token=); a legacy ?token= link is accepted and the query is removed from the
-  // address (and so from the history), so the token is never sent to a server or kept in a log.
+  // R32 m9, R67 (S-M3): the token is read only from the fragment (#token=), which is never sent to a server; a ?token= query is
+  // ignored. Once read, the address is replaced by the bare path, so the token leaves the address bar and the history.
   useEffect(() => {
     const found = inviteTokenFrom({ hash: window.location.hash, search: window.location.search });
     setToken(found.token);
-    if (found.strip) window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+    if (found.strip) window.history.replaceState(null, '', window.location.pathname);
   }, []);
 
   async function sendCode() {

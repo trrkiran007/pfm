@@ -26,14 +26,16 @@ export function noticeRedirect(path: string, id: string): string {
 }
 
 /**
- * R32 m9: the invitation token travels in the fragment (`/invite#token=...`, never sent to a server or kept in logs). A legacy
- * `?token=` link is still accepted; `strip` says the address must be replaced without its query (history.replaceState).
+ * R32 m9: the invitation token travels in the fragment (`/invite#token=...`, never sent to a server or kept in logs). R67 (S-M3):
+ * only the fragment is read; a `?token=` query is ignored (it would have reached the server and its logs). `strip` says the address
+ * carries a token (fragment or query) and must be replaced by the bare path (history.replaceState), so it leaves the address bar
+ * and the history.
  */
 export function inviteTokenFrom(loc: { readonly hash: string; readonly search: string }): {
   readonly token: string;
   readonly strip: boolean;
 } {
   const fromHash = new URLSearchParams(loc.hash.replace(/^#/, '')).get('token') ?? '';
-  const fromQuery = new URLSearchParams(loc.search).get('token') ?? '';
-  return { token: fromHash || fromQuery, strip: fromQuery !== '' };
+  const inQuery = new URLSearchParams(loc.search).has('token');
+  return { token: fromHash, strip: fromHash !== '' || inQuery };
 }
