@@ -302,3 +302,80 @@ describe('COM-09 the send-time re-check (dispatch asks the same rule of one queu
     expect(QUIET_HOURS_HELD_FOR).toBe('quiet_hours');
   });
 });
+
+// ---- I7 slice 8 fix pass (R56.3): the contract-tester proposals, applied as written ----
+
+describe('CT COM-09 the window east of UTC and in midnight-DST zones (not DST-blind in either hemisphere)', () => {
+  const end = (iso: string, start: string, stop: string, timeZone: string) =>
+    quietWindowEnd(new Date(iso), { start, end: stop, timeZone })?.toISOString() ?? null;
+
+  it('COM-09: DST gap east of UTC: Europe/London 22:00 to 01:30 on 28 March 2027 ends when the clock jumps (01:00Z)', () => {
+    expect(end('2027-03-28T00:30:00Z', '22:00', '01:30', 'Europe/London')).toBe('2027-03-28T01:00:00.000Z');
+  });
+
+  it('COM-09: DST gap at +10: Australia/Sydney 22:00 to 02:30 on 4 October 2026 ends at the jump (03:00 AEDT = 16:00Z)', () => {
+    expect(end('2026-10-03T15:30:00Z', '22:00', '02:30', 'Australia/Sydney')).toBe('2026-10-03T16:00:00.000Z');
+    // The whole night across the change ends at 07:00 AEDT (20:00Z), one hour less than in winter.
+    expect(end('2026-10-03T13:00:00Z', '22:00', '07:00', 'Australia/Sydney')).toBe('2026-10-03T20:00:00.000Z');
+  });
+
+  it('COM-09: DST overlap east of UTC: Europe/Berlin 22:00 to 02:30 on 25 October 2026 ends at the next 02:30 after now', () => {
+    // 02:10 CEST (first pass) ends at 02:30 CEST; 02:10 CET (second pass) ends at 02:30 CET.
+    expect(end('2026-10-25T00:10:00Z', '22:00', '02:30', 'Europe/Berlin')).toBe('2026-10-25T00:30:00.000Z');
+    expect(end('2026-10-25T01:10:00Z', '22:00', '02:30', 'Europe/Berlin')).toBe('2026-10-25T01:30:00.000Z');
+    expect(end('2026-10-24T21:00:00Z', '22:00', '07:00', 'Europe/Berlin')).toBe('2026-10-25T06:00:00.000Z');
+  });
+
+  it('COM-09: a 30-minute DST shift (Australia/Lord_Howe, 4 October 2026): an end in the half-hour gap ends at the jump', () => {
+    expect(end('2026-10-03T12:00:00Z', '22:00', '02:15', 'Australia/Lord_Howe')).toBe('2026-10-03T15:30:00.000Z');
+  });
+
+  it('COM-09: midnight DST (America/Santiago, 6 September 2026: 24:00 -> 01:00): an end at 00:00 ends at the jump', () => {
+    expect(end('2026-09-06T03:30:00Z', '22:00', '00:00', 'America/Santiago')).toBe('2026-09-06T04:00:00.000Z');
+  });
+});
+
+describe('CT COM-09 the setting is validated on its type, not by coercion', () => {
+  it('COM-09: a start or end that is not a string (an array, a number) is VALIDATION_FAILED, never coerced to HH:MM', () => {
+    expect(parseQuietTime(['22:00'])).toBeNull();
+    expect(parseQuietTime({ toString: () => '22:00' })).toBeNull();
+    const a = validateQuietHours({ enabled: true, start: ['22:00'], end: '07:00' });
+    expect(a.ok ? 'ok' : a.error.details).toEqual([{ field: 'quietHours.start', message: expect.any(String) }]);
+    const b = validateQuietHours({ enabled: true, start: '22:00', end: ['07:00'] });
+    expect(b.ok ? 'ok' : b.error.details).toEqual([{ field: 'quietHours.end', message: expect.any(String) }]);
+  });
+});
+
+describe('CT COM-09 the gap end is exact to the second, and a degenerate window holds nothing', () => {
+  it('COM-09: DST gap: an end the clocks skip that is not the half hour (02:01 and 02:59 on 14 March 2027) ends exactly at the jump (07:00:00Z)', () => {
+    for (const stop of ['02:01', '02:59'])
+      expect(
+        quietWindowEnd(new Date('2027-03-14T06:30:00Z'), { start: '22:00', end: stop, timeZone: 'America/New_York' }),
+        stop,
+      ).toEqual(new Date('2027-03-14T07:00:00.000Z'));
+  });
+
+  it('COM-09: a window whose start equals its end (refused by validation and by the database) never holds if it is asked anyway', () => {
+    for (const iso of ['2026-12-14T16:30:00Z', '2026-12-14T18:00:00Z', '2026-12-15T06:30:00Z'])
+      expect(quietWindowEnd(new Date(iso), { start: '22:00', end: '22:00', timeZone: 'Asia/Kolkata' }), iso).toBeNull();
+  });
+});
+
+describe('CT COM-09 the end is exclusive within its whole minute, also in the DST overlap', () => {
+  const NY_ZONE = 'America/New_York';
+  it('COM-09: during the end minute of the first 01:30 (01:30:20 EDT, 1 November 2026) nothing is held (across midnight)', () => {
+    expect(
+      quietWindowEnd(new Date('2026-11-01T05:30:20Z'), { start: '22:00', end: '01:30', timeZone: NY_ZONE }),
+    ).toBeNull();
+  });
+
+  it('COM-09: during the end minute of the first 01:30 nothing is held (a window within the day, 00:30 to 01:30)', () => {
+    expect(
+      quietWindowEnd(new Date('2026-11-01T05:30:20Z'), { start: '00:30', end: '01:30', timeZone: NY_ZONE }),
+    ).toBeNull();
+    // Inside it before the end: held until the first 01:30 (05:30Z).
+    expect(
+      quietWindowEnd(new Date('2026-11-01T05:10:00Z'), { start: '00:30', end: '01:30', timeZone: NY_ZONE }),
+    ).toEqual(new Date('2026-11-01T05:30:00Z'));
+  });
+});

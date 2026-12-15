@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUIET_HOURS_BYPASS,
+  QUIET_HOURS_BYPASS_FLOOR,
   FINANCIAL_TYPES,
   NOTIFICATION_TYPE_CATEGORY,
   NotificationTypes,
@@ -197,11 +198,13 @@ describe('COM-09 / BR-COM-05 quiet hours and the stored bypass list (OQ-325)', (
     ]);
   });
 
-  it('OQ-325: the bypass list is data: payment confirmations (payment_received) and the OTP; everything else is held', () => {
+  // A15 (R53, OQ-448): the stored platform list gains the invitation (migration 0145); the default mirrors it.
+  it('OQ-325 / R53: the bypass list is data: payment confirmations (payment_received), the OTP and the invitation; everything else is held', () => {
     expect(DEFAULT_QUIET_HOURS_BYPASS).toEqual({
       notificationTypes: ['payment_received'],
-      templateKeys: ['identity.otp'],
+      templateKeys: ['identity.otp', 'identity.invitation'],
     });
+    expect(bypassesQuietHours(DEFAULT_QUIET_HOURS_BYPASS, null, 'identity.invitation')).toBe(true);
     expect(bypassesQuietHours(DEFAULT_QUIET_HOURS_BYPASS, 'payment_received', 'receivables.receipt.issued')).toBe(true);
     expect(bypassesQuietHours(DEFAULT_QUIET_HOURS_BYPASS, null, 'identity.otp')).toBe(true);
     for (const t of NotificationTypes.filter((x) => x !== 'payment_received'))
@@ -209,6 +212,28 @@ describe('COM-09 / BR-COM-05 quiet hours and the stored bypass list (OQ-325)', (
     expect(bypassesQuietHours({ notificationTypes: ['announcement'], templateKeys: [] }, 'announcement', 'x.y')).toBe(
       true,
     );
+  });
+
+  it('BR-COM-05 / R56: payment confirmations and the OTP are a fixed floor: an empty stored list still sends them at once', () => {
+    const empty = { notificationTypes: [], templateKeys: [] };
+    expect(QUIET_HOURS_BYPASS_FLOOR).toEqual({
+      notificationTypes: ['payment_received'],
+      templateKeys: ['identity.otp'],
+    });
+    expect(bypassesQuietHours(empty, 'payment_received', 'receivables.receipt.issued')).toBe(true);
+    expect(bypassesQuietHours(empty, null, 'identity.otp')).toBe(true);
+    // The stored list only adds: the invitation and every other notice follow it.
+    expect(bypassesQuietHours(empty, null, 'identity.invitation')).toBe(false);
+    expect(bypassesQuietHours(empty, 'invoice_posted', 'receivables.invoice.posted')).toBe(false);
+    const d = decideChannels(
+      pass({
+        type: 'payment_received',
+        templateKey: 'receivables.receipt.issued',
+        property: { enabledChannels: ['in_app', 'email', 'whatsapp'], notificationTypes: ['payment_received'] },
+        quietHours: { bypass: empty, window: { start: '00:00', end: '23:59', timeZone: 'Asia/Kolkata' } },
+      }),
+    );
+    expect(d.map((x) => x.outcome)).toEqual(['allowed', 'allowed', 'allowed']);
   });
 });
 
