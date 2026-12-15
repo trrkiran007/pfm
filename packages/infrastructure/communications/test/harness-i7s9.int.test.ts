@@ -98,17 +98,7 @@ function deps(pool: Pool): DeliveryDeps {
     // The recorded consent (members' consent is read in intake's transaction; this port answers staff users).
     consent: new RecordedWhatsAppConsent({
       uow: new PgCommunicationsSettingsUnitOfWork({ pool, kek: KEK, ids, clock }),
-      denials: { recordDenied: async () => undefined },
-      ids,
-      clock,
-      properties: { facts: async () => [] },
-      modules: { isEnabled: async () => true },
-      plans: {
-        enabledChannels: async () => ['in_app', 'email', 'whatsapp'],
-        monthlyNotificationLimit: async () => null,
-      },
       members: { memberIdForUser: async () => null },
-      monitor: { count: () => undefined, alert: () => undefined },
     }),
     display: {
       invoices: async (_t, _p, list) =>
