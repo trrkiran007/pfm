@@ -340,14 +340,22 @@ export class AccessService {
     const g = await guard(this.d.denials, actor, 'staff:read', { tenantId: tid.value, entityType: 'invitation' }, meta);
     if (!g.ok) return g;
     const now = this.now();
-    const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, (tx) =>
-      tx.invitations.list(status ? { status } : {}, page),
-    );
+    // OQ-396 (I7 slice 9): each item carries its version (what a share request sends) and, when only an in-person share can
+    // deliver it (awaiting, or shared before and shareable again while pending), delivery awaiting_in_person. One read each.
+    const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
+      const listed = await tx.invitations.list(status ? { status } : {}, page);
+      const deliveries = await tx.invitations.deliveriesOf(listed.items.map((i) => i.id));
+      return { ...listed, deliveries };
+    });
     const visible = this.visiblePropertyIds(actor, tid.value, 'staff:read');
     return ok({
       items: p.items
         .filter((i) => visible === null || i.propertyIds.some((x) => visible.includes(x)))
-        .map((i) => view(i, now)),
+        .map((i) => ({
+          ...view(i, now),
+          ...(p.deliveries.has(i.id) ? { delivery: 'awaiting_in_person' as const } : {}),
+          version: i.version,
+        })),
       nextCursor: p.nextCursor,
     });
   }

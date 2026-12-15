@@ -450,6 +450,17 @@ export class DrizzleInvitationRepository implements InvitationRepository {
       .where(eq(s.invitation.id, id));
     return r?.d === 'awaiting_in_person' || r?.d === 'shared_in_person' ? r.d : null;
   }
+  /** OQ-396: one read under the caller's tenant RLS (another tenant's ids read nothing). */
+  async deliveriesOf(ids: readonly string[]) {
+    const out = new Map<string, 'awaiting_in_person' | 'shared_in_person'>();
+    if (ids.length === 0) return out;
+    const rows = await this.db
+      .select({ id: s.invitation.id, d: s.invitation.deliveryStatus })
+      .from(s.invitation)
+      .where(and(inArray(s.invitation.id, [...ids]), isNotNull(s.invitation.deliveryStatus)));
+    for (const r of rows) if (r.d === 'awaiting_in_person' || r.d === 'shared_in_person') out.set(r.id, r.d);
+    return out;
+  }
   /**
    * R34: a fresh token hash replaces the invitation's (the old one stops resolving). The invitation must be visible under the
    * caller's tenant RLS and awaiting or already shared in person; false otherwise (another tenant's id changes nothing).

@@ -662,7 +662,9 @@ export interface paths {
     };
     /**
      * Invitations
-     * @description Requirements: IAM-03
+     * @description IAM-03. Staff with staff:read. OQ-396 (I7 slice 9, additive): every item carries its `version` (the version an in-person share sends) and a mobile invitation that only an in-person share can deliver carries `delivery: awaiting_in_person` (also after a share, while it may be shared again); an invitation that was sent has no `delivery`.
+     *
+     *     Requirements: IAM-03
      */
     get: operations['listInvitations'];
     put?: never;

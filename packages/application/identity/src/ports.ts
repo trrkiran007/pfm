@@ -125,6 +125,8 @@ export interface InvitationRepository {
   markAwaitingInPerson(id: string, at: Date): Promise<void>;
   /** R34: the delivery state of an invitation (null: sent, or not recorded). */
   deliveryOf(id: string): Promise<'awaiting_in_person' | 'shared_in_person' | null>;
+  /** OQ-396 (I7 slice 9): the recorded delivery states of these invitations in one read (absent: sent, or not recorded). */
+  deliveriesOf(ids: readonly string[]): Promise<ReadonlyMap<string, 'awaiting_in_person' | 'shared_in_person'>>;
   /** R34: a fresh token replaces the invitation's token (the previous one stops resolving); the delivery becomes shared. */
   replaceToken(invitationId: string, tokenHash: string, at: Date): Promise<boolean>;
   get(id: string): Promise<Invitation | null>;
