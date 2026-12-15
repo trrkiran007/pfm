@@ -21,7 +21,8 @@ let app: Awaited<ReturnType<typeof createApp>>;
 const { privateKey } = generateKeyPairSync('ed25519');
 const PEM = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 let serial = 0;
-const mobile = () => `+9196${String(Date.now() % 1_000_000).padStart(6, '0')}${String(++serial).padStart(2, '0')}`;
+// Synthetic: outside the Indian mobile range (+91 then 0), as the seed's.
+const mobile = () => `+910${String(Date.now() % 10_000_000).padStart(7, '0')}${String(++serial).padStart(2, '0')}`;
 const send = (method: 'post' | 'get', path: string, token: string | null, body?: object) => {
   let r = request(app.getHttpServer())[method](`/api/v1${path}`);
   if (token) r = r.set('authorization', `Bearer ${token}`);

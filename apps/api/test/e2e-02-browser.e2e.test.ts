@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemo, type DemoSeed } from '../scripts/seed-core';
+import { communicationsPipeline } from './support/e2e-communications';
+import { expectNoticeDelivered } from './support/e2e-notices';
+import { drainInvoiceNotices } from './support/e2e-worker';
 import { startHarness, type Harness } from './support/harness';
+import { login, switchTo } from './support/world';
 import {
   CONSUMER_BILLING_ROUTES,
   STAFF_BILLING_ROUTES,
@@ -141,6 +145,29 @@ describe('E2E-02 browser resident: my invoices and statement', () => {
     await j.waitForText(page, j.m('billing.statement.entryType.invoice_posted'));
     await page.close();
   }, 300_000);
+});
+
+describe('E2E-02 browser notify (I7 slice 9): the invoice notice through the real pipeline', () => {
+  it('E2E-02 browser notify / COM-01: the resident’s invoice issued notice is queued, sent by the fake email provider and shown in the in-app centre', async () => {
+    const resident = await j.residentInvoice();
+    await drainInvoiceNotices(h, seed.greenId);
+    await communicationsPipeline(h).run(seed.tenantId);
+    const token = await switchTo(h, (await login(h, j.resident.email, j.resident.password)).accessToken, {
+      tenantId: seed.tenantId,
+      propertyId: seed.greenId,
+    });
+    const { page } = await j.signIn(j.resident);
+    await expectNoticeDelivered(h, {
+      tenantId: seed.tenantId,
+      memberId: j.resident.memberId,
+      templateKey: 'receivables.invoice.issued',
+      dataKey: 'invoiceId',
+      id: resident.id,
+      token,
+      page: { j, page },
+    });
+    await page.close();
+  }, 600_000);
 });
 
 describe('E2E-02 browser accessibility: axe on every billing route', () => {

@@ -136,15 +136,13 @@ export function NotificationBell() {
     <Link
       href="/app/notifications"
       className="relative rounded-md px-2 py-1 text-sm hover:bg-slate-100 focus:outline focus:outline-2 focus:outline-teal-600 dark:hover:bg-slate-800"
-      aria-label={count > 0 ? t('comms.bell.unread', { count }) : t('comms.bell.none')}
     >
-      <span aria-hidden="true">{t('comms.bell.label')}</span>
+      {/* axe label-content-name-mismatch: the accessible name is the visible text plus the unread word for screen readers. */}
+      <span>{t('comms.bell.label')}</span>
       {count > 0 && (
-        <span
-          aria-hidden="true"
-          className="ml-1 inline-block min-w-[1.25rem] rounded-full bg-red-700 px-1 text-center text-xs font-semibold text-white"
-        >
+        <span className="ml-1 inline-block min-w-[1.25rem] rounded-full bg-red-700 px-1 text-center text-xs font-semibold text-white">
           {count > 99 ? '99+' : count}
+          <span className="sr-only"> {t('comms.bell.unreadSuffix')}</span>
         </span>
       )}
     </Link>

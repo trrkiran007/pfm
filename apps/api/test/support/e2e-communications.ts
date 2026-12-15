@@ -1,5 +1,6 @@
 import { createBookingNoticeDisplayQueries } from '@propsquare/application-bookings';
 import {
+  createAnnouncementTitleQuery,
   DispatchService,
   InAppCentreService,
   IntakeService,
@@ -17,6 +18,7 @@ import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import {
   FakeEmailChannel,
   FakeWhatsAppChannel,
+  PgCommunicationsAnnouncementUnitOfWork,
   PgCommunicationsDeliveryUnitOfWork,
 } from '@propsquare/infrastructure-communications';
 import { PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
@@ -89,6 +91,8 @@ export function communicationsPipeline(
     monitor: { count: () => undefined, alert: () => undefined },
     // R44 m3: required; Receivables' published state read, as the worker binds it.
     invoiceStatus: { forInvoices: (t, p, list) => dues.forInvoices(t, p, list) },
+    // I7 slice 9 (COM-04): the announcement title an announcement notice renders, as the worker binds it.
+    announcementTitles: createAnnouncementTitleQuery(new PgCommunicationsAnnouncementUnitOfWork(audit)),
     webBaseUrl: 'http://localhost:3001',
     ...(opts.receiptAttachments ? { receiptAttachments: opts.receiptAttachments } : {}),
   };

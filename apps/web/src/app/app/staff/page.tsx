@@ -18,6 +18,8 @@ export default function StaffPage() {
   const { contexts, me } = useSession();
   const [users, setUsers] = useState<Users>([]);
   const [invites, setInvites] = useState<Invitations>([]);
+  // OQ-396: the pending list is paged (cursor); "Show more" reads the next page, so every pending invitation can be reached.
+  const [inviteCursor, setInviteCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [form, setForm] = useState({ email: '', role: 'FRONT_DESK' as (typeof ROLES)[number], propertyId: '' });
@@ -31,10 +33,23 @@ export default function StaffPage() {
       api.GET('/api/v1/tenant/invitations', { params: { query: { status: 'pending' } } }),
     ]);
     if (u.data) setUsers(u.data.items);
-    if (i.data) setInvites(i.data.items);
+    if (i.data) {
+      setInvites(i.data.items);
+      setInviteCursor(i.data.pageInfo.nextCursor ?? null);
+    }
     if (u.error) setError(errorText(u.error, t('common.error')));
   }, []);
   useEffect(() => void load(), [load]);
+
+  async function moreInvites() {
+    if (!inviteCursor) return;
+    const { data, error: err } = await api.GET('/api/v1/tenant/invitations', {
+      params: { query: { status: 'pending', cursor: inviteCursor } },
+    });
+    if (!data) return setError(errorText(err, t('common.error')));
+    setInvites((prev) => [...prev, ...data.items]);
+    setInviteCursor(data.pageInfo.nextCursor ?? null);
+  }
 
   async function invite(e: FormEvent) {
     e.preventDefault();
@@ -157,6 +172,13 @@ export default function StaffPage() {
               </li>
             ))}
           </ul>
+        )}
+        {inviteCursor && (
+          <div className="mt-2">
+            <Button variant="secondary" onClick={() => void moreInvites()}>
+              {t('comms.more')}
+            </Button>
+          </div>
         )}
       </Card>
     </div>

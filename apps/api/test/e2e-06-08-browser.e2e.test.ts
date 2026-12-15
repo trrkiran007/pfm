@@ -5,6 +5,7 @@ import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemo, type DemoSeed } from '../scripts/seed-core';
 import { decidedNotices } from './support/e2e-communications';
+import { expectNoticeDelivered } from './support/e2e-notices';
 import { putAmenityWrite } from './support/amenity';
 import {
   WIDTHS,
@@ -555,6 +556,16 @@ describe('E2E-06 paid amenity booking', () => {
       await deliverBookingNotices(bookingId);
       const mine = () => notices.filter((n) => n.bookingId === bookingId && n.memberId === j.resident.memberId);
       expect(mine().map((n) => n.templateKey)).toContain('booking.approved');
+      // I7 slice 9 (I7.md Journeys, A15 add-only): the approval notice went through the real pipeline: queued, sent by the fake
+      // email provider, and listed with its rendered title in the resident's in-app centre.
+      await expectNoticeDelivered(h, {
+        tenantId: seed.tenantId,
+        memberId: j.resident.memberId,
+        templateKey: 'booking.approved',
+        dataKey: 'bookingId',
+        id: bookingId,
+        token: await tokenOf(j.resident, G),
+      });
       const remindAt = new Date(Date.parse(slot.startsAt) - EARLY * HOUR + 60_000);
       expect((await dispatchReminders(remindAt)).outcome.sent).toBeGreaterThan(0);
       await deliverBookingNotices(bookingId);
