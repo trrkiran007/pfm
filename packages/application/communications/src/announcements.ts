@@ -422,7 +422,7 @@ interface Entered {
 
 /**
  * COM-04 staff use cases (I7.md "Endpoints"). OQ-338: the tenant admin and the property manager create, read, edit, send and
- * cancel; the accountant and front desk create, read and send (CR); the auditor reads; a consumer's `announcement:read` is the /me
+ * cancel; the accountant and front desk create, read and send their own (CR; R69); the auditor reads; a consumer's `announcement:read` is the /me
  * read only, so a staff route needs a staff grant holding the permission. Another tenant's or property's announcement is 404 and
  * the attempt is logged (BR-ACC-01). Every write is audited.
  */
@@ -681,7 +681,8 @@ export class AnnouncementService {
    * `communications.announcement.send-requested.v1` in the same transaction) or at `scheduledAt` (draft -> scheduled; the tenant
    * job fires it). At 100% of the plan's monthly volume the send is 422 PLAN_LIMIT_REACHED (OQ-336; transactional notices are never
    * blocked). An empty audience is 422 AUDIENCE_EMPTY. The same key replays the first answer; another key once sending started is
-   * 409 INVALID_STATE (the row lock serialises a parallel second send).
+   * 409 INVALID_STATE (the row lock serialises a parallel second send). R69 (OQ-423): sending or scheduling someone else's
+   * announcement needs `announcement:update`; a holder of `announcement:create` only sends their own.
    */
   async send(
     actor: Actor,
@@ -690,8 +691,10 @@ export class AnnouncementService {
     input: AnnouncementSendInput,
     meta: RequestMeta,
   ): R<IdempotentResponse<AnnouncementView>> {
-    const e = await this.enter(actor, propertyId, ANNOUNCEMENT_CREATE, id, meta, true);
-    if (!e.ok) return e;
+    const entered = await this.enterEditor(actor, propertyId, id, meta);
+    if (!entered.ok) return entered;
+    const { ownOnly } = entered.value;
+    const e = ok(entered.value.e);
     const { tenantId, property } = e.value;
     const now = this.d.clock.now();
     if (input.scheduledAt !== null) {
@@ -701,6 +704,7 @@ export class AnnouncementService {
     // Published reads before our transaction (CLAUDE.md section 5); decided under the row lock after the key is claimed.
     const row = await this.d.uow.run(this.scope(e.value, actor), (tx) => tx.announcements.get(id));
     if (!row) return notFoundLogged(this.d.denials, actor, e.value.permission, e.value.target, meta);
+    if (ownOnly && row.createdBy !== actor.userId) return err(forbidden(ANNOUNCEMENT_UPDATE));
     const to: AnnouncementStatus = input.scheduledAt === null ? 'sending' : 'scheduled';
     // R49 (OQ-432): a scheduled announcement may be sent now; it is checked like a draft (plan, audience) before it moves.
     const startable = announcementMachine.canTransition(row.status, to);
