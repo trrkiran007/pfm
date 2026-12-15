@@ -1136,12 +1136,14 @@ describe('R46 / R47 / R49 / R50 the announcement repositories on PostgreSQL', ()
     const second = await up();
     expect(first.key).toBe(announcementPendingAttachmentKey(TENANT_A, PROPERTY_A, a.id, first.attachmentId));
     expect(await realUow().run(scopeA, (tx) => tx.announcementAttachments.pendingCount(a.id))).toBe(2);
-    await db.superPool.query(
-      `UPDATE communications.announcement_attachment SET created_at = now() - interval '25 hours' WHERE id = $1`,
-      [first.attachmentId],
-    );
+    // I7 slice 8 fix pass (incident): the uploads are created at the test clock (`now`), so the age and the cutoff are taken on
+    // that clock too; the real clock made every upload of the file look a day old once the wall date passed the test date.
+    await db.superPool.query(`UPDATE communications.announcement_attachment SET created_at = $2 WHERE id = $1`, [
+      first.attachmentId,
+      new Date(now.getTime() - 25 * 3_600_000),
+    ]);
     const old = await realUow().run(scopeA, (tx) =>
-      tx.announcementAttachments.expiredPending(new Date(Date.now() - 24 * 3_600_000), 100),
+      tx.announcementAttachments.expiredPending(new Date(now.getTime() - 24 * 3_600_000), 100),
     );
     expect(old.map((x) => x.id)).toEqual([first.attachmentId]);
     expect(await realUow().run(scopeA, (tx) => tx.announcementAttachments.expire(first.attachmentId, now))).toBe(true);
