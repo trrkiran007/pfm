@@ -748,5 +748,6 @@ describe('ADR-0018 the synthetic test kit is not part of the production package 
     const prod = (await import('./index.js')) as Record<string, unknown>;
     for (const name of ['SyntheticAuthority', 'signSnsEnvelope', 'sesEvent', 'signTouchbaze'])
       expect(prod[name], name).toBeUndefined();
-  });
+    // The import loads the whole package index (drizzle, the AWS SDK, BullMQ): instant warm, about 8 s cold on the CI runner.
+  }, 60_000);
 });
