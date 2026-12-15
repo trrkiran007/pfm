@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   InviteBody,
@@ -13,7 +13,7 @@ import {
 import type { Actor } from '@propsquare/shared-kernel';
 import { SERVICES, type AppServices } from '../composition/tokens';
 import { CurrentActor, Meta } from '../http/decorators';
-import { parse, unwrap } from '../http/result';
+import { NO_STORE, parse, unwrap } from '../http/result';
 import { pageInfo, parseList, shape } from '../http/shape';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
 import { planView, tenantView } from './views';
@@ -105,6 +105,7 @@ export class TenantController {
   }
 
   @Post('invitations')
+  @Header('Cache-Control', NO_STORE)
   async invite(@CurrentActor() actor: Actor, @Body() body: unknown, @Meta() meta: RequestMeta) {
     return unwrap(await this.s.access.invite(actor, parse(InviteBody, body), meta));
   }
@@ -121,6 +122,7 @@ export class TenantController {
 
   /** R34 (M5): a fresh token for a pending mobile invitation, shared in person (returned once). */
   @Post('invitations/:invitationId/share')
+  @Header('Cache-Control', NO_STORE)
   @HttpCode(200)
   async share(
     @CurrentActor() actor: Actor,
