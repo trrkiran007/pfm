@@ -69,16 +69,19 @@ describe('R33 (M4) the notice links resolve to real pages', () => {
 });
 
 describe('R32 m9 the invitation token travels in the fragment', () => {
-  it('m9: #token= is read; a legacy ?token= is still accepted and is to be stripped from the address', () => {
-    expect(inviteTokenFrom({ hash: '#token=Abc_123-x', search: '' })).toEqual({ token: 'Abc_123-x', strip: false });
-    expect(inviteTokenFrom({ hash: '', search: '?token=Legacy_1' })).toEqual({ token: 'Legacy_1', strip: true });
+  // A15 (R67 / S-M3): a legacy ?token= link is no longer accepted (it was R32 m9's transition); the address is always replaced by
+  // the bare path once the fragment is read, so the token leaves the address bar and the history.
+  it('m9 / R67 S-M3: only #token= is read; a ?token= query is ignored and the address is always to be stripped', () => {
+    expect(inviteTokenFrom({ hash: '#token=Abc_123-x', search: '' })).toEqual({ token: 'Abc_123-x', strip: true });
+    expect(inviteTokenFrom({ hash: '', search: '?token=Legacy_1' })).toEqual({ token: '', strip: true });
     expect(inviteTokenFrom({ hash: '#token=Frag', search: '?token=Old' })).toEqual({ token: 'Frag', strip: true });
     expect(inviteTokenFrom({ hash: '', search: '' })).toEqual({ token: '', strip: false });
   });
 
-  it('m9: the invite page uses it and replaces the address without the query', () => {
+  it('m9 / R67 S-M3: the invite page uses it and replaces the address with the bare path (no query, no fragment)', () => {
     const page = readFileSync(join(APP, 'invite/page.tsx'), 'utf8');
     expect(page).toContain('inviteTokenFrom(');
-    expect(page).toContain('history.replaceState');
+    expect(page).toContain("history.replaceState(null, '', window.location.pathname)");
+    expect(page).not.toContain('window.location.pathname + window.location.hash');
   });
 });
