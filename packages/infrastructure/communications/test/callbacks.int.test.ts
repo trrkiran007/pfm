@@ -1024,3 +1024,153 @@ describe('R30 / OQ-381 the callback purge (definer function, platform job, injec
     expect(left.map((x) => x.id)).toEqual([...kept].sort());
   });
 });
+
+describe('R67 / T-m1 @isolation the platform callback jobs across two tenants (I7 exit fix pass)', () => {
+  /** A sent email whose provider id is then recorded as `pid` (as if the send's answer came after the callback). */
+  async function sentAs(tenantId: typeof TENANT_A, pid: string) {
+    const m = await sentEmail(tenantId);
+    await db.superPool.query(`UPDATE communications.message SET provider_message_id = $2 WHERE id = $1`, [m.id, pid]);
+    return m.id;
+  }
+  const pidOf = async (messageId: string) =>
+    (
+      await superRows<{ pid: string }>(`SELECT provider_message_id AS pid FROM communications.message WHERE id = $1`, [
+        messageId,
+      ])
+    )[0]!.pid;
+
+  it('T-m1 @isolation: the re-match matches A’s and B’s callbacks each under its own tenant, with its event there; each is processed only under its tenant', async () => {
+    const pidA = `rematch-a-${ids.next()}`;
+    const pidB = `rematch-b-${ids.next()}`;
+    // The callbacks arrive before either provider id is recorded: stored unmatched (no tenant).
+    await receive([
+      cb({ providerMessageId: pidA, status: 'delivered' }),
+      cb({ providerMessageId: pidB, status: 'delivered' }),
+    ]);
+    const before = await superRows<{ id: string; pid: string; tenant_id: string | null }>(
+      `SELECT id, provider_message_id AS pid, tenant_id FROM communications.provider_callback WHERE provider_message_id = ANY($1)`,
+      [[pidA, pidB]],
+    );
+    expect(before.map((r) => r.tenant_id)).toEqual([null, null]);
+    const msgA = await sentAs(TENANT_A, pidA);
+    const msgB = await sentAs(TENANT_B, pidB);
+    await new UnmatchedCallbackCheck(checkDeps()).run();
+    const after = await superRows<{ id: string; pid: string; tenant_id: string; message_id: string }>(
+      `SELECT id, provider_message_id AS pid, tenant_id, message_id FROM communications.provider_callback
+        WHERE provider_message_id = ANY($1) ORDER BY provider_message_id`,
+      [[pidA, pidB]],
+    );
+    expect(after.map((r) => [r.pid, r.tenant_id, r.message_id])).toEqual([
+      [pidA, TENANT_A, msgA],
+      [pidB, TENANT_B, msgB],
+    ]);
+    const events = await superRows<{ tenant_id: string; aggregate_id: string; type: string }>(
+      `SELECT tenant_id, aggregate_id, type FROM communications.outbox_event WHERE aggregate_id = ANY($1::uuid[]) ORDER BY tenant_id`,
+      [after.map((r) => r.id)],
+    );
+    expect(events.map((e) => [e.aggregate_id, e.tenant_id])).toEqual(
+      expect.arrayContaining([
+        [after[0]!.id, TENANT_A],
+        [after[1]!.id, TENANT_B],
+      ]),
+    );
+    expect(events).toHaveLength(2);
+    expect(new Set(events.map((e) => e.type)).size).toBe(1);
+    // A's callback named under tenant B is not found there (RLS): nothing moves; under its own tenant it applies.
+    const p = new CallbackProcessor(deps());
+    const wrong = ids.next();
+    expect(await p.process({ eventId: wrong, tenantId: TENANT_B, propertyId: null, callbackId: after[0]!.id })).toEqual(
+      {
+        outcome: 'missing',
+        status: null,
+      },
+    );
+    expect(await statusOf(msgA)).toBe('sent');
+    const evA = ids.next();
+    const evB = ids.next();
+    expect(
+      (await p.process({ eventId: evA, tenantId: TENANT_A, propertyId: PROPERTY_A, callbackId: after[0]!.id })).status,
+    ).toBe('delivered');
+    expect(
+      (await p.process({ eventId: evB, tenantId: TENANT_B, propertyId: PROPERTY_B, callbackId: after[1]!.id })).status,
+    ).toBe('delivered');
+    const inbox = await superRows<{ event_id: string; tenant_id: string }>(
+      `SELECT event_id, tenant_id FROM communications.inbox_event WHERE event_id = ANY($1::uuid[]) ORDER BY tenant_id`,
+      [[wrong, evA, evB]],
+    );
+    expect(inbox).toEqual(
+      expect.arrayContaining([
+        { event_id: wrong, tenant_id: TENANT_B },
+        { event_id: evA, tenant_id: TENANT_A },
+        { event_id: evB, tenant_id: TENANT_B },
+      ]),
+    );
+    expect([await statusOf(msgA), await statusOf(msgB)]).toEqual(['delivered', 'delivered']);
+  });
+
+  it('T-m1 @isolation: the callback purge (ps_system, definer) deletes only rows past their cutoffs, in both tenants; ps_app is denied', async () => {
+    const t0 = now;
+    const day = 86_400_000;
+    // Old: an unmatched callback alerted at t0, and matched callbacks of A and B processed at t0.
+    const oldUnmatched = `purge-old-u-${ids.next()}`;
+    await receive([cb({ providerMessageId: oldUnmatched })]);
+    now = new Date(t0.getTime() + 16 * 60_000);
+    await new UnmatchedCallbackCheck(checkDeps()).run();
+    // Unique provider ids (the fake channel's ids repeat across tests and would be ambiguous).
+    const oldA = { id: await sentAs(TENANT_A, `purge-old-a-${ids.next()}`) };
+    const oldB = { id: await sentAs(TENANT_B, `purge-old-b-${ids.next()}`) };
+    await receive([cb({ providerMessageId: await pidOf(oldA.id) }), cb({ providerMessageId: await pidOf(oldB.id) })]);
+    await processAll(TENANT_A);
+    await processAll(TENANT_B);
+    // Recent (70 days later): an unmatched callback alerted then (within 30 days of the purge), and matched callbacks of A and B
+    // processed then (within 90 days).
+    now = new Date(t0.getTime() + 70 * day);
+    const newUnmatched = `purge-new-u-${ids.next()}`;
+    await receive([cb({ providerMessageId: newUnmatched })]);
+    now = new Date(now.getTime() + 16 * 60_000);
+    await new UnmatchedCallbackCheck(checkDeps()).run();
+    const newA = { id: await sentAs(TENANT_A, `purge-new-a-${ids.next()}`) };
+    const newB = { id: await sentAs(TENANT_B, `purge-new-b-${ids.next()}`) };
+    await receive([cb({ providerMessageId: await pidOf(newA.id) }), cb({ providerMessageId: await pidOf(newB.id) })]);
+    await processAll(TENANT_A);
+    await processAll(TENANT_B);
+    const rowsOf = async (pids: string[]) =>
+      (
+        await superRows<{ pid: string }>(
+          `SELECT provider_message_id AS pid FROM communications.provider_callback WHERE provider_message_id = ANY($1)`,
+          [pids],
+        )
+      ).map((r) => r.pid);
+    const oldMatched = await superRows<{ id: string }>(
+      `SELECT id FROM communications.provider_callback WHERE message_id = ANY($1::uuid[])`,
+      [[oldA.id, oldB.id]],
+    );
+    const newMatched = await superRows<{ id: string }>(
+      `SELECT id FROM communications.provider_callback WHERE message_id = ANY($1::uuid[])`,
+      [[newA.id, newB.id]],
+    );
+    expect([oldMatched.length, newMatched.length]).toEqual([2, 2]);
+    // ps_app may not delete a callback even within its tenant, nor call the purge.
+    for (const statement of [
+      `DELETE FROM communications.provider_callback`,
+      `SELECT * FROM communications.purge_provider_callbacks(now(), now())`,
+    ])
+      await expect(
+        withRequestTransaction(db.appPool, { tenantId: TENANT_A, propertyId: null, userId: null }, ({ client }) =>
+          client.query(statement),
+        ),
+      ).rejects.toThrow(/permission denied/);
+    // 91 days after t0: the old matched (past 90 days) and the old unmatched (alerted past 30 days) go; the recent stay.
+    now = new Date(t0.getTime() + 91 * day);
+    const out = await new CallbackPurge(checkDeps()).run();
+    expect(out.unmatched).toBeGreaterThanOrEqual(1);
+    expect(out.matched).toBeGreaterThanOrEqual(2);
+    expect(await rowsOf([oldUnmatched, newUnmatched])).toEqual([newUnmatched]);
+    const left = await superRows<{ id: string; tenant_id: string }>(
+      `SELECT id, tenant_id FROM communications.provider_callback WHERE id = ANY($1::uuid[]) ORDER BY tenant_id`,
+      [[...oldMatched, ...newMatched].map((r) => r.id)],
+    );
+    expect(left.map((r) => r.id).sort()).toEqual(newMatched.map((r) => r.id).sort());
+    expect(new Set(left.map((r) => r.tenant_id))).toEqual(new Set([TENANT_A, TENANT_B]));
+  });
+});

@@ -87,7 +87,7 @@ describe('R32 m7 the destination HMAC key', () => {
   });
 });
 
-describe('R32 m8 secret_message erasure (ADM-08) and purge', () => {
+describe('R32 m8 secret_message erasure (ADM-08) and purge (@isolation, R67 T-m1)', () => {
   it('ADM-08: erasing an address clears the HMAC and masked address of its rows in that tenant only', async () => {
     await service().send(invitation(TENANT_A));
     await service().send(invitation(TENANT_B));
@@ -111,7 +111,7 @@ describe('R32 m8 secret_message erasure (ADM-08) and purge', () => {
     expect(rows.filter((r) => r.tenant_id === TENANT_B).every((r) => /^[0-9a-f]{64}$/.test(r.hmac ?? ''))).toBe(true);
   });
 
-  it('m8: the purge (ps_system, definer) deletes rows older than the cutoff across tenants; ps_app still cannot delete', async () => {
+  it('m8 @isolation: the purge (ps_system, definer) deletes rows older than the cutoff across tenants; ps_app still cannot delete', async () => {
     const old = ids.next();
     await db.superPool.query(
       `INSERT INTO communications.secret_message (id, tenant_id, source_id, purpose, channel, destination_hmac, masked_destination,

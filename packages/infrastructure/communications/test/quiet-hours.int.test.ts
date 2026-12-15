@@ -1116,3 +1116,40 @@ describe('R57 / COM-09 the holds follow the property timezone on PostgreSQL (ten
     ).toEqual([{ n: 1 }]);
   });
 });
+
+describe('R67 / T-m2 @isolation the zone consumer never moves another tenant’s holds (I7 exit fix pass)', () => {
+  it('T-m2 @isolation: a tenant-B property event naming A’s property moves no hold of A, even when the facts port answers the property for B', async () => {
+    const p = await freshProperty(true);
+    const id = await emailOf(TENANT_A, p);
+    const held = await messageRow(id);
+    expect(held).toMatchObject({ held_for: 'quiet_hours' });
+    ZONES[p] = 'Asia/Tokyo';
+    // As Tenancy would answer for B: no such property (nothing moved, the missing fact counted).
+    const asB = (d: DeliveryDeps) =>
+      new DispatchService(d).propertyChanged({ eventId: ids.next(), tenantId: TENANT_B, propertyId: p });
+    expect(await asB(deps())).toEqual({ moved: 0 });
+    // A facts port that wrongly answers A's property for B: B's transaction (RLS) still sees no hold of A to move or release.
+    const lying = deps();
+    const leaky: DeliveryDeps = {
+      ...lying,
+      properties: {
+        facts: async (_t, list) =>
+          list.map((x) => ({
+            id: x,
+            name: 'Synthetic',
+            status: 'active',
+            timezone: ZONES[x] ?? 'Asia/Kolkata',
+            notificationTypes: TYPES,
+          })),
+      },
+    };
+    expect(await asB(leaky)).toEqual({ moved: 0 });
+    expect(await messageRow(id)).toEqual(held);
+    expect((await outboxOf(id)).filter((e) => e.type === RESCHEDULED)).toEqual([]);
+    // The same event in A moves it (the test would pass vacuously otherwise).
+    expect(
+      await new DispatchService(deps()).propertyChanged({ eventId: ids.next(), tenantId: TENANT_A, propertyId: p }),
+    ).toEqual({ moved: 1 });
+    delete ZONES[p];
+  });
+});

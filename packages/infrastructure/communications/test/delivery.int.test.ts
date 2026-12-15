@@ -894,3 +894,32 @@ describe('COM-03 / OQ-407 the delivery unit of work reads the dues reminder rule
     expect(other.map((r) => r.id)).not.toContain(own);
   });
 });
+
+describe('R67 / T-m2 @isolation the daily usage check of one tenant never marks another (I7 exit fix pass)', () => {
+  it('T-m2 @isolation: B’s usage check writes no marker and no event for A’s month at the limit; A’s own run does', async () => {
+    limit = 1;
+    now = new Date('2027-03-10T04:30:00.000Z');
+    await withTenantTransaction(db.appPool, { tenantId: TENANT_A }, (tx) =>
+      tx.client.query(
+        `INSERT INTO communications.usage_counter (id, tenant_id, usage_month, channel, count) VALUES ($1, $2, '2027-03', 'email', 5)
+         ON CONFLICT (tenant_id, usage_month, channel) DO UPDATE SET count = 5`,
+        [ids.next(), TENANT_A],
+      ),
+    );
+    const d = deps();
+    const check = new UsageAlertCheck({ uow: d.uow, ids, clock, plans: d.plans, monitor: d.monitor });
+    const markers = () =>
+      superRows<{ tenant_id: string }>(
+        `SELECT tenant_id FROM communications.usage_alert WHERE usage_month IN ('2027-02', '2027-03')`,
+      );
+    const events = () =>
+      superRows<{ tenant_id: string }>(
+        `SELECT tenant_id FROM communications.outbox_event
+          WHERE type = 'communications.usage.plan-limit-reached.v1' AND payload->>'usageMonth' IN ('2027-02', '2027-03')`,
+      );
+    expect(await check.run(TENANT_B)).toEqual({ alerted: [] });
+    expect([await markers(), await events()]).toEqual([[], []]);
+    expect(await check.run(TENANT_A)).toEqual({ alerted: ['2027-03'] });
+    expect([await markers(), await events()]).toEqual([[{ tenant_id: TENANT_A }], [{ tenant_id: TENANT_A }]]);
+  });
+});

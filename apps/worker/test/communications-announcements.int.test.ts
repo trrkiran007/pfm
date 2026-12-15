@@ -589,3 +589,51 @@ describe('R50 M1 / OQ-422 the upload purge job', () => {
     ).toBe(false);
   });
 });
+
+describe('R67 / T-m2 @isolation the upload purge of one tenant never touches another (I7 exit fix pass)', () => {
+  it('T-m2 @isolation: B’s purge run expires only B’s stale uploads; A’s expired-age rows and objects stay until A’s own run', async () => {
+    const objects = new FakeUploadSigner();
+    const ports = communicationsWorkerPorts({ ...harness().deps, announcementObjects: objects });
+    const job = communicationsScheduledJobs({
+      backfill: ports.backfill,
+      announcements: ports.announcements,
+      announcementUploads: ports.announcementUploadPurge,
+    }).find((j) => j.name === ANNOUNCEMENT_UPLOAD_PURGE_JOB);
+    if (!job || job.kind !== 'tenant' || job.transaction !== 'none') throw new Error('no purge job');
+    now = new Date('2027-01-10T04:30:00.000Z');
+    const stale = async (w: { tenantId: string; propertyId: string }) => {
+      const a = await ctAnnouncement(w, { kind: 'property' }, new Date(now.getTime() + 3_600_000));
+      const id = ids.next();
+      const finalKey = `announcements/${w.tenantId}/${w.propertyId}/${a}/${id}`;
+      const pendingKey = `announcements-pending/${w.tenantId}/${w.propertyId}/${a}/${id}`;
+      const at = new Date(now.getTime() - 25 * 3_600_000);
+      await db.superPool.query(
+        `INSERT INTO communications.announcement_attachment
+           (id, tenant_id, property_id, announcement_id, storage_key, file_name, content_type, size_bytes, confirmed_at,
+            created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 'a.png', 'image/png', 8, NULL, $6, $6)`,
+        [id, w.tenantId, w.propertyId, a, finalKey, at],
+      );
+      for (const k of [pendingKey, finalKey]) objects.stored(k, { contentType: 'image/png', sizeBytes: 8 });
+      return { id, keys: [pendingKey, finalKey] };
+    };
+    const wa = await seedWorld();
+    const wb = await seedWorld();
+    const fa = await stale(wa);
+    const fb = await stale(wb);
+    const expired = async (id: string) =>
+      (
+        await db.superPool.query<{ e: boolean }>(
+          `SELECT expired_at IS NOT NULL AS e FROM communications.announcement_attachment WHERE id = $1`,
+          [id],
+        )
+      ).rows[0]?.e;
+    await job.run({ tenantId: wb.tenantId, now, slot: now });
+    expect([await expired(fb.id), await expired(fa.id)]).toEqual([true, false]);
+    for (const k of fb.keys) expect(await objects.inspectObject(k), k).toBeNull();
+    for (const k of fa.keys) expect(await objects.inspectObject(k), k).not.toBeNull();
+    await job.run({ tenantId: wa.tenantId, now, slot: now });
+    expect(await expired(fa.id)).toBe(true);
+    for (const k of fa.keys) expect(await objects.inspectObject(k), k).toBeNull();
+  });
+});
