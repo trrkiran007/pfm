@@ -307,3 +307,37 @@ describe('COM-06 / COM-08 / OQ-330 demo seed: channels and consent (I7 slice 2)'
     expect(await channels(first.greenId)).toEqual([{ c: ['in_app', 'email', 'whatsapp'], v: 1 }]);
   });
 });
+
+describe('I7 slice 9 demo seed: the communications set-up the I7 journey starts from (I7.md Seed)', () => {
+  it('COM-03 seed: Green Meadows and Meadows Club run the default dues schedule (the stored platform rule, -3, 0, 3, 7, 15 days at 10:00 on every channel); the seed writes no property rule', async () => {
+    const rules = (
+      await h.db.superPool.query<{
+        tenant_id: string | null;
+        property_id: string | null;
+        o: number[];
+        t: number;
+        c: string[];
+        e: boolean;
+      }>(
+        `SELECT tenant_id, property_id, offsets_days AS o, send_time_minutes AS t, channels AS c, enabled AS e
+           FROM communications.notification_rule WHERE kind = 'dues_reminder' AND (tenant_id IS NULL OR tenant_id = $1)`,
+        [first.tenantId],
+      )
+    ).rows;
+    expect(rules).toEqual([
+      { tenant_id: null, property_id: null, o: [-3, 0, 3, 7, 15], t: 600, c: ['in_app', 'email', 'whatsapp'], e: true },
+    ]);
+  });
+
+  it('COM-15 seed: the WhatsApp mappings the I7 journey sends (invoice posted, receipt issued, booking confirmed) are approved under fake provider names; every approved mapping is a ps_*_v<n> name', async () => {
+    const rows = (
+      await h.db.superPool.query<{ key: string; name: string; status: string }>(
+        `SELECT template_key AS key, provider_template_name AS name, approval_status AS status
+           FROM communications.whatsapp_template WHERE tenant_id IS NULL AND provider_template_name LIKE '%\\_v1'`,
+      )
+    ).rows;
+    for (const key of ['receivables.invoice.issued', 'receivables.receipt.issued', 'booking.confirmed'])
+      expect(rows.find((r) => r.key === key)?.status, key).toBe('approved');
+    expect(rows.filter((r) => r.status === 'approved').every((r) => /^ps_[a-z0-9_]+_v[0-9]+$/.test(r.name))).toBe(true);
+  });
+});
