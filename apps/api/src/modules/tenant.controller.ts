@@ -92,6 +92,18 @@ export class TenantController {
     return { items: r.items, pageInfo: pageInfo(r.nextCursor) };
   }
 
+  /** R64 m4 (I7 slice 9 fix pass): one invitation for the share screen (staff:read; outside scope is 404, logged). */
+  @Get('invitations/:invitationId')
+  async invitation(
+    @CurrentActor() actor: Actor,
+    @Param('invitationId', ParseUuidV7Pipe) id: string,
+    @Query() q: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReadParamsSchema, q);
+    return shape({ ...unwrap(await this.s.access.getInvitation(actor, id, meta)) }, parseList(p.fields));
+  }
+
   @Post('invitations')
   async invite(@CurrentActor() actor: Actor, @Body() body: unknown, @Meta() meta: RequestMeta) {
     return unwrap(await this.s.access.invite(actor, parse(InviteBody, body), meta));

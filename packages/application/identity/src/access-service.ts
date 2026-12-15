@@ -68,8 +68,11 @@ export interface InvitationView {
   readonly propertyIds: readonly string[];
   readonly status: InvitationStatus;
   readonly expiresAt: string;
-  /** R34 (additive): `awaiting_in_person` when nothing could be sent; staff share it in person (absent: sent). */
-  readonly delivery?: 'awaiting_in_person';
+  /**
+   * R34 / R61 (additive): `awaiting_in_person` when nothing could be sent and staff have not shared it yet; `shared_in_person`
+   * once staff shared a fresh link. Absent: sent. Only while the invitation is effectively pending (R61, defect D1).
+   */
+  readonly delivery?: 'awaiting_in_person' | 'shared_in_person';
   /** R34 (additive): the version a share request sends. */
   readonly version?: number;
 }
@@ -80,6 +83,8 @@ export interface SharedInvitationView {
   readonly token: string;
   readonly expiresAt: string;
   readonly version: number;
+  /** R61 (additive): the share is recorded; the list answers shared_in_person while the invitation stays pending. */
+  readonly delivery: 'shared_in_person';
 }
 
 const PLAN_LIMIT_REACHED = 'PLAN_LIMIT_REACHED';
@@ -321,7 +326,13 @@ export class AccessService {
           propertyId: inv.propertyIds.length === 1 ? (inv.propertyIds[0] ?? null) : null,
           after: { delivery: 'shared_in_person', version: next.version },
         });
-        return ok({ invitationId: inv.id, token, expiresAt: inv.expiresAt.toISOString(), version: next.version });
+        return ok({
+          invitationId: inv.id,
+          token,
+          expiresAt: inv.expiresAt.toISOString(),
+          version: next.version,
+          delivery: 'shared_in_person' as const,
+        });
       }),
     );
     if (!result.ok && result.error.code === 'NOT_FOUND')
@@ -340,8 +351,9 @@ export class AccessService {
     const g = await guard(this.d.denials, actor, 'staff:read', { tenantId: tid.value, entityType: 'invitation' }, meta);
     if (!g.ok) return g;
     const now = this.now();
-    // OQ-396 (I7 slice 9): each item carries its version (what a share request sends) and, when only an in-person share can
-    // deliver it (awaiting, or shared before and shareable again while pending), delivery awaiting_in_person. One read each.
+    // OQ-396 (I7 slice 9) / R61: each item carries its version (what a share request sends) and, while it is effectively pending
+    // and only an in-person share can deliver it, its recorded delivery (awaiting_in_person, or shared_in_person once staff
+    // shared a link). A revoked, accepted or expired invitation carries none (defect D1). One batched read per page.
     const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
       const listed = await tx.invitations.list(status ? { status } : {}, page);
       const deliveries = await tx.invitations.deliveriesOf(listed.items.map((i) => i.id));
@@ -352,12 +364,33 @@ export class AccessService {
       items: p.items
         .filter((i) => visible === null || i.propertyIds.some((x) => visible.includes(x)))
         .map((i) => ({
-          ...view(i, now),
-          ...(p.deliveries.has(i.id) ? { delivery: 'awaiting_in_person' as const } : {}),
+          ...withDelivery(view(i, now), p.deliveries.get(i.id)),
           version: i.version,
         })),
       nextCursor: p.nextCursor,
     });
+  }
+
+  /**
+   * R64 m4 (I7 slice 9 fix pass, additive): one invitation as the list shows it (version, and while pending its recorded
+   * delivery), for the share screen. staff:read; an invitation the list would not show the caller (missing, another tenant's,
+   * or outside the caller's properties) is 404 NOT_FOUND and logged (BR-ACC-01).
+   */
+  async getInvitation(actor: Actor, invitationId: string, meta: RequestMeta): R<InvitationView> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const at = { tenantId: tid.value, entityType: 'invitation', entityId: invitationId };
+    const g = await guard(this.d.denials, actor, 'staff:read', at, meta);
+    if (!g.ok) return g;
+    const now = this.now();
+    const found = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
+      const inv = await tx.invitations.get(invitationId);
+      return inv ? { inv, delivery: await tx.invitations.deliveryOf(inv.id) } : null;
+    });
+    const visible = this.visiblePropertyIds(actor, tid.value, 'staff:read');
+    if (!found || (visible !== null && !found.inv.propertyIds.some((x) => visible.includes(x))))
+      return notFoundLogged(this.d.denials, actor, 'staff:read', at, meta);
+    return ok({ ...withDelivery(view(found.inv, now), found.delivery ?? undefined), version: found.inv.version });
   }
 
   async revoke(actor: Actor, invitationId: string, meta: RequestMeta): R<InvitationView> {
@@ -775,6 +808,14 @@ const selfScoped = (d: { unrestricted: boolean; qualifiers: ReadonlySet<string> 
 export function personSubjectOf(hasher: SecretHasher, id: Identifier): string {
   const h = hasher.hmac(`subject:${identifierKey(id)}`);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/** R61 (defect D1): the recorded delivery is carried only while the invitation is effectively pending. */
+function withDelivery(
+  v: InvitationView,
+  delivery: 'awaiting_in_person' | 'shared_in_person' | undefined,
+): InvitationView {
+  return delivery && v.status === 'pending' ? { ...v, delivery } : v;
 }
 
 function view(i: Invitation, now: Date): InvitationView {

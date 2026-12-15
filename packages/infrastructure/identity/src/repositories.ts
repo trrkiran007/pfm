@@ -450,14 +450,23 @@ export class DrizzleInvitationRepository implements InvitationRepository {
       .where(eq(s.invitation.id, id));
     return r?.d === 'awaiting_in_person' || r?.d === 'shared_in_person' ? r.d : null;
   }
-  /** OQ-396: one read under the caller's tenant RLS (another tenant's ids read nothing). */
+  /**
+   * OQ-396: one read for a page of invitations. Arch n3 (fix pass): an explicit tenant predicate on top of RLS (another tenant's
+   * ids, or no tenant context, read nothing).
+   */
   async deliveriesOf(ids: readonly string[]) {
     const out = new Map<string, 'awaiting_in_person' | 'shared_in_person'>();
     if (ids.length === 0) return out;
     const rows = await this.db
       .select({ id: s.invitation.id, d: s.invitation.deliveryStatus })
       .from(s.invitation)
-      .where(and(inArray(s.invitation.id, [...ids]), isNotNull(s.invitation.deliveryStatus)));
+      .where(
+        and(
+          sql`${s.invitation.tenantId} = platform.current_tenant_id()`,
+          inArray(s.invitation.id, [...ids]),
+          isNotNull(s.invitation.deliveryStatus),
+        ),
+      );
     for (const r of rows) if (r.d === 'awaiting_in_person' || r.d === 'shared_in_person') out.set(r.id, r.d);
     return out;
   }

@@ -662,7 +662,7 @@ export interface paths {
     };
     /**
      * Invitations
-     * @description IAM-03. Staff with staff:read. OQ-396 (I7 slice 9, additive): every item carries its `version` (the version an in-person share sends) and a mobile invitation that only an in-person share can deliver carries `delivery: awaiting_in_person` (also after a share, while it may be shared again); an invitation that was sent has no `delivery`.
+     * @description IAM-03. Staff with staff:read. OQ-396 (I7 slice 9, additive): every item carries its `version` (the version an in-person share sends). R61: while an invitation is pending and only an in-person share can deliver it, it carries `delivery`: `awaiting_in_person` (not shared yet) or `shared_in_person` (staff shared a link; sharing again replaces it). A sent invitation, and any revoked, accepted or expired one, has no `delivery`.
      *
      *     Requirements: IAM-03
      */
@@ -4993,6 +4993,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/tenant/invitations/{invitationId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One invitation (as the list shows it)
+     * @description IAM-03 / OQ-396 / R61 (I7 slice 9 fix pass, additive). One invitation as listInvitations shows it: its `version` (what an in-person share sends) and, while it is pending and only an in-person share can deliver it, `delivery` (`awaiting_in_person` or `shared_in_person`). Staff with staff:read; others are 403 FORBIDDEN. An invitation outside the caller’s properties, or another tenant’s, is 404 NOT_FOUND (logged). `fields` limits the answer (API-08).
+     *
+     *     Requirements: IAM-03, BR-ACC-01, API-08
+     */
+    get: operations['getInvitation'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5614,9 +5636,17 @@ export interface components {
       status: 'pending' | 'accepted' | 'revoked' | 'expired';
       /** Format: date-time */
       expiresAt: string;
+      /**
+       * @description OQ-396 (additive): the invitation version. An in-person share sends it; a stale one is 409 VERSION_CONFLICT.
+       * @example 1
+       */
       version?: number;
-      /** @enum {string} */
-      delivery?: 'awaiting_in_person';
+      /**
+       * @description R34 / R61 (additive): present only while the invitation is pending and only an in-person share can deliver it. `awaiting_in_person`: nothing could be sent (mobile only) and staff have not shared it yet. `shared_in_person`: staff shared a fresh link in person; sharing again issues another link and the previous one stops working. Absent: the invitation was sent (or is no longer pending).
+       * @example awaiting_in_person
+       * @enum {string}
+       */
+      delivery?: 'awaiting_in_person' | 'shared_in_person';
     };
     Invitations: {
       items: components['schemas']['Invitation'][];
@@ -6067,6 +6097,10 @@ export interface components {
       bookings: {
         [key: string]: unknown;
       }[];
+      /**
+       * @deprecated
+       * @description Deprecated (R63, OQ-462): always empty, kept for one release. The unit communication log is GET /properties/{propertyId}/messages?unitId={unitId} (listPropertyMessages).
+       */
       communications: {
         [key: string]: unknown;
       }[];
@@ -10258,6 +10292,12 @@ export interface components {
       /** Format: date-time */
       expiresAt: string;
       version: number;
+      /**
+       * @description R61 (additive): the share is recorded; the invitation list answers `shared_in_person` while it is pending.
+       * @example shared_in_person
+       * @enum {string}
+       */
+      delivery: 'shared_in_person';
     };
     ShareInvitation: {
       version: number;
@@ -12655,6 +12695,54 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "01936f00-0000-7000-8000-0000000000e1",
+           *           "targetKind": "mobile",
+           *           "target": "+910000000001",
+           *           "role": "ACCOUNTANT",
+           *           "propertyIds": [
+           *             "01936f00-0000-7000-8000-0000000000e4"
+           *           ],
+           *           "status": "pending",
+           *           "expiresAt": "2026-12-20T04:30:00.000Z",
+           *           "version": 1,
+           *           "delivery": "awaiting_in_person"
+           *         },
+           *         {
+           *           "id": "01936f00-0000-7000-8000-0000000000e2",
+           *           "targetKind": "mobile",
+           *           "target": "+910000000002",
+           *           "role": "CONSUMER",
+           *           "propertyIds": [
+           *             "01936f00-0000-7000-8000-0000000000e4"
+           *           ],
+           *           "status": "pending",
+           *           "expiresAt": "2026-12-20T04:30:00.000Z",
+           *           "version": 2,
+           *           "delivery": "shared_in_person"
+           *         },
+           *         {
+           *           "id": "01936f00-0000-7000-8000-0000000000e3",
+           *           "targetKind": "email",
+           *           "target": "accountant@example.test",
+           *           "role": "ACCOUNTANT",
+           *           "propertyIds": [
+           *             "01936f00-0000-7000-8000-0000000000e4"
+           *           ],
+           *           "status": "pending",
+           *           "expiresAt": "2026-12-20T04:30:00.000Z",
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['Invitations'];
         };
       };
@@ -42458,7 +42546,8 @@ export interface operations {
            *       "invitationId": "01936f00-0000-7000-8000-0000000000e1",
            *       "token": "SyntheticInvitationTokenExample000000000000",
            *       "expiresAt": "2026-12-20T04:30:00.000Z",
-           *       "version": 2
+           *       "version": 2,
+           *       "delivery": "shared_in_person"
            *     }
            */
           'application/json': components['schemas']['SharedInvitation'];
@@ -44827,6 +44916,123 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "MODULE_DISABLED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getInvitation: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        invitationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One invitation (as the list shows it) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "01936f00-0000-7000-8000-0000000000e2",
+           *       "targetKind": "mobile",
+           *       "target": "+910000000002",
+           *       "role": "CONSUMER",
+           *       "propertyIds": [
+           *         "01936f00-0000-7000-8000-0000000000e4"
+           *       ],
+           *       "status": "pending",
+           *       "expiresAt": "2026-12-20T04:30:00.000Z",
+           *       "version": 2,
+           *       "delivery": "shared_in_person"
+           *     }
+           */
+          'application/json': components['schemas']['Invitation'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"

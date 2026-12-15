@@ -1961,13 +1961,18 @@
           },
           "version": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "OQ-396 (additive): the invitation version. An in-person share sends it; a stale one is 409 VERSION_CONFLICT.",
+            "example": 1
           },
           "delivery": {
             "type": "string",
             "enum": [
-              "awaiting_in_person"
-            ]
+              "awaiting_in_person",
+              "shared_in_person"
+            ],
+            "description": "R34 / R61 (additive): present only while the invitation is pending and only an in-person share can deliver it. `awaiting_in_person`: nothing could be sent (mobile only) and staff have not shared it yet. `shared_in_person`: staff shared a fresh link in person; sharing again issues another link and the previous one stops working. Absent: the invitation was sent (or is no longer pending).",
+            "example": "awaiting_in_person"
           }
         },
         "required": [
@@ -3432,7 +3437,9 @@
                 "items": {
                   "type": "object",
                   "additionalProperties": {}
-                }
+                },
+                "description": "Deprecated (R63, OQ-462): always empty, kept for one release. The unit communication log is GET /properties/{propertyId}/messages?unitId={unitId} (listPropertyMessages).",
+                "deprecated": true
               }
             },
             "required": [
@@ -15493,13 +15500,22 @@
           "version": {
             "type": "integer",
             "minimum": 1
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "shared_in_person"
+            ],
+            "description": "R61 (additive): the share is recorded; the invitation list answers `shared_in_person` while it is pending.",
+            "example": "shared_in_person"
           }
         },
         "required": [
           "invitationId",
           "token",
           "expiresAt",
-          "version"
+          "version",
+          "delivery"
         ]
       },
       "ShareInvitation": {
@@ -19344,7 +19360,7 @@
           "tenant"
         ],
         "summary": "Invitations",
-        "description": "IAM-03. Staff with staff:read. OQ-396 (I7 slice 9, additive): every item carries its `version` (the version an in-person share sends) and a mobile invitation that only an in-person share can deliver carries `delivery: awaiting_in_person` (also after a share, while it may be shared again); an invitation that was sent has no `delivery`.\n\nRequirements: IAM-03",
+        "description": "IAM-03. Staff with staff:read. OQ-396 (I7 slice 9, additive): every item carries its `version` (the version an in-person share sends). R61: while an invitation is pending and only an in-person share can deliver it, it carries `delivery`: `awaiting_in_person` (not shared yet) or `shared_in_person` (staff shared a link; sharing again replaces it). A sent invitation, and any revoked, accepted or expired one, has no `delivery`.\n\nRequirements: IAM-03",
         "security": [
           {
             "bearerAuth": []
@@ -19422,6 +19438,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invitations"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "01936f00-0000-7000-8000-0000000000e1",
+                      "targetKind": "mobile",
+                      "target": "+910000000001",
+                      "role": "ACCOUNTANT",
+                      "propertyIds": [
+                        "01936f00-0000-7000-8000-0000000000e4"
+                      ],
+                      "status": "pending",
+                      "expiresAt": "2026-12-20T04:30:00.000Z",
+                      "version": 1,
+                      "delivery": "awaiting_in_person"
+                    },
+                    {
+                      "id": "01936f00-0000-7000-8000-0000000000e2",
+                      "targetKind": "mobile",
+                      "target": "+910000000002",
+                      "role": "CONSUMER",
+                      "propertyIds": [
+                        "01936f00-0000-7000-8000-0000000000e4"
+                      ],
+                      "status": "pending",
+                      "expiresAt": "2026-12-20T04:30:00.000Z",
+                      "version": 2,
+                      "delivery": "shared_in_person"
+                    },
+                    {
+                      "id": "01936f00-0000-7000-8000-0000000000e3",
+                      "targetKind": "email",
+                      "target": "accountant@example.test",
+                      "role": "ACCOUNTANT",
+                      "propertyIds": [
+                        "01936f00-0000-7000-8000-0000000000e4"
+                      ],
+                      "status": "pending",
+                      "expiresAt": "2026-12-20T04:30:00.000Z",
+                      "version": 1
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
                 }
               }
             }
@@ -59087,7 +59149,8 @@
                   "invitationId": "01936f00-0000-7000-8000-0000000000e1",
                   "token": "SyntheticInvitationTokenExample000000000000",
                   "expiresAt": "2026-12-20T04:30:00.000Z",
-                  "version": 2
+                  "version": 2,
+                  "delivery": "shared_in_person"
                 }
               }
             }
@@ -62082,6 +62145,162 @@
                 "example": {
                   "error": {
                     "code": "MODULE_DISABLED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenant/invitations/{invitationId}": {
+      "get": {
+        "operationId": "getInvitation",
+        "tags": [
+          "tenant"
+        ],
+        "summary": "One invitation (as the list shows it)",
+        "description": "IAM-03 / OQ-396 / R61 (I7 slice 9 fix pass, additive). One invitation as listInvitations shows it: its `version` (what an in-person share sends) and, while it is pending and only an in-person share can deliver it, `delivery` (`awaiting_in_person` or `shared_in_person`). Staff with staff:read; others are 403 FORBIDDEN. An invitation outside the caller’s properties, or another tenant’s, is 404 NOT_FOUND (logged). `fields` limits the answer (API-08).\n\nRequirements: IAM-03, BR-ACC-01, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "invitationId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One invitation (as the list shows it)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                },
+                "example": {
+                  "id": "01936f00-0000-7000-8000-0000000000e2",
+                  "targetKind": "mobile",
+                  "target": "+910000000002",
+                  "role": "CONSUMER",
+                  "propertyIds": [
+                    "01936f00-0000-7000-8000-0000000000e4"
+                  ],
+                  "status": "pending",
+                  "expiresAt": "2026-12-20T04:30:00.000Z",
+                  "version": 2,
+                  "delivery": "shared_in_person"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
                     "message": "The request was refused; see the stable code.",
                     "details": [],
                     "requestId": "req-example-0001"
