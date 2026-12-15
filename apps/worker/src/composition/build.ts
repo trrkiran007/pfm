@@ -30,6 +30,7 @@ import {
   IntakeService,
   PreferenceBackfill,
   PreferenceSeeder,
+  QUIET_HOURS_FLAG,
   RecordedWhatsAppConsent,
   CallbackPurge,
   SecretMessagePurge,
@@ -541,6 +542,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       memberIdsForUsers: (i) => residency.memberIdsForUsers(i),
     },
     monitor: deps.sagaMonitor ?? { count: () => undefined, alert: () => undefined },
+    // I7 slice 8 (COM-09, Q-12): the P1 flag com.quiet_hours through Tenancy's published flag query (read before a transaction).
+    quietHoursFlag: { isOn: async (t) => (await tenancy.getFlags(t))[QUIET_HOURS_FLAG] === true },
   };
   const consent = new RecordedWhatsAppConsent(settings);
   const backfill = new PreferenceBackfill({
@@ -636,6 +639,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
       backfill: delivery.backfill,
       monitor: settings.monitor,
       audience: announcementAudience,
+      // I7 slice 8 (COM-09, BR-COM-05): announcements respect the property's quiet hours like every other notice.
+      ...(delivery.quietHoursFlag ? { quietHoursFlag: delivery.quietHoursFlag } : {}),
     }),
     // I7 slice 7 (COM-04, OQ-335, ADR-0006, NFR-08): the tenant child enumerates its own properties through Tenancy's published
     // query (under that tenant, on ps_app), skips archived ones and those with the module off, fires the due announcements
@@ -749,6 +754,8 @@ function deliveryDepsOf(
     invoiceStatus: q.invoiceStatus ?? { forInvoices: (t, p, i) => c.dues.forInvoices(t, p, i) },
     // I7 slice 7 (COM-04): the announcement title of an announcement notice (a fact read on render, never stored with it).
     announcementTitles: createAnnouncementTitleQuery(new PgCommunicationsAnnouncementUnitOfWork(auditDeps)),
+    // I7 slice 8 (COM-09, ADR-0018 Addendum G): the flag for intake's hold, dispatch's send-time re-check and the sweep's release.
+    ...(c.settings.quietHoursFlag ? { quietHoursFlag: c.settings.quietHoursFlag } : {}),
   };
 }
 
