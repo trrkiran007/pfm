@@ -33,6 +33,13 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Callbacks that arrive before their message is known are matched later or alerted after a grace period, and purged after 30 days (unmatched) or 90 days (processed) (NFR-13, OQ-381).
 - Ops alert when a tenant's notices wait on the preference backfill for more than 30 minutes (OQ-371).
 
+### Added (I7 slice 8: quiet hours)
+- Behind the P1 flag `com.quiet_hours` (off by default), each property can set quiet hours, default 22:00 to 07:00 and off until enabled; email and WhatsApp notices inside them wait until they end, in the property's timezone (COM-09, BR-COM-05, OQ-449).
+- Payment confirmations, OTPs and invitations are always sent at once; in-app notices and notices without a property are never held (BR-COM-05, OQ-447, OQ-448, OQ-454).
+- Held messages go out when quiet hours end, each through its own timed job; changing the window or the property's timezone moves them (COM-09, OQ-452, OQ-455, OQ-457).
+- A retry that falls inside quiet hours waits without spending an attempt, and a held message is metered only when sent (BR-COM-04, BR-COM-06, OQ-451).
+- If the flag or the bypass list cannot be read, nothing is held (COM-09, OQ-453, OQ-456).
+
 ### Added (I7 slice 7: announcements)
 - Staff can write announcements, preview who they reach, and send them now or schedule them up to 90 days ahead, by in-app, email and WhatsApp (COM-04, OQ-416).
 - An announcement reaches a whole property, chosen towers or blocks, unit types, occupancy types, members with overdue dues, or a chosen list (COM-04, OQ-415, OQ-419).
