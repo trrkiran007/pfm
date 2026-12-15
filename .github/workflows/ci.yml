@@ -46,5 +46,11 @@ jobs:
         env:
           OPENAPI_DIFF_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: pnpm openapi:diff
+      # R67 (T-n4): a released migration is never edited, renamed or deleted; only added files since the last release tag. The
+      # checkout above fetches the whole history and its tags (fetch-depth 0). Same base rule as the OpenAPI gate. Fails closed.
+      - name: Migrations are append-only since the last release
+        env:
+          MIGRATIONS_DIFF_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: pnpm migrations:check
       # Testcontainers: Docker is available on ubuntu-latest runners.
       - run: pnpm test:int
