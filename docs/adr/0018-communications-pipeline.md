@@ -619,3 +619,57 @@ This amendment changes Addendum F where it says otherwise.
 - **Locks and reads (R50 m1, m3).** Each recipient chunk of the resolve stage locks the announcement row, so a cancel or a second
   worker cannot interleave. Residency's audience read is one SQL keyset read of member ids per page (`id > $after ORDER BY id
   LIMIT`), no PII column read (OQ-429).
+
+## Addendum G (2026-12-15, I7 slice 8; COM-09, BR-COM-05, BR-COM-06, OQ-325, proposals OQ-447 to OQ-453): quiet hours
+
+P1, behind the Tenancy flag `com.quiet_hours` (default off, migration 0114). With the flag off for a tenant nothing below
+applies and every answer and message is as before the slice (Q-12).
+
+- **Setting (migration 0143).** The property's quiet hours are three columns of its channel setting (COM-08):
+  `quiet_hours_enabled` (default false), `quiet_hours_start` (default `22:00`), `quiet_hours_end` (default `07:00`). The BRD
+  default is stored data, never a constant (CLAUDE.md 1.12). One row, one `version` for channels and quiet hours, the same
+  precedent as the convenience fees on the property's billing row. Times are the property's wall clock, `HH:MM` from 00:00 to
+  23:59. The start is inclusive and the end exclusive. An end earlier than the start crosses midnight. Start equal to end is
+  refused. The domain validates (`validateQuietHours`, 400 VALIDATION_FAILED); the database repeats the format and start <> end
+  as checks. There is no minute grid and no length bound (OQ-449).
+- **Bypass list (OQ-325, migration 0143).** `communications.quiet_hours_bypass` holds one notification type or one template key
+  per row. The platform rows (tenant NULL) are `payment_received` (every receipt and the paid-meanwhile notice) and
+  `identity.otp`, equal to the domain's `DEFAULT_QUIET_HOURS_BYPASS` (a parity test). RLS is enabled and forced: a read policy
+  (the tenant's own rows, and the platform rows for any transaction with a tenant or in platform scope) and the RESTRICTIVE
+  property policy. `ps_app` may only read it; `ps_readonly` and `ps_system` have no access. No endpoint edits it (OQ-450).
+- **The window (domain, `quietWindowEnd`).** Given the instant, the window and the property's IANA zone, it answers the instant
+  the window ends, or null outside it. A wall time that does not exist (the spring gap) ends when the clock passes it. A wall
+  time that occurs twice (the autumn overlap) is taken at its next occurrence after now. Pinned on `America/New_York`.
+- **The policy's last step (BR-COM-01 order unchanged).** After every skip check, an external channel (email, WhatsApp) inside
+  the window is `held` with `heldUntil` the window end, unless its type or template key is on the bypass list. In-app is never
+  held (OQ-447): the in-app item is written at once, as I7.md's intake already said. A hold is not a skip.
+- **Who reads the flag.** Intake, the announcement fan-out and dispatch read Tenancy's published flag query before any
+  transaction opens, through the optional port `quietHoursFlag`. The input to the policy exists only when the flag is on, the
+  property's quiet hours are enabled, the property's zone is valid and the bypass reader is bound. A notice with no property
+  (tenant-wide) is never held and never reads the flag. A composition that binds none of the new ports behaves as before.
+- **Hold (migration 0144).** A held message is queued with `not_before` set to the window end and `held_for = 'quiet_hours'`. The
+  database requires `not_before` whenever `held_for` is set. `communications.message.queued.v1` carries the same `notBefore`.
+  Dispatch claims only due messages, so nothing is sent before the end. A held message is metered only when it is sent
+  (BR-COM-06). Dues reminders and scheduled announcements are held like every other notice.
+- **Send-time re-check (OQ-451).** Under the message's own property scope, after the cancel checks and before an attempt is
+  recorded, dispatch reads the property's quiet hours again. Inside the window it moves `not_before` to the window end, sets
+  `held_for`, clears the lease and spends no attempt. The outcome is `held` and the metric `quiet_hours_held` (tenant, channel)
+  is counted. This covers a retry falling due inside the window, a message queued just before it, and a message a release freed
+  while the window still applies. A held message is never dropped. A retry backoff clears `held_for`, so a release never cuts a
+  backoff short.
+- **Release (OQ-452).** The one-minute tenant delivery sweep first releases held messages (`not_before` = now, mark cleared),
+  then dispatches what is due. With the flag off it releases all the tenant's holds. With the flag on it releases the holds of
+  properties whose quiet hours are not enabled (a join inside the communications schema). A PUT that changes a property's quiet
+  hours releases that property's holds in the same transaction. Dispatch then holds again whatever the new window covers. No
+  new scheduled job. The metric `quiet_hours_released` (tenant, reason) is counted.
+- **Invalid zone (OQ-453).** At intake, fan-out or dispatch a property zone that is not valid holds nothing; it is counted as
+  `quiet_hours_timezone_invalid` (tenant, stage), and the notice goes on as without quiet hours. It is never lost and never a
+  500. Enabling quiet hours on such a property is 422 PROPERTY_TIMEZONE_INVALID; switching them off is allowed.
+- **API.** `GET /properties/{propertyId}/communication-settings` adds `quietHours` (`enabled`, `start`, `end`) only while the flag
+  is on. With the flag off the field is omitted, so earlier answers are unchanged. `PUT` accepts an optional strict `quietHours`
+  with all three fields, stored at the shared `version`. Omitted, the stored window is kept. With the flag off a body carrying it
+  is 404 FEATURE_DISABLED (after the permission, 404, module and archived checks). The audit before and after includes
+  `quietHours` with the flag on only. Tenant admin and property manager (`property:update`). The contract change is additive.
+- **Secrets (OQ-448).** SecretMessageCommand (OTP and invitation) never calls the policy, so it is never held. The OTP is on the
+  bypass list. The invitation's catalogue entry says held, but its token is never stored (R4), so a held invitation could not be
+  sent later; it is sent at once.
