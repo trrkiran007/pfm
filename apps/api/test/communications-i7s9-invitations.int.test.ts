@@ -111,7 +111,8 @@ describe('OQ-396 (R34) the staff invitation list carries delivery and version', 
     const shared = await send('post', `/tenant/invitations/${inv.id}/share`, w.alpha.admin.accessToken, { version: 1 });
     expect(shared.status, JSON.stringify(shared.body)).toBe(200);
     const item = await listed(w.alpha.admin.accessToken, inv.id);
-    expect(item).toMatchObject({ delivery: 'awaiting_in_person', version: 2 });
+    // A15 (R61, fix pass): a shared invitation lists shared_in_person (was awaiting_in_person before the share was recorded).
+    expect(item).toMatchObject({ delivery: 'shared_in_person', version: 2 });
     // The listed version is the one a second share sends.
     const again = await send('post', `/tenant/invitations/${inv.id}/share`, w.alpha.admin.accessToken, {
       version: item?.version,
@@ -128,5 +129,94 @@ describe('OQ-396 (R34) the staff invitation list carries delivery and version', 
   it('@isolation OQ-396 / NFR-08: another tenant’s list never shows the invitation, its delivery or its version', async () => {
     const inv = await invite({ mobile: mobile(), role: 'ACCOUNTANT', propertyIds: [w.alpha.p1] });
     expect(await listed(w.beta.admin.accessToken, inv.id)).toBeUndefined();
+  });
+});
+
+describe('R61 / OQ-461 the invitation delivery: awaiting, shared, and only while pending', () => {
+  it('R61: a pending mobile invitation answers awaiting_in_person on create and in the list; the share records shared_in_person', async () => {
+    const created = await send('post', '/tenant/invitations', w.alpha.admin.accessToken, {
+      mobile: mobile(),
+      role: 'ACCOUNTANT',
+      propertyIds: [w.alpha.p1],
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body).toMatchObject({ status: 'pending', delivery: 'awaiting_in_person', version: 1 });
+    const id = created.body.id as string;
+    expect(await listed(w.alpha.admin.accessToken, id)).toMatchObject({ delivery: 'awaiting_in_person', version: 1 });
+    const shared = await send('post', `/tenant/invitations/${id}/share`, w.alpha.admin.accessToken, { version: 1 });
+    expect(shared.status, JSON.stringify(shared.body)).toBe(200);
+    expect(shared.body).toMatchObject({ invitationId: id, version: 2, delivery: 'shared_in_person' });
+    expect(await listed(w.alpha.admin.accessToken, id)).toMatchObject({ delivery: 'shared_in_person', version: 2 });
+  });
+
+  it('R61: a re-issue (a second share, confirmed in the web) issues another link; the list stays shared_in_person and the first link stops working', async () => {
+    const inv = await invite({ mobile: mobile(), role: 'ACCOUNTANT', propertyIds: [w.alpha.p1] });
+    const first = await send('post', `/tenant/invitations/${inv.id}/share`, w.alpha.admin.accessToken, { version: 1 });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const again = await send('post', `/tenant/invitations/${inv.id}/share`, w.alpha.admin.accessToken, { version: 2 });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toMatchObject({ version: 3, delivery: 'shared_in_person' });
+    expect(again.body.token).not.toBe(first.body.token);
+    expect(await listed(w.alpha.admin.accessToken, inv.id)).toMatchObject({ delivery: 'shared_in_person', version: 3 });
+    const stale = await send('post', '/invitations/otp', null, { token: first.body.token });
+    expect(stale.status, JSON.stringify(stale.body)).not.toBe(200);
+  });
+
+  it('R61 / D1: a revoked or expired mobile invitation carries no delivery, whatever was recorded', async () => {
+    const awaiting = await invite({ mobile: mobile(), role: 'ACCOUNTANT', propertyIds: [w.alpha.p1] });
+    expect((await send('post', `/tenant/invitations/${awaiting.id}/revoke`, w.alpha.admin.accessToken)).status).toBe(
+      200,
+    );
+    const revoked = await listed(w.alpha.admin.accessToken, awaiting.id);
+    expect(revoked).toMatchObject({ status: 'revoked' });
+    expect(revoked).not.toHaveProperty('delivery');
+    const shared = await invite({ mobile: mobile(), role: 'ACCOUNTANT', propertyIds: [w.alpha.p1] });
+    expect(
+      (await send('post', `/tenant/invitations/${shared.id}/share`, w.alpha.admin.accessToken, { version: 1 })).status,
+    ).toBe(200);
+    // Fixture: the expiry moved into the past (the stored state stays shared_in_person).
+    await h.db.superPool.query(`UPDATE identity.invitation SET expires_at = now() - interval '1 hour' WHERE id = $1`, [
+      shared.id,
+    ]);
+    const expired = await listed(w.alpha.admin.accessToken, shared.id);
+    expect(expired).toMatchObject({ status: 'expired' });
+    expect(expired).not.toHaveProperty('delivery');
+  });
+});
+
+describe('R64 m4 / OQ-396 GET /tenant/invitations/{invitationId}: the share screen reads one invitation', () => {
+  it('R61: answers the invitation as the list shows it (version, delivery awaiting then shared)', async () => {
+    const inv = await invite({ mobile: mobile(), role: 'ACCOUNTANT', propertyIds: [w.alpha.p1] });
+    const before = await send('get', `/tenant/invitations/${inv.id}`, w.alpha.admin.accessToken);
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    expect(before.body).toMatchObject({ id: inv.id, status: 'pending', version: 1, delivery: 'awaiting_in_person' });
+    expect(before.body).toEqual(await listed(w.alpha.admin.accessToken, inv.id));
+    expect(
+      (await send('post', `/tenant/invitations/${inv.id}/share`, w.alpha.admin.accessToken, { version: 1 })).status,
+    ).toBe(200);
+    const after = await send('get', `/tenant/invitations/${inv.id}?fields=version,delivery`, w.alpha.admin.accessToken);
+    expect(after.body).toEqual({ id: inv.id, version: 2, delivery: 'shared_in_person' });
+  });
+
+  it('IAM-03: staff:read only (a consumer is 403); a malformed id is 404, a bad query is 400', async () => {
+    const inv = await invite({ mobile: mobile(), role: 'ACCOUNTANT', propertyIds: [w.alpha.p1] });
+    expect((await send('get', `/tenant/invitations/${inv.id}`, w.alpha.consumer.accessToken)).status).toBe(403);
+    // A malformed id answers 404 like a missing one (H-2, ADR-0008); an over-long `fields` is 400 VALIDATION_FAILED.
+    expect((await send('get', '/tenant/invitations/not-a-uuid', w.alpha.admin.accessToken)).status).toBe(404);
+    const long = await send(
+      'get',
+      `/tenant/invitations/${inv.id}?fields=${'x'.repeat(501)}`,
+      w.alpha.admin.accessToken,
+    );
+    expect(long.status).toBe(400);
+    expect(long.body.error.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('@isolation NFR-08 / BR-ACC-01: another tenant’s invitation is 404 NOT_FOUND, never its delivery or version', async () => {
+    const inv = await invite({ mobile: mobile(), role: 'ACCOUNTANT', propertyIds: [w.alpha.p1] });
+    const res = await send('get', `/tenant/invitations/${inv.id}`, w.beta.admin.accessToken);
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+    expect(JSON.stringify(res.body)).not.toContain('delivery');
   });
 });
