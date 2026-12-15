@@ -8,6 +8,7 @@ import {
 import type { Actor, Grant, TenantRole, Uuid } from '@propsquare/shared-kernel';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  CONSENT_PORT_CASES,
   ChannelSettingsService,
   CommunicationsEvents,
   PREFERENCE_BACKFILL_CONSUMER,
@@ -171,7 +172,8 @@ function txFor(scope: CommunicationsScope): CommunicationsSettingsTx {
         const out = new Set<string>();
         for (const r of rs) {
           const h = w.consent.filter((c) => c.tenantId === tenant && c.key === rkey(r));
-          if (h.at(-1)?.record.action === 'granted') out.add(rkey(r));
+          // F1 / R64: the port answers recipient ids (its callers look ids up), never `kind:id` keys.
+          if (h.at(-1)?.record.action === 'granted') out.add(r.id);
         }
         return out;
       },
@@ -1417,4 +1419,36 @@ describe('CT COM-09 / Q-12 with the flag off the audit is exactly as before', ()
     expect(Object.keys(w.audit.at(-1)!.before as object)).toEqual(['enabledChannels']);
     expect(Object.keys(w.audit.at(-1)!.after as object)).toEqual(['enabledChannels']);
   });
+});
+
+// I7 slice 9 fix pass (owner ruling R64 M2.3, finding F1): the consent port contract, the same cases the store adapter runs in
+// packages/infrastructure/communications/test/consent-port-contract.int.test.ts, against this suite's in-memory fake.
+describe('R64 M2.3 / F1 / OQ-330 the ChannelConsentRepository contract on the application fake', () => {
+  let seq = 0;
+  const idOf = (name: string) =>
+    `0193a1c2-7b4e-7c1d-9f00-${String(++seq).padStart(8, '0')}${name.length.toString().padStart(4, '0')}`;
+  for (const c of CONSENT_PORT_CASES)
+    it(`OQ-330: ${c.name}`, async () => {
+      const refs = new Map(Object.entries(c.recipients).map(([n, kind]) => [n, { kind, id: idOf(n) }] as const));
+      const out = await deps().uow.run({ tenantId: TENANT, propertyId: PROPERTY, userId: null }, async (tx) => {
+        let at = 0;
+        for (const [n, action] of c.actions) {
+          const recipient = refs.get(n)!;
+          await tx.consent.append({
+            id: idOf(`a${at}`),
+            recipient,
+            propertyId: recipient.kind === 'member' ? PROPERTY : null,
+            channel: 'whatsapp',
+            action,
+            at: new Date(Date.UTC(2026, 11, 10, 0, 0, at++)),
+            source: 'me_preferences',
+          });
+        }
+        return tx.consent.consented(
+          c.ask.map((n) => refs.get(n)!),
+          'whatsapp',
+        );
+      });
+      expect([...out].sort()).toEqual(c.consented.map((n) => refs.get(n)!.id).sort());
+    });
 });

@@ -52,7 +52,9 @@ export async function expectNoticeDelivered(
   const t = await noticeTrail(h, n);
   const email = t.external.find((m) => m.channel === 'email');
   expect(email, `${n.templateKey}: an email message`).toBeDefined();
-  expect(email!.history, `${n.templateKey}: email history`).toContain('sent');
+  // CT O1: the email was queued first, then sent by the fake provider.
+  expect(email!.history[0], `${n.templateKey}: email queued first`).toBe('queued');
+  expect(email!.history.indexOf('sent'), `${n.templateKey}: email sent after queued`).toBeGreaterThan(0);
   for (const m of t.external)
     expect(['sent', 'delivered', 'read'], `${n.templateKey} ${m.channel}`).toContain(m.status);
   expect(t.inApp, `${n.templateKey}: in-app`).toBeGreaterThanOrEqual(1);

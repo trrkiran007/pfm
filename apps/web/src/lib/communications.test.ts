@@ -20,7 +20,13 @@ import {
   canSeeUsage,
   canShareInvitations,
   cancelFailureKey,
+  invitationDeliveryKey,
+  isoToLocalInput,
+  listReadState,
   localInputToIso,
+  missingPicks,
+  sendBlockedKey,
+  shareStep,
   parseOffsets,
   pickedOf,
   preferenceChanges,
@@ -112,16 +118,19 @@ describe('COM-03 / COM-04 form values (no rule in the client)', () => {
   });
 
   it('COM-04: an empty or bad schedule time is no instant', () => {
-    expect(localInputToIso('')).toBeNull();
-    expect(localInputToIso('not a time')).toBeNull();
-    expect(localInputToIso('2030-01-02T10:00')).toMatch(/^2030-01-0[12]T\d{2}:\d{2}:00\.000Z$/);
+    // A15 (R64 m1): the wall time is read in the property's zone (the second argument), never the browser's.
+    expect(localInputToIso('', 'Asia/Kolkata')).toBeNull();
+    expect(localInputToIso('not a time', 'Asia/Kolkata')).toBeNull();
+    expect(localInputToIso('2030-01-02T10:00', 'Asia/Kolkata')).toBe('2030-01-02T04:30:00.000Z');
   });
 
   it('OQ-428: a cancel that loses to the send (409) shows its own message; anything else the generic one', () => {
     expect(cancelFailureKey('INVALID_STATE')).toBe('comms.announcements.cancelLost');
-    expect(cancelFailureKey('VERSION_CONFLICT')).toBe('comms.announcements.cancelLost');
+    // A15 (R64 m2): a VERSION_CONFLICT means the announcement changed (reload), not that it went out first.
+    expect(cancelFailureKey('VERSION_CONFLICT')).toBe('comms.announcements.changedReload');
     expect(cancelFailureKey('FORBIDDEN')).toBeNull();
     expect(keys['comms.announcements.cancelLost']).toBeTruthy();
+    expect(keys['comms.announcements.changedReload']).toBeTruthy();
   });
 });
 
@@ -182,5 +191,53 @@ describe('NFR-15 / R33 the communications screens', () => {
       if (reads) expect(src, f).toMatch(/useLatestRead\(/);
       expect(src, f).not.toMatch(/useEffect\(\s*\(\)\s*=>\s*void\s+api\./);
     }
+  });
+});
+
+describe('I7 slice 9 fix pass (R61, R64 M1, m1, m5, m9) the communications screen helpers', () => {
+  it('R64 m1: schedule and log filter times are read and shown in the property zone, whatever the browser zone', () => {
+    expect(localInputToIso('2026-12-15T22:00', 'Asia/Kolkata')).toBe('2026-12-15T16:30:00.000Z');
+    expect(localInputToIso('2026-12-15T22:00', 'America/New_York')).toBe('2026-12-16T03:00:00.000Z');
+    expect(isoToLocalInput('2026-12-15T16:30:00.000Z', 'Asia/Kolkata')).toBe('2026-12-15T22:00');
+    expect(isoToLocalInput(null, 'Asia/Kolkata')).toBe('');
+  });
+
+  it('R64 M1: Count, Send now and Schedule are refused while the form has unsaved changes (they act on the saved version)', () => {
+    expect(sendBlockedKey(true)).toBe('comms.announcements.unsaved');
+    expect(sendBlockedKey(false)).toBeNull();
+    expect(keys['comms.announcements.unsaved']).toBeTruthy();
+  });
+
+  it('R61: the invitation list and share screen say awaiting, shared or sent from the server’s delivery', () => {
+    expect(invitationDeliveryKey('awaiting_in_person')).toBe('comms.share.awaiting');
+    expect(invitationDeliveryKey('shared_in_person')).toBe('comms.share.shared');
+    expect(invitationDeliveryKey(undefined)).toBe('comms.share.sent');
+    for (const k of [
+      'comms.share.shared',
+      'comms.share.reissue',
+      'comms.share.reissueConfirm',
+      'comms.share.reissueWarning',
+    ])
+      expect(keys[k], k).toBeTruthy();
+  });
+
+  it('R61: a shared invitation is re-issued only after a confirmation; an awaiting one is issued at once; a sent one never', () => {
+    expect(shareStep('awaiting_in_person', false)).toBe('issue');
+    expect(shareStep('shared_in_person', false)).toBe('confirm');
+    expect(shareStep('shared_in_person', true)).toBe('issue');
+    expect(shareStep(undefined, true)).toBe('none');
+  });
+
+  it('R64 m5 / OQ-356: a list shows its rows only while they answer the current query; a later page keeps them', () => {
+    expect(listReadState({ rows: 3, appending: false, state: 'loading' })).toBe('loading');
+    expect(listReadState({ rows: 3, appending: true, state: 'loading' })).toBe('ready');
+    expect(listReadState({ rows: 3, appending: true, state: 'error' })).toBe('ready');
+    expect(listReadState({ rows: 0, appending: false, state: 'error' })).toBe('error');
+    expect(listReadState({ rows: 2, appending: false, state: 'ready' })).toBe('ready');
+  });
+
+  it('R64 m9: picks not on the loaded pages are listed so an edit can see and remove them', () => {
+    expect(missingPicks(['a', 'b', 'c'], [{ id: 'b' }])).toEqual(['a', 'c']);
+    expect(missingPicks([], [{ id: 'b' }])).toEqual([]);
   });
 });

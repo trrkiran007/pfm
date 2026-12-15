@@ -1,22 +1,30 @@
 import {
   DispatchService,
   IntakeService,
+  RecordedWhatsAppConsent,
   type DeliveryDeps,
   type NoticeRequestInput,
 } from '@propsquare/application-communications';
 import { createPool, UuidV7Generator, type Pool } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FakeEmailChannel, FakeWhatsAppChannel, PgCommunicationsDeliveryUnitOfWork } from '../src';
+import {
+  FakeEmailChannel,
+  FakeWhatsAppChannel,
+  PgCommunicationsDeliveryUnitOfWork,
+  PgCommunicationsSettingsUnitOfWork,
+} from '../src';
 import { startDb, type TestDb } from './support/db';
 
 /**
  * I7 slice 9 (exit criterion 4; I7.md Tests, Concurrency): the two harness items the earlier slices covered only at a smaller
  * size, at the size I7.md names, against a real PostgreSQL with the fake email provider.
- * - Dispatch race: 20 dispatchers over 10,000 queued messages (every message delivered twice, adjacent, as an at-least-once queue
- *   may) → each message sent exactly once by the fake, all 10,000 `sent`, one `queued → sent` history row each.
- * - Duplicate events: 20 parallel deliveries of one request event → one notification, one message per external channel and one
- *   in-app item; one message.queued.v1.
+ * - Dispatch race: 20 dispatchers over 10,000 queued messages, every message delivered twice back to back (as an at-least-once
+ *   queue may), so two dispatchers contend for each message (the delivery sweep is not raced here) → each message sent exactly
+ *   once by the fake, all 10,000 `sent`, one `queued → sent` history row each.
+ * - Duplicate events: 20 parallel deliveries of one request event to a member who consented to WhatsApp (CT O3) → one
+ *   notification, one message per external channel (email and WhatsApp), one in-app item and one message.queued.v1 per message.
+ *   A delivery that loses the insert race fails retryably (a unique violation, rolled back) and is redelivered as a duplicate.
  * The fan-out (7,500 x 2 with a crash), reminder replicas and the webhook storm are covered at full size by announcements, reminders
  * and callbacks int tests (the slice 9 report maps each item). Synthetic data only.
  */
@@ -29,6 +37,8 @@ const KEK = Buffer.alloc(32, 9);
 const TENANT = ids.next();
 const PROPERTY = ids.next();
 const MEMBER = ids.next();
+/** CT O3: the member of the duplicate-event check, with a mobile and a recorded WhatsApp consent. */
+const MEMBER_WA = ids.next();
 const INVOICE = ids.next();
 const UNIT = ids.next();
 const ALL_TYPES = ['invoice_posted', 'payment_received', 'booking_confirmed', 'staff_operational'];
@@ -43,6 +53,7 @@ class CountingEmail extends FakeEmailChannel {
 }
 
 let email: CountingEmail;
+let whatsapp: FakeWhatsAppChannel;
 
 function deps(pool: Pool): DeliveryDeps {
   return {
@@ -69,12 +80,36 @@ function deps(pool: Pool): DeliveryDeps {
       getMembers: async (tenantId, _p, list) =>
         tenantId === TENANT && list.includes(MEMBER)
           ? [{ id: MEMBER, name: 'Synthetic Resident', email: 'resident@example.test', mobile: null, status: 'active' }]
-          : [],
+          : tenantId === TENANT && list.includes(MEMBER_WA)
+            ? [
+                {
+                  id: MEMBER_WA,
+                  name: 'Synthetic Resident',
+                  email: 'resident.wa@example.test',
+                  mobile: '+910000000077',
+                  status: 'active',
+                },
+              ]
+            : [],
     },
     userContacts: { contacts: async () => new Map() },
     staffNames: { displayNames: async () => new Map() },
     staff: { withPermission: async () => [] },
-    consent: { hasConsent: async () => false, consentedUsers: async () => new Set<string>() },
+    // The recorded consent (members' consent is read in intake's transaction; this port answers staff users).
+    consent: new RecordedWhatsAppConsent({
+      uow: new PgCommunicationsSettingsUnitOfWork({ pool, kek: KEK, ids, clock }),
+      denials: { recordDenied: async () => undefined },
+      ids,
+      clock,
+      properties: { facts: async () => [] },
+      modules: { isEnabled: async () => true },
+      plans: {
+        enabledChannels: async () => ['in_app', 'email', 'whatsapp'],
+        monthlyNotificationLimit: async () => null,
+      },
+      members: { memberIdForUser: async () => null },
+      monitor: { count: () => undefined, alert: () => undefined },
+    }),
     display: {
       invoices: async (_t, _p, list) =>
         list.includes(INVOICE)
@@ -96,7 +131,7 @@ function deps(pool: Pool): DeliveryDeps {
       tenantName: async () => 'Synthetic Estates',
     },
     email,
-    whatsapp: new FakeWhatsAppChannel(),
+    whatsapp,
     backfill: { isDone: async () => true, schedule: async () => undefined },
     invoiceStatus: { forInvoices: async (_t, _p, list) => list.map((invoiceId) => ({ invoiceId, state: 'posted' })) },
     monitor: { count: () => undefined, alert: () => undefined },
@@ -104,7 +139,7 @@ function deps(pool: Pool): DeliveryDeps {
   };
 }
 
-const request = (eventId: string): NoticeRequestInput => ({
+const request = (eventId: string, memberId = MEMBER): NoticeRequestInput => ({
   eventId,
   eventType: 'receivables.notification.requested.v1',
   tenantId: TENANT,
@@ -112,7 +147,7 @@ const request = (eventId: string): NoticeRequestInput => ({
   request: {
     templateKey: 'receivables.invoice.issued',
     idempotencyKey: eventId,
-    recipient: { kind: 'member', memberId: MEMBER },
+    recipient: { kind: 'member', memberId },
     channel: null,
     unitId: null,
     data: { invoiceId: INVOICE, dueDate: '2026-12-15', totalMinor: '1250000' },
@@ -142,6 +177,29 @@ beforeAll(async () => {
   wide = createPool({ connectionString: cs, max: 24, applicationName: 'propsquare-infra-test-wide' });
   wide.on('error', () => undefined);
   email = new CountingEmail();
+  whatsapp = new FakeWhatsAppChannel();
+  // CT O3 fixtures: the property allows WhatsApp, the invoice notice's WhatsApp mapping is approved (OQ-334), and MEMBER_WA wants
+  // the invoice notice on WhatsApp and consented to it. MEMBER (the 10,000 race) has no mobile and no consent: email only.
+  await db.superPool.query(
+    `INSERT INTO communications.property_channel_setting (id, tenant_id, property_id, enabled_channels)
+     VALUES ($1, $2, $3, ARRAY['in_app', 'email', 'whatsapp'])`,
+    [ids.next(), TENANT, PROPERTY],
+  );
+  await db.superPool.query(
+    `UPDATE communications.whatsapp_template SET approval_status = 'approved' WHERE template_key = 'receivables.invoice.issued'`,
+  );
+  await db.superPool.query(
+    `INSERT INTO communications.notification_preference (id, tenant_id, property_id, recipient_kind, recipient_id,
+       notification_type, channel, enabled)
+     VALUES ($1, $2, $3, 'member', $4, 'invoice_posted', 'whatsapp', true)`,
+    [ids.next(), TENANT, PROPERTY, MEMBER_WA],
+  );
+  await db.superPool.query(
+    `INSERT INTO communications.channel_consent
+       (id, tenant_id, property_id, recipient_kind, recipient_id, channel, action, consented_at, source)
+     VALUES ($1, $2, $3, 'member', $4, 'whatsapp', 'granted', now(), 'seed')`,
+    [ids.next(), TENANT, PROPERTY, MEMBER_WA],
+  );
 }, 240_000);
 
 afterAll(async () => {
@@ -150,14 +208,21 @@ afterAll(async () => {
 });
 
 describe('I7 exit criterion 4 @concurrency harness at the I7.md size', () => {
-  it('BR-COM-02 @concurrency: 20 parallel deliveries of one request event give one notification, one email, one in-app item and one message.queued.v1', async () => {
+  it('BR-COM-02 @concurrency: 20 parallel deliveries of one request event give one notification, one email and one WhatsApp message, one in-app item and one message.queued.v1 each', async () => {
     const eventId = ids.next();
     const settle = (rounds: number) =>
-      Promise.allSettled(Array.from({ length: rounds }, () => new IntakeService(deps(wide)).handle(request(eventId))));
+      Promise.allSettled(
+        Array.from({ length: rounds }, () => new IntakeService(deps(wide)).handle(request(eventId, MEMBER_WA))),
+      );
     const first = await settle(20);
-    // At-least-once: a delivery that lost a race may fail and is redelivered by the queue; the redelivery is a duplicate.
-    const failed = first.filter((r) => r.status === 'rejected').length;
-    const again = await settle(failed);
+    // At-least-once: a delivery that lost the insert race fails and is redelivered by the queue; the redelivery is a duplicate.
+    // m7: only that retryable failure (a unique violation, 23505, rolled back) is accepted, and never from every delivery.
+    const rejected = first.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(rejected.length).toBeLessThan(20);
+    expect(rejected.map((r) => (r.reason as { code?: string }).code ?? String(r.reason))).toEqual(
+      rejected.map(() => '23505'),
+    );
+    const again = await settle(rejected.length);
     expect(again.every((r) => r.status === 'fulfilled')).toBe(true);
     // Exactly one delivery writes; every other one writes nothing (an inbox duplicate, or a lost insert race).
     const wrote = [...first, ...again].filter(
@@ -165,29 +230,40 @@ describe('I7 exit criterion 4 @concurrency harness at the I7.md size', () => {
     );
     expect(wrote).toHaveLength(1);
     expect((wrote[0] as PromiseFulfilledResult<{ messages: number; inApp: number }>).value).toMatchObject({
-      messages: 1,
+      messages: 2,
       inApp: 1,
     });
-    const [c] = await superRows<{ n: number; m: number; i: number; q: number }>(
-      `SELECT (SELECT count(*)::int FROM communications.notification WHERE source_event_id = $1) AS n,
-              (SELECT count(*)::int FROM communications.message WHERE source_event_id = $1) AS m,
-              (SELECT count(*)::int FROM communications.in_app_item WHERE source_event_id = $1) AS i,
-              (SELECT count(*)::int FROM communications.outbox_event o
-                 JOIN communications.message msg ON msg.id = o.aggregate_id
-                WHERE o.type = 'communications.message.queued.v1' AND msg.source_event_id = $1) AS q`,
+    const perChannel = await superRows<{ channel: string; n: number; q: number }>(
+      `SELECT msg.channel, count(DISTINCT msg.id)::int AS n, count(o.id)::int AS q
+         FROM communications.message msg
+         LEFT JOIN communications.outbox_event o ON o.aggregate_id = msg.id AND o.type = 'communications.message.queued.v1'
+        WHERE msg.source_event_id = $1 GROUP BY msg.channel ORDER BY msg.channel`,
       [eventId],
     );
-    expect(c).toEqual({ n: 1, m: 1, i: 1, q: 1 });
-    // Sent once here so the dispatch race below starts from a tenant with nothing else queued.
-    const [m] = await superRows<{ id: string }>(`SELECT id FROM communications.message WHERE source_event_id = $1`, [
-      eventId,
+    expect(perChannel).toEqual([
+      { channel: 'email', n: 1, q: 1 },
+      { channel: 'whatsapp', n: 1, q: 1 },
     ]);
-    const sent = await new DispatchService(deps(wide)).dispatch({
-      tenantId: TENANT,
-      propertyId: PROPERTY,
-      messageId: m!.id,
-    });
-    expect(sent.status).toBe('sent');
+    const [c] = await superRows<{ n: number; i: number }>(
+      `SELECT (SELECT count(*)::int FROM communications.notification WHERE source_event_id = $1) AS n,
+              (SELECT count(*)::int FROM communications.in_app_item WHERE source_event_id = $1) AS i`,
+      [eventId],
+    );
+    expect(c).toEqual({ n: 1, i: 1 });
+    // Sent once here (each channel through its fake provider) so the dispatch race below starts with nothing else queued.
+    const messages = await superRows<{ id: string; channel: string }>(
+      `SELECT id, channel FROM communications.message WHERE source_event_id = $1 ORDER BY channel`,
+      [eventId],
+    );
+    for (const m of messages) {
+      const sent = await new DispatchService(deps(wide)).dispatch({
+        tenantId: TENANT,
+        propertyId: PROPERTY,
+        messageId: m.id,
+      });
+      expect(sent.status, m.channel).toBe('sent');
+    }
+    expect(whatsapp.sent).toHaveLength(1);
   }, 120_000);
 
   it('BR-COM-02 @concurrency: 20 dispatchers over 10,000 queued messages (each delivered twice) send every message exactly once', async () => {

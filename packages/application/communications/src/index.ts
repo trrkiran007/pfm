@@ -2,6 +2,7 @@ export * from './public';
 export * from './ports';
 export * from './template-service';
 export * from './settings-ports';
+export * from './consent-port-contract';
 export * from './settings-services';
 export * from './events';
 export * from './delivery-ports';

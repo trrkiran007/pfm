@@ -1,18 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { BookingNotifier } from '@propsquare/application-bookings';
-import { AnnouncementFanOut, CallbackProcessor, DuesReminderScheduler } from '@propsquare/application-communications';
-import { createAnnouncementAudienceQueries, createDuesReminderQueries } from '@propsquare/application-receivables';
-import { createResidencyAudienceQueries } from '@propsquare/application-residency';
+import { CallbackProcessor, type AnnouncementFanOut } from '@propsquare/application-communications';
 import { DuesReminderDuePayloadSchema } from '@propsquare/contracts';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
-import {
-  PgCommunicationsAnnouncementUnitOfWork,
-  PgCommunicationsDeliveryUnitOfWork,
-  PgCommunicationsReminderUnitOfWork,
-} from '@propsquare/infrastructure-communications';
+import { PgCommunicationsDeliveryUnitOfWork } from '@propsquare/infrastructure-communications';
 import { signTouchbaze } from '@propsquare/infrastructure-communications/test-kit';
-import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
-import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { UuidV7Generator } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemo, type DemoSeed } from '../scripts/seed-core';
@@ -142,6 +134,10 @@ function expectEveryChannel(t: Awaited<ReturnType<typeof trail>>, label: string)
   for (const m of t.external) {
     expect(['sent', 'delivered', 'read'], `${label} ${m.channel}`).toContain(m.status);
     expect(m.history, `${label} ${m.channel}`).toContain('sent');
+    // CT O1: queued first, then sent.
+    expect(m.history.indexOf('queued'), `${label} ${m.channel}: queued`).toBe(0);
+    expect(m.history.indexOf('sent'), `${label} ${m.channel}: sent after queued`).toBeGreaterThan(0);
+    // R64 M2: the property's quiet hours cover now (beforeAll) and the flag reader is bound; with com.quiet_hours off, no hold.
     expect(m.not_before, `${label} ${m.channel}: com.quiet_hours off holds nothing`).toBeNull();
   }
   expect(t.inApp, `${label} in-app`).toBe(1);
@@ -231,58 +227,16 @@ async function deliverBookingNotices(bookingId: string) {
   await pipeline.run(seed.tenantId);
 }
 
-/** COM-04: the worker's fan-out of one announcement (as apps/worker composes it), over the API harness's published queries. */
+/** COM-04: the worker's fan-out of one announcement (R64 M2: composed as apps/worker composes it, in the pipeline support). */
 function fanOut(): AnnouncementFanOut {
-  const s = h.built.services;
-  return new AnnouncementFanOut({
-    uow: new PgCommunicationsAnnouncementUnitOfWork(deps()),
-    ids,
-    clock: h.clock,
-    properties: { facts: (t, p) => s.tenancyQueries.getPropertyMessagingFacts(t, p) },
-    plans: {
-      enabledChannels: (t) => s.tenancyQueries.getEnabledChannels(t),
-      monthlyNotificationLimit: async () => null,
-    },
-    directory: { getMembers: (t, p, list) => s.residencyQueries.getMembers(t, p, list) },
-    backfill: { isDone: async () => true, schedule: async () => undefined },
-    monitor,
-    audience: {
-      units: { getUnitFacts: (t, p) => s.registryQueries.getUnitFacts(t, p, null) },
-      members: createResidencyAudienceQueries(new PgResidencyUnitOfWork(deps()), {
-        timezones: async (t, list) =>
-          new Map((await s.tenancyQueries.getProperties(t, list)).map((b) => [b.id, b.timezone] as const)),
-      }),
-      defaulters: createAnnouncementAudienceQueries(new PgReceivablesUnitOfWork(deps())),
-      occupants: {
-        getPrimaryOccupants: (t, p, unitIds, asOf) => s.residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
-      },
-    },
-  });
+  return pipeline.announcementFanOut;
 }
 
 /** COM-03: the worker's dues reminder tick for the tenant at the injected clock, then intake of each due event and dispatch. */
 const dueSeen = new Set<string>();
 async function reminderTick() {
-  const s = h.built.services;
-  const scheduler = new DuesReminderScheduler({
-    uow: new PgCommunicationsReminderUnitOfWork(deps()),
-    ids,
-    clock: h.clock,
-    properties: {
-      properties: async (t) =>
-        (await s.tenancyQueries.getProperties(t, null)).map((p) => ({
-          id: p.id,
-          status: p.status,
-          timezone: p.timezone,
-        })),
-    },
-    dues: {
-      openInvoicesDueOn: (t, p, d) =>
-        createDuesReminderQueries(new PgReceivablesUnitOfWork(deps())).openInvoicesDueOn(t, p, d),
-    },
-    monitor,
-    modules: { isEnabled: (t, p) => s.tenancyQueries.isModuleEnabled(t, p, 'communications') },
-  });
+  // R64 M2: the worker's scheduler, composed in the pipeline support.
+  const scheduler = pipeline.reminders;
   await scheduler.runTenant(seed.tenantId);
   const rows = await sql<{ id: string; property_id: string; payload: unknown }>(
     h,
@@ -343,6 +297,19 @@ beforeAll(async () => {
     version: member.body.version,
   });
   if (patched.status !== 200) throw new Error(`member mobile: ${patched.status} ${JSON.stringify(patched.body)}`);
+  // R64 M2: the property's quiet hours are on and their window covers the journey (now-1h to now+5h, property time), so a
+  // notice decided while com.quiet_hours is off and is not held proves the flag gate, not an empty window. Fixture: the
+  // settings screen only offers these fields with the flag on (COM-09, checked below).
+  const local = (offsetH: number) => {
+    const d = new Date(h.clock.now().getTime() + (5.5 + offsetH) * 3_600_000);
+    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  };
+  const window = await h.db.superPool.query(
+    `UPDATE communications.property_channel_setting
+        SET quiet_hours_enabled = true, quiet_hours_start = $2, quiet_hours_end = $3 WHERE property_id = $1`,
+    [G, local(-1), local(5)],
+  );
+  if (window.rowCount !== 1) throw new Error('the property channel setting row is missing');
   // OQ-396: a mobile staff invitation only an in-person share can deliver (the share screen and the list's delivery state).
   const invited = await h.post('/tenant/invitations', j.adminToken, {
     mobile: INVITE_MOBILE,
@@ -351,8 +318,9 @@ beforeAll(async () => {
   });
   if (invited.status !== 201) throw new Error(`mobile invitation: ${invited.status}`);
   state.invitationId = invited.body.id as string;
-  // The harness's invitation sender delivers every invitation; production has no mobile channel for one (OQ-396), so the
-  // invitation is recorded as awaiting an in-person share. That recorded state is set here as the API records it then.
+  // FIXTURE (R64 n4), not a product path: the harness's invitation sender delivers every invitation, while production has
+  // no mobile channel for one (OQ-396) and records it as awaiting an in-person share. No API sets that state (the share
+  // records shared_in_person), so the row is set here, by id, to the state production records.
   await h.db.superPool.query(
     `UPDATE identity.invitation SET delivery_status = 'awaiting_in_person', sent_at = NULL WHERE id = $1`,
     [state.invitationId],
@@ -402,6 +370,8 @@ describe('I7 journey COM-06: the resident sets their notices in the preferences 
 
 describe('I7 journey COM-01 / COM-15: invoice, receipt and booking notices by email, WhatsApp and in-app', () => {
   it('COM-01 / COM-07 / COM-15: an invoice posted reaches the resident by email, WhatsApp and in-app; the fake provider reports the WhatsApp message delivered, then read', async () => {
+    // R64 M2: the bound flag reader answers off for this tenant (the journeys' deps are the worker's wiring).
+    expect(await pipeline.deps.quietHoursFlag!.isOn(seed.tenantId)).toBe(false);
     const inv = await newInvoice();
     state.invoiceId = inv.id;
     await pipeline.run(seed.tenantId);
@@ -535,6 +505,22 @@ describe('I7 journey COM-04: an announcement to one tower', () => {
     const id = page.url().split('/').pop()!;
     state.announcementId = id;
     await j.waitForText(page, j.m('comms.announcementStatus.draft'));
+    // R64 M1: an unsaved edit disables Count and Send now (they act on the saved version) and says so; undoing it enables them.
+    const bodyField = page.getByLabel(j.m('comms.announcements.bodyField'), { exact: true });
+    const savedBody = await bodyField.inputValue();
+    await bodyField.fill(`${savedBody} (edited)`);
+    await j.waitForText(page, j.m('comms.announcements.unsaved'));
+    expect(await page.getByRole('button', { name: j.m('comms.announcements.sendNow'), exact: true }).isDisabled()).toBe(
+      true,
+    );
+    expect(await page.getByRole('button', { name: j.m('comms.announcements.count'), exact: true }).isDisabled()).toBe(
+      true,
+    );
+    await bodyField.fill(savedBody);
+    expect(await page.getByRole('button', { name: j.m('comms.announcements.sendNow'), exact: true }).isEnabled()).toBe(
+      true,
+    );
+    expect(await j.bodyText(page)).not.toContain(j.m('comms.announcements.unsaved'));
     await page.getByRole('button', { name: j.m('comms.announcements.count'), exact: true }).click();
     await j.waitIdle(page);
     await page.waitForFunction(`document.body.innerText.match(/\\d+ recipients:/) !== null`);
@@ -725,6 +711,28 @@ describe('I7 journey accessibility and keyboard: every communications screen at 
     }
     await page.waitForSelector(link);
     expect(await j.bodyText(page)).toContain(j.m('comms.share.awaiting'));
+    // R61 / R64 m4: the share screen reads the invitation by id; issuing a link records the share, so the screen and the
+    // list then say shared, and a second link is offered only after a confirmation (it would kill the one handed over).
+    await page.goto(`${j.webOrigin}/app/staff/invitations/${state.invitationId}/share`);
+    await j.waitIdle(page);
+    await page.getByRole('button', { name: j.m('comms.share.issue'), exact: true }).click();
+    await j.waitIdle(page);
+    await j.waitForText(page, j.m('comms.share.once'));
+    expect(await page.getByLabel(j.m('comms.share.link'), { exact: true }).inputValue()).toMatch(/\/invite#token=/);
+    await j.waitForText(page, j.m('comms.share.shared'));
+    await page.reload();
+    await j.waitIdle(page);
+    await j.waitForText(page, j.m('comms.share.sharedHelp'));
+    expect(await j.bodyText(page)).not.toContain(j.m('comms.share.reissueConfirm'));
+    await page.getByRole('button', { name: j.m('comms.share.reissue'), exact: true }).click();
+    await j.waitForText(page, j.m('comms.share.reissueWarning'));
+    await page.getByRole('button', { name: j.m('comms.share.reissueCancel'), exact: true }).click();
+    await j.waitForText(page, j.m('comms.share.sharedHelp'));
+    const read = await h.get(`/tenant/invitations/${state.invitationId}`, j.adminToken, {});
+    expect({ status: read.status, delivery: read.body.delivery }).toEqual({
+      status: 200,
+      delivery: 'shared_in_person',
+    });
   }, 300_000);
 
   it('I7 browser keyboard: every control of the centre, preferences, announcements, delivery log and templates is reached by Tab with a visible focus', async () => {
@@ -768,6 +776,18 @@ describe('I7 journey COM-09 (P1, Q-12): quiet hours on the settings screen only 
       await j.waitForText(page, j.m('comms.settings.quietEnabled'));
       await j.waitForText(page, j.m('comms.settings.quietStart'));
       blocking.push(...(await j.axeHere(page, '1280 settings with quiet hours')));
+      // R64 M2 control: with the flag on, the same window holds an invoice notice's external messages (in-app at once), so the
+      // "nothing held" checks above depend on the flag being off.
+      expect(await pipeline.deps.quietHoursFlag!.isOn(seed.tenantId)).toBe(true);
+      const held = await newInvoice();
+      await pipeline.run(seed.tenantId);
+      const t = await trail('receivables.invoice.issued', 'invoiceId', held.id);
+      expect(t.external.map((m) => m.channel)).toEqual(['email', 'whatsapp']);
+      for (const m of t.external) {
+        expect(m.status, `held ${m.channel}`).toBe('queued');
+        expect(m.not_before, `held ${m.channel}`).not.toBeNull();
+      }
+      expect(t.inApp).toBe(1);
     } finally {
       await h.db.superPool.query(`DELETE FROM tenancy.feature_flag WHERE id = $1`, [flagId]);
     }
@@ -777,32 +797,39 @@ describe('I7 journey COM-09 (P1, Q-12): quiet hours on the settings screen only 
 describe('I7 journey COM-03 / BR-COM-03: the dues reminder on the simulated clock', () => {
   it('COM-03 / BR-COM-03: on the stored schedule the reminder of an open invoice is sent at 10:00 property time; once the invoice is paid the next reminder is skipped', async () => {
     const inv = await newInvoice();
+    // CT O2: a control invoice of the same due date stays open, so the skip below is the payment's doing.
+    const control = await newInvoice();
+    expect(control.dueDate).toBe(inv.dueDate);
     await pipeline.run(seed.tenantId);
     const offsets = [0, 3, 7, 15];
-    const at = (k: number) => new Date(`${plusDays(inv.dueDate, k)}T04:31:00.000Z`); // 10:01 Asia/Kolkata
+    const at = (k: number, utc = '04:31') => new Date(`${plusDays(inv.dueDate, k)}T${utc}:00.000Z`); // 10:01 Asia/Kolkata
     const i = offsets.findIndex(
-      (k, n) => n < offsets.length - 1 && at(k).getTime() > h.clock.now().getTime() + 5 * 60_000,
+      (k, n) => n < offsets.length - 1 && at(k, '04:00').getTime() > h.clock.now().getTime() + 5 * 60_000,
     );
     expect(i).toBeGreaterThanOrEqual(0);
     const [first, next] = [offsets[i]!, offsets[i + 1]!];
+    const reminders = (invoiceId: string, k: number) =>
+      sql<{ channel: string; status: string }>(
+        h,
+        `SELECT channel, status FROM communications.message WHERE tenant_id = $1 AND source_event_id = $2 ORDER BY channel`,
+        [seed.tenantId, `dues-reminder:${invoiceId}:${k}`],
+      );
+    // CT O2: a tick at 09:59 property time on the reminder day sends nothing (the send time is 10:00).
+    h.clock.setAt(at(first, '04:29'));
+    await reminderTick();
+    expect(await reminders(inv.id, first)).toEqual([]);
+    expect(await reminders(control.id, first)).toEqual([]);
     h.clock.setAt(at(first));
     await reminderTick();
-    const sent = await sql<{ channel: string; status: string }>(
-      h,
-      `SELECT channel, status FROM communications.message WHERE tenant_id = $1 AND source_event_id = $2 ORDER BY channel`,
-      [seed.tenantId, `dues-reminder:${inv.id}:${first}`],
-    );
-    expect(sent.find((m) => m.channel === 'email')?.status).toBe('sent');
+    expect((await reminders(inv.id, first)).find((m) => m.channel === 'email')?.status).toBe('sent');
+    expect((await reminders(control.id, first)).find((m) => m.channel === 'email')?.status).toBe('sent');
     const t = await trail('receivables.dues.reminder', 'invoiceId', inv.id);
     expect(t.inApp).toBeGreaterThanOrEqual(1);
     await payOnline(inv.id);
     h.clock.setAt(at(next));
     await reminderTick();
-    const skipped = await sql<{ n: number }>(
-      h,
-      `SELECT count(*)::int AS n FROM communications.message WHERE tenant_id = $1 AND source_event_id = $2`,
-      [seed.tenantId, `dues-reminder:${inv.id}:${next}`],
-    );
-    expect(skipped[0]!.n).toBe(0);
+    // BR-COM-03: the paid invoice's next reminder is never raised; the open control invoice's is sent at the same tick.
+    expect(await reminders(inv.id, next)).toEqual([]);
+    expect((await reminders(control.id, next)).find((m) => m.channel === 'email')?.status).toBe('sent');
   }, 600_000);
 });
