@@ -191,3 +191,28 @@ describe('OQ-128 the intake consumer parses leniently', () => {
     expect(parseNotificationRequestedLeniently({ ...later, data: { memberName: 'Asha Rao' } }).success).toBe(false);
   });
 });
+
+describe('R54 / R57 (I7 slice 8 fix pass) the timed dispatch of a held message and the property change it follows', () => {
+  it('R54: communications.message.rescheduled.v1 carries the message id, its external channel and the instant it is due (ids, a code, an instant)', async () => {
+    const { MESSAGE_RESCHEDULED_V1, MessageRescheduledPayloadSchema } = await import('./communications');
+    expect(MESSAGE_RESCHEDULED_V1).toBe('communications.message.rescheduled.v1');
+    expect(EVENT_TYPE_RE.test(MESSAGE_RESCHEDULED_V1)).toBe(true);
+    const ok = { messageId: ID, channel: 'email', notBefore: '2026-12-15T01:30:00.000Z' };
+    expect(MessageRescheduledPayloadSchema.parse(ok)).toEqual(ok);
+    for (const bad of [
+      { ...ok, notBefore: null },
+      { ...ok, channel: 'in_app' },
+      { ...ok, messageId: 'SY/2026-27/000001' },
+      { messageId: ID, channel: 'email' },
+    ])
+      expect(MessageRescheduledPayloadSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('R57: tenancy.property.updated.v1 (the version and status Tenancy writes today) is parsed leniently by its consumers', async () => {
+    const { TENANCY_PROPERTY_UPDATED_V1, PropertyUpdatedPayloadSchema } = await import('./tenancy');
+    expect(TENANCY_PROPERTY_UPDATED_V1).toBe('tenancy.property.updated.v1');
+    expect(PropertyUpdatedPayloadSchema.safeParse({ version: 3, status: 'active' }).success).toBe(true);
+    expect(PropertyUpdatedPayloadSchema.safeParse({ version: 3, status: 'active', later: 'x' }).success).toBe(true);
+    expect(PropertyUpdatedPayloadSchema.safeParse({ version: 'three', status: 'active' }).success).toBe(false);
+  });
+});

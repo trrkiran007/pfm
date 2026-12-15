@@ -192,3 +192,49 @@ describe('COM-09 quiet hours on the communication settings (I7 slice 8, flag com
     ).toBeDefined();
   });
 });
+
+// ---- I7 slice 8 fix pass (R56.3): the contract-tester proposals ----
+
+describe('CT COM-09 the transport bounds of quietHours (the documented maxLength 5)', () => {
+  it('COM-09: a start or end longer than HH:MM (5 characters) is refused by the transport schema on its path', () => {
+    for (const [field, value] of [
+      ['start', '22:00:00'],
+      ['end', '07:00:00'],
+      ['start', '22:000'],
+    ] as const) {
+      const r = UpdateCommunicationSettingsBody.safeParse({
+        version: 0,
+        enabledChannels: ['in_app'],
+        quietHours: { enabled: true, start: '22:00', end: '07:00', [field]: value },
+      });
+      expect(r.success, `${field}=${value}`).toBe(false);
+      if (!r.success) expect(r.error.issues.map((i) => i.path.join('.'))).toEqual([`quietHours.${field}`]);
+    }
+    expect(
+      CommunicationSettingsSchema.safeParse({
+        propertyId: '01950000-0000-7000-8000-000000000001',
+        enabledChannels: ['in_app'],
+        planChannels: ['in_app'],
+        version: 1,
+        updatedAt: null,
+        quietHours: { enabled: true, start: '22:00:00', end: '07:00' },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('O1 (I7 slice 8 fix pass) the OpenAPI wording of quiet hours', () => {
+  it('COM-09 / O1: the shared QuietHours component describes the setting; each property keeps its own description', async () => {
+    const { generateOpenApiDocument } = await import('../openapi-registry');
+    const schemas = generateOpenApiDocument('0.0.0-test').components?.schemas as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(String(schemas.QuietHours?.description)).toMatch(/^COM-09: the property's quiet hours/);
+    expect(String(schemas.QuietHours?.description)).not.toMatch(/present only while|replaces the quiet hours/);
+    const prop = (name: string) =>
+      JSON.stringify((schemas[name]?.properties as Record<string, unknown> | undefined)?.quietHours);
+    expect(prop('CommunicationSettings')).toMatch(/present only while the flag com\.quiet_hours is on/);
+    expect(prop('UpdateCommunicationSettings')).toMatch(/replaces the quiet hours/);
+  });
+});
