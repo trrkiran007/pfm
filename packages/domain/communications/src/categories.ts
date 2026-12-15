@@ -42,10 +42,10 @@ export interface QuietHoursBypass {
   readonly templateKeys: readonly string[];
 }
 
-/** The stored platform rows (migrations 0143 and 0145); the parity test keeps the two equal. */
+/** The stored platform rows (migrations 0143 and 0145) in the order the reader returns them; the parity test keeps them equal. */
 export const DEFAULT_QUIET_HOURS_BYPASS: QuietHoursBypass = {
   notificationTypes: ['payment_received'],
-  templateKeys: ['identity.otp', 'identity.invitation'],
+  templateKeys: ['identity.invitation', 'identity.otp'],
 };
 
 /**

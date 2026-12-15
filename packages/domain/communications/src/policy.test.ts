@@ -202,7 +202,7 @@ describe('COM-09 / BR-COM-05 quiet hours and the stored bypass list (OQ-325)', (
   it('OQ-325 / R53: the bypass list is data: payment confirmations (payment_received), the OTP and the invitation; everything else is held', () => {
     expect(DEFAULT_QUIET_HOURS_BYPASS).toEqual({
       notificationTypes: ['payment_received'],
-      templateKeys: ['identity.otp', 'identity.invitation'],
+      templateKeys: ['identity.invitation', 'identity.otp'],
     });
     expect(bypassesQuietHours(DEFAULT_QUIET_HOURS_BYPASS, null, 'identity.invitation')).toBe(true);
     expect(bypassesQuietHours(DEFAULT_QUIET_HOURS_BYPASS, 'payment_received', 'receivables.receipt.issued')).toBe(true);
