@@ -1475,11 +1475,27 @@
           },
           "mfaRequiredForStaff": {
             "type": "boolean"
+          },
+          "invitationIssuesPerUserPerHour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "R68 (NFR-07): invitation links one staff user may issue in an hour (create or in-person share); default 20. Over it the issuing request is 429 RATE_LIMITED.",
+            "example": 20
+          },
+          "invitationIssuesPerTenantPerHour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "R68 (NFR-07): invitation links the whole tenant may issue in an hour (create or in-person share); default 100. Over it the issuing request is 429 RATE_LIMITED.",
+            "example": 100
           }
         },
         "required": [
           "invitationExpiryDays",
-          "mfaRequiredForStaff"
+          "mfaRequiredForStaff",
+          "invitationIssuesPerUserPerHour",
+          "invitationIssuesPerTenantPerHour"
         ]
       },
       "Tenant": {
@@ -1627,6 +1643,33 @@
           "version"
         ]
       },
+      "TenantSettingsPatch": {
+        "type": "object",
+        "properties": {
+          "invitationExpiryDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          },
+          "mfaRequiredForStaff": {
+            "type": "boolean"
+          },
+          "invitationIssuesPerUserPerHour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "R68 (NFR-07): invitation links one staff user may issue in an hour (create or in-person share); default 20. Over it the issuing request is 429 RATE_LIMITED.",
+            "example": 20
+          },
+          "invitationIssuesPerTenantPerHour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "R68 (NFR-07): invitation links the whole tenant may issue in an hour (create or in-person share); default 100. Over it the issuing request is 429 RATE_LIMITED.",
+            "example": 100
+          }
+        }
+      },
       "PatchTenant": {
         "type": "object",
         "properties": {
@@ -1728,7 +1771,7 @@
             "$ref": "#/components/schemas/BillingContact"
           },
           "settings": {
-            "$ref": "#/components/schemas/TenantSettings"
+            "$ref": "#/components/schemas/TenantSettingsPatch"
           }
         },
         "required": [
@@ -19636,6 +19679,16 @@
           },
           "426": {
             "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -59253,6 +59306,24 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }

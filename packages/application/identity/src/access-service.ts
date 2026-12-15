@@ -15,7 +15,9 @@ import {
   attachInvitedMobile,
   canDeactivate,
   canGrant,
+  decideInvitationIssuance,
   effectiveStatus,
+  invitationIssuanceWindowStart,
   INVITATION_INVALID,
   identifierKey,
   invitationMatches,
@@ -49,9 +51,17 @@ import {
 } from '@propsquare/shared-kernel';
 import type { AuthService, AuthTokens, DeviceInput } from './auth-service';
 import { IdentityEvents } from './events';
-import type { IdentityDeps, SecretHasher, StaffListItem } from './ports';
+import type { IdentityDeps, IdentityTx, SecretHasher, StaffListItem, TenantSettingsView } from './ports';
 
 type R<T> = Promise<Result<T, DomainError>>;
+
+/**
+ * R68 (I7 exit, S-M1; NFR-13): invitation links issued (kind created or shared; outcome issued, or refused with its scope). Ids and
+ * codes only: never an address, a token or a tenant name.
+ */
+export const INVITATION_ISSUANCE_METRIC = 'identity_invitation_issuance';
+/** R68 (NFR-13): an issuance was refused over the hourly limit; raised once per tenant per window (the first refusal). */
+export const INVITATION_ISSUANCE_LIMIT_ALERT = 'identity_invitation_issuance_limited';
 
 export interface InviteInput {
   readonly email?: string | null;
@@ -103,6 +113,45 @@ export class AccessService {
 
   private now() {
     return this.d.clock.now();
+  }
+
+  /**
+   * R68 (S-M1): admits one invitation issuance inside the issuing transaction, under the tenant's RLS and a per-tenant transaction
+   * lock (so parallel requests are counted one after another). Over a limit a `refused` row is kept (it never counts against the
+   * limit), the refusal is counted, the first refusal of the window alerts, and the answer is 429 RATE_LIMITED.
+   */
+  private async admitIssuance(
+    tx: IdentityTx,
+    tenantId: string,
+    userId: string,
+    kind: 'created' | 'shared',
+    settings: TenantSettingsView,
+    now: Date,
+  ): Promise<DomainError | null> {
+    await tx.issuances.lockTenant();
+    const used = await tx.issuances.countSince(userId, invitationIssuanceWindowStart(now));
+    const refusal = decideInvitationIssuance(used, {
+      perUser: settings.invitationIssuesPerUserPerHour,
+      perTenant: settings.invitationIssuesPerTenantPerHour,
+    });
+    if (!refusal) return null;
+    await tx.issuances.record({
+      id: this.d.ids.next(),
+      invitationId: null,
+      issuedBy: userId,
+      kind: 'refused',
+      at: now,
+    });
+    this.d.monitor?.count(INVITATION_ISSUANCE_METRIC, { kind, outcome: 'refused', scope: refusal.scope });
+    if (used.refused === 0)
+      this.d.monitor?.alert(INVITATION_ISSUANCE_LIMIT_ALERT, {
+        tenantId,
+        scope: refusal.scope,
+        limit: String(refusal.limit),
+      });
+    return domainError(AppErrorCodes.RATE_LIMITED, 'Too many invitations issued; try again later', [
+      { window: '1h', limit: refusal.limit, scope: refusal.scope },
+    ]);
   }
 
   /** IAM-03 / IAM-04: invite by email or mobile with a role and property list. */
@@ -212,6 +261,9 @@ export class AccessService {
             );
           }
         }
+        // R68: the refusal commits its refused row (the transaction is not aborted), and nothing else is written.
+        const refused = await this.admitIssuance(tx, tenantId, invitedBy, 'created', settings, now);
+        if (refused) return err(refused);
         const inv = newInvitation(
           this.d.ids.next(),
           tenantId,
@@ -223,6 +275,13 @@ export class AccessService {
           settings.invitationExpiryDays,
         );
         await tx.invitations.insert(inv, this.d.hasher.sha256(token));
+        await tx.issuances.record({
+          id: this.d.ids.next(),
+          invitationId: inv.id,
+          issuedBy: invitedBy,
+          kind: 'created',
+          at: now,
+        });
         await tx.audit.record({
           ...by,
           action: 'identity.invitation.created',
@@ -250,6 +309,7 @@ export class AccessService {
       }),
     );
     if (!created.ok) return created;
+    this.d.monitor?.count(INVITATION_ISSUANCE_METRIC, { kind: 'created', outcome: 'issued' });
     const delivery = await this.d.invitationSender.send({
       to: target,
       token,
@@ -295,6 +355,8 @@ export class AccessService {
         ]),
       );
     const now = this.now();
+    const settings = await this.d.tenancy.tenantSettings(tid.value);
+    if (!settings) return notFoundLogged(this.d.denials, actor, 'staff:update', at, meta);
     const token = this.d.random.token(32);
     const result = await abortable(() =>
       this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
@@ -312,11 +374,21 @@ export class AccessService {
               'Only a pending invitation awaiting an in-person share can be shared',
             ),
           );
+        // R68: a fresh link is an issuance; over the limit nothing is replaced (the link already handed over keeps working).
+        const refused = await this.admitIssuance(tx, tid.value, actor.userId, 'shared', settings, now);
+        if (refused) return err(refused);
         const next = { ...inv, version: inv.version + 1 };
         if (!(await tx.invitations.update(next, inv.version)))
           return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
         if (!(await tx.invitations.replaceToken(inv.id, this.d.hasher.sha256(token), now)))
           return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        await tx.issuances.record({
+          id: this.d.ids.next(),
+          invitationId: inv.id,
+          issuedBy: actor.userId,
+          kind: 'shared',
+          at: now,
+        });
         await tx.audit.record({
           ...auditBy(actor, meta),
           action: 'identity.invitation.shared',
@@ -337,6 +409,7 @@ export class AccessService {
     );
     if (!result.ok && result.error.code === 'NOT_FOUND')
       return notFoundLogged(this.d.denials, actor, 'staff:update', at, meta);
+    if (result.ok) this.d.monitor?.count(INVITATION_ISSUANCE_METRIC, { kind: 'shared', outcome: 'issued' });
     return result;
   }
 

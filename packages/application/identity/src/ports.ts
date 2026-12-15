@@ -147,6 +147,8 @@ export interface IdentityTx {
   readonly devices: DeviceRepository;
   readonly assignments: RoleAssignmentRepository;
   readonly invitations: InvitationRepository;
+  /** R68: invitation issuances counted against the hourly limits. */
+  readonly issuances: InvitationIssuanceRepository;
   /** Inbox of identity's consumers (ADR-0006): one row per (consumer, event). */
   readonly inbox: IdentityInboxRepository;
   readonly audit: AuditRecorder;
@@ -266,9 +268,36 @@ export interface SecretMessageSender {
 
 // ---- Port to the tenancy context (bound to its public.ts in the composition root) ----
 
+/** The tenant settings identity reads through Tenancy's published query (each with its stored value or its default). */
+export interface TenantSettingsView {
+  readonly invitationExpiryDays: number;
+  readonly mfaRequiredForStaff: boolean;
+  /** R68 (S-M1): invitation links one staff user may issue in an hour (default 20). */
+  readonly invitationIssuesPerUserPerHour: number;
+  /** R68 (S-M1): invitation links the tenant may issue in an hour (default 100). */
+  readonly invitationIssuesPerTenantPerHour: number;
+}
+
+/**
+ * R68 (I7 exit, S-M1): the record of invitation issuances, counted against the hourly limits under the tenant's RLS. Append-only.
+ */
+export interface InvitationIssuanceRepository {
+  /** A transaction-scoped lock on the tenant's issuances: parallel issuing requests are admitted one after another. */
+  lockTenant(): Promise<void>;
+  /** Issuances (created or shared) since `since` by this user and in the tenant, and refusals in the tenant since then. */
+  countSince(userId: string, since: Date): Promise<{ byUser: number; byTenant: number; refused: number }>;
+  record(row: {
+    readonly id: string;
+    readonly invitationId: string | null;
+    readonly issuedBy: string | null;
+    readonly kind: 'created' | 'shared' | 'refused';
+    readonly at: Date;
+  }): Promise<void>;
+}
+
 export interface TenancyLookup {
   staffUserLimit(tenantId: string): Promise<number | null>;
-  tenantSettings(tenantId: string): Promise<{ invitationExpiryDays: number; mfaRequiredForStaff: boolean } | null>;
+  tenantSettings(tenantId: string): Promise<TenantSettingsView | null>;
   tenantName(tenantId: string): Promise<string | null>;
   /** Existing property ids of the tenant (filters requested ids). */
   existingPropertyIds(tenantId: string, ids: readonly string[]): Promise<string[]>;
@@ -303,6 +332,11 @@ export interface IdentityDeps {
    * executor of 8 concurrent sends and 500 waiting, its errors counted on `monitor` when bound.
    */
   readonly background?: { submit(task: () => Promise<void>): void };
+  /** R68 (NFR-13): the issuance metric and the limit alert (ids and codes only). Absent: neither is emitted. */
+  readonly monitor?: {
+    count(metric: string, attrs: Readonly<Record<string, string>>): void;
+    alert(name: string, attrs: Readonly<Record<string, string>>): void;
+  };
 }
 
 export interface ConsumerLinker {

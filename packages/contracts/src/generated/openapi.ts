@@ -5507,6 +5507,16 @@ export interface components {
     TenantSettings: {
       invitationExpiryDays: number;
       mfaRequiredForStaff: boolean;
+      /**
+       * @description R68 (NFR-07): invitation links one staff user may issue in an hour (create or in-person share); default 20. Over it the issuing request is 429 RATE_LIMITED.
+       * @example 20
+       */
+      invitationIssuesPerUserPerHour: number;
+      /**
+       * @description R68 (NFR-07): invitation links the whole tenant may issue in an hour (create or in-person share); default 100. Over it the issuing request is 429 RATE_LIMITED.
+       * @example 100
+       */
+      invitationIssuesPerTenantPerHour: number;
     };
     Tenant: {
       /**
@@ -5544,6 +5554,20 @@ export interface components {
       /** @description Current version of the record (optimistic locking). */
       version: number;
     };
+    TenantSettingsPatch: {
+      invitationExpiryDays?: number;
+      mfaRequiredForStaff?: boolean;
+      /**
+       * @description R68 (NFR-07): invitation links one staff user may issue in an hour (create or in-person share); default 20. Over it the issuing request is 429 RATE_LIMITED.
+       * @example 20
+       */
+      invitationIssuesPerUserPerHour?: number;
+      /**
+       * @description R68 (NFR-07): invitation links the whole tenant may issue in an hour (create or in-person share); default 100. Over it the issuing request is 429 RATE_LIMITED.
+       * @example 100
+       */
+      invitationIssuesPerTenantPerHour?: number;
+    };
     PatchTenant: {
       /** @description Current version of the record (optimistic locking). */
       version: number;
@@ -5567,7 +5591,7 @@ export interface components {
       } | null;
       taxNumber?: string | null;
       billingContact?: components['schemas']['BillingContact'];
-      settings?: components['schemas']['TenantSettings'];
+      settings?: components['schemas']['TenantSettingsPatch'];
     };
     /** @description API-07: POST the file as multipart form-data to `url` with `fields`, then PATCH /tenant with `logoKey`. */
     SignedUpload: {
@@ -12864,6 +12888,15 @@ export interface operations {
       };
       /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
       426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
         headers: {
           [name: string]: unknown;
         };
@@ -42653,6 +42686,25 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

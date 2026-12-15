@@ -13,7 +13,12 @@ export const TEST_PEPPER = 'worker-test-pepper-0123456789';
 export function fakeTenancy(): TenancyLookup {
   return {
     staffUserLimit: async () => null,
-    tenantSettings: async () => ({ invitationExpiryDays: 7, mfaRequiredForStaff: false }),
+    tenantSettings: async () => ({
+      invitationExpiryDays: 7,
+      mfaRequiredForStaff: false,
+      invitationIssuesPerUserPerHour: 20,
+      invitationIssuesPerTenantPerHour: 100,
+    }),
     tenantName: async () => 'Demo Estates',
     existingPropertyIds: async (_tenantId, ids) => [...ids],
     properties: async () => [],

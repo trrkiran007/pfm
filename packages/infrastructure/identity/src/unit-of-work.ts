@@ -7,6 +7,7 @@ import { sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   DrizzleDeviceRepository,
+  DrizzleInvitationIssuanceRepository,
   DrizzleInvitationRepository,
   DrizzleOtpRepository,
   DrizzlePlatformAdminRepository,
@@ -56,6 +57,7 @@ export class PgIdentityUnitOfWork implements IdentityUnitOfWork {
         devices: new DrizzleDeviceRepository(db),
         assignments: new DrizzleRoleAssignmentRepository(db),
         invitations: new DrizzleInvitationRepository(db),
+        issuances: new DrizzleInvitationIssuanceRepository(db),
         inbox: new IdentityInbox(db),
         audit: new PgAuditRecorder(client, this.d),
         outbox: new IdentityOutbox(client, this.d),

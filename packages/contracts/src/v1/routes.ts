@@ -637,7 +637,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     body: R.InviteBody,
     response: A.InvitationResponse,
     status: 201,
-    errors: [400, 403, 404, 422],
+    // R68 (I7 exit, S-M1): an issuance over the tenant's hourly limits (per staff user, per tenant) is 429 RATE_LIMITED.
+    errors: [400, 403, 404, 422, 429],
   },
   {
     method: 'post',
@@ -3969,6 +3970,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
       403: ['FORBIDDEN'],
       404: ['NOT_FOUND'],
       409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+      // R68 (I7 exit, S-M1): a fresh link counts against the hourly issuance limits like a new invitation.
+      429: ['RATE_LIMITED'],
     },
     examples: {
       request: { version: 1 },
@@ -3980,7 +3983,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
         delivery: 'shared_in_person',
       },
     },
-    errors: [400, 403, 404, 409],
+    errors: [400, 403, 404, 409, 429],
   },
   // I7 slice 6 (COM-03): the dues reminder schedule, appended after the earlier routes (R12).
   {

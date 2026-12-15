@@ -3,6 +3,7 @@ import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
   Device,
   DeviceRepository,
+  InvitationIssuanceRepository,
   InvitationRepository,
   OtpRepository,
   PlatformAdminRepository,
@@ -555,4 +556,50 @@ export class DrizzleInvitationRepository implements InvitationRepository {
 /** API-08: the id lists page on one uuid. */
 function decodeIdCursor(c: string | undefined): string | null {
   return c ? (checkedCursor([Buffer.from(c, 'base64url').toString('utf8')], ['uuid'])?.[0] ?? null) : null;
+}
+
+/**
+ * R68 (I7 exit, S-M1; migration 0147): invitation issuances under the tenant's RLS. The lock serialises the issuing transactions of
+ * one tenant so the count each admits is exact; the explicit tenant predicate restates what RLS already enforces.
+ */
+export class DrizzleInvitationIssuanceRepository implements InvitationIssuanceRepository {
+  constructor(private readonly db: Db) {}
+
+  async lockTenant() {
+    await this.db.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended('invitation-issuance:' || platform.current_tenant_id()::text, 0))`,
+    );
+  }
+
+  async countSince(userId: string, since: Date) {
+    const t = s.invitationIssuance;
+    const [r] = await this.db
+      .select({
+        byUser: sql<number>`count(*) FILTER (WHERE ${t.kind} <> 'refused' AND ${t.issuedBy} = ${userId})::int`,
+        byTenant: sql<number>`count(*) FILTER (WHERE ${t.kind} <> 'refused')::int`,
+        refused: sql<number>`count(*) FILTER (WHERE ${t.kind} = 'refused')::int`,
+      })
+      .from(t)
+      .where(and(sql`${t.tenantId} = platform.current_tenant_id()`, gte(t.issuedAt, since)));
+    return { byUser: r?.byUser ?? 0, byTenant: r?.byTenant ?? 0, refused: r?.refused ?? 0 };
+  }
+
+  async record(row: {
+    readonly id: string;
+    readonly invitationId: string | null;
+    readonly issuedBy: string | null;
+    readonly kind: 'created' | 'shared' | 'refused';
+    readonly at: Date;
+  }) {
+    await this.db.insert(s.invitationIssuance).values({
+      id: row.id,
+      tenantId: sql`platform.current_tenant_id()` as unknown as string,
+      invitationId: row.invitationId,
+      issuedBy: row.issuedBy,
+      kind: row.kind,
+      issuedAt: row.at,
+      createdBy: row.issuedBy,
+      updatedBy: row.issuedBy,
+    });
+  }
 }

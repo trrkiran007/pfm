@@ -20,6 +20,7 @@ import {
   type PropertyTemplate,
   type Tenant,
   type TemplateCode,
+  tenantSettingsWithDefaults,
 } from '@propsquare/domain-tenancy';
 import type { IdGenerator } from '@propsquare/shared-kernel';
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
@@ -51,7 +52,8 @@ function toTenant(r: typeof s.tenant.$inferSelect): Tenant {
     supportPhone: r.supportPhone,
     legalAddress: r.legalAddress,
     taxNumber: r.taxNumber,
-    settings: r.settings,
+    // R68: a setting added after the tenant was stored reads as its default.
+    settings: tenantSettingsWithDefaults(r.settings),
     version: r.version,
   };
 }

@@ -170,9 +170,27 @@ export const SetFlagBody = z
 
 // ---------------- Tenant (ORG-02, ORG-06) ----------------
 
-export const TenantSettingsSchema = z
-  .object({ invitationExpiryDays: z.number().int().min(1).max(90), mfaRequiredForStaff: z.boolean() })
-  .openapi('TenantSettings');
+const TenantSettingsFields = z.object({
+  invitationExpiryDays: z.number().int().min(1).max(90),
+  mfaRequiredForStaff: z.boolean(),
+  // R68 (I7 exit, S-M1): the hourly limits on invitation issuance (a new invitation or an in-person share).
+  invitationIssuesPerUserPerHour: z.number().int().min(1).max(1000).openapi({
+    description:
+      'R68 (NFR-07): invitation links one staff user may issue in an hour (create or in-person share); default 20. Over it the issuing request is 429 RATE_LIMITED.',
+    example: 20,
+  }),
+  invitationIssuesPerTenantPerHour: z.number().int().min(1).max(10000).openapi({
+    description:
+      'R68 (NFR-07): invitation links the whole tenant may issue in an hour (create or in-person share); default 100. Over it the issuing request is 429 RATE_LIMITED.',
+    example: 100,
+  }),
+});
+export const TenantSettingsSchema = TenantSettingsFields.openapi('TenantSettings');
+/**
+ * R68: the settings a PATCH may change, each optional. Before R68 the PATCH body pointed at TenantSettings itself, so the document
+ * showed every setting as required in a PATCH (the server always took a partial); this named partial documents what it accepts.
+ */
+export const TenantSettingsPatchSchema = TenantSettingsFields.partial().openapi('TenantSettingsPatch');
 
 export const TenantResponse = z
   .object({
@@ -210,7 +228,7 @@ export const PatchTenantBody = z
     legalAddress: OptionalAddress.nullish(),
     taxNumber: z.string().max(15).nullish(),
     billingContact: BillingContactSchema.optional(),
-    settings: TenantSettingsSchema.partial().optional(),
+    settings: TenantSettingsPatchSchema.optional(),
   })
   .openapi('PatchTenant');
 

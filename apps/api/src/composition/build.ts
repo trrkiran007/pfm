@@ -428,6 +428,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     invitationSender,
     tenancy: tenancyLookup,
     consumerLinker: { linkInvitedMember: (i) => residency.linkInvitedMember(i) },
+    // R68 (NFR-13): the invitation issuance metric and limit alert go to the same ops sink as the secret-message counter.
+    monitor: secretMonitor,
   };
   const auth = new AuthService(identityDeps);
   const access = new AccessService(identityDeps, auth);

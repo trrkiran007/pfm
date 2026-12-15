@@ -82,6 +82,22 @@ export const invitationToken = identity.table('invitation_token', {
   tenantId: uuid('tenant_id').notNull(),
 });
 
+/** R68 (migration 0147): one row per invitation issuance (created, shared) or refusal, counted against the hourly limits. */
+export const invitationIssuance = identity.table('invitation_issuance', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  invitationId: uuid('invitation_id'),
+  issuedBy: uuid('issued_by'),
+  kind: text('kind').notNull(),
+  issuedAt: ts('issued_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull().default(1),
+});
+
 export const roleAssignment = identity.table('role_assignment', {
   id: uuid('id').primaryKey(),
   tenantId: uuid('tenant_id').notNull(),
