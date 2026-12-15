@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildDispatcher, communicationsWorkerPorts, type WorkerDeps } from '../src/composition/build';
 import { ANNOUNCEMENT_JOB, communicationsScheduledJobs, DELIVERY_SWEEP_JOB } from '../src/communications/jobs';
+import { timedDispatchJobOf } from '../src/communications/delivery-handlers';
 import { seedProductionProperty, seedTenantRow } from './support/composition';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import { workerDeps } from './support/deps';
@@ -37,6 +38,8 @@ const REQUESTED = 'receivables.notification.requested.v1';
 const MORNING = new Date('2027-02-01T01:30:00.000Z');
 /** The unit a receipt notice names (its code is the faked display read). */
 const UNIT = ids.next();
+/** R57: the property zone Tenancy's facts answer (Asia/Kolkata unless a test moves the property). */
+let zone = 'Asia/Kolkata';
 
 beforeAll(async () => {
   db = await startWorkerDb();
@@ -59,7 +62,7 @@ function harness() {
             id,
             name: 'Synthetic Meadows',
             status: 'active',
-            timezone: 'Asia/Kolkata',
+            timezone: zone,
             notificationTypes: ALL_TYPES,
           })),
       },
@@ -115,6 +118,22 @@ function harness() {
   const sweep = (tenantId: string) => job(DELIVERY_SWEEP_JOB).run({ tenantId, now, slot: now });
   const tickAnnouncements = (tenantId: string) => job(ANNOUNCEMENT_JOB).run({ tenantId, now, slot: now });
   const seen = new Set<string>();
+  /**
+   * R54: the delayed jobs of the queue, keyed by job id as BullMQ keys them (a job id already queued or completed adds nothing):
+   * a held message.queued.v1 or a message.rescheduled.v1 waits until its notBefore; `fireDue` runs those that are due.
+   */
+  const timed = new Map<string, { due: number; e: EventEnvelope }>();
+  const firedJobs = new Set<string>();
+  let timedRuns = 0;
+  const fireDue = async () => {
+    for (const [jobId, j] of [...timed].sort((x, y) => x[1].due - y[1].due)) {
+      if (j.due > now.getTime()) continue;
+      timed.delete(jobId);
+      firedJobs.add(jobId);
+      timedRuns += 1;
+      await dispatcher.deliver(j.e, 1, async () => undefined);
+    }
+  };
   /** Delivers every unseen event of the tenant (communications and receivables outboxes), as the relay and worker do. */
   const pump = async (tenantId: string, types: readonly string[]) => {
     for (let round = 0; round < 10; round += 1) {
@@ -148,12 +167,33 @@ function harness() {
           payload: r.payload,
           traceparent: null,
         };
+        const job = timedDispatchJobOf(e, now.getTime());
+        if (job) {
+          if (!timed.has(job.jobId) && !firedJobs.has(job.jobId))
+            timed.set(job.jobId, { due: now.getTime() + job.delayMs, e });
+          if (job.delayMs > 0) continue;
+          await fireDue();
+          continue;
+        }
         await dispatcher.deliver(e, 1, async () => undefined);
       }
     }
     throw new Error('the outbox did not drain');
   };
-  return { deps, ports, email, sweep, tickAnnouncements, pump };
+  /** One event delivered as the worker does (a Tenancy event, outside the outboxes pumped here). */
+  const deliver = (e: EventEnvelope) => dispatcher.deliver(e, 1, async () => undefined);
+  return {
+    deps,
+    ports,
+    email,
+    sweep,
+    tickAnnouncements,
+    pump,
+    fireDue,
+    deliver,
+    timed,
+    timedRuns: () => timedRuns,
+  };
 }
 
 /** The flag com.quiet_hours for a tenant (a tenant row over the platform default, off). */
@@ -445,5 +485,193 @@ describe('@isolation NFR-08 quiet hours are per tenant through the worker', () =
       held_for: 'quiet_hours',
     });
     expect(h.email.sent).toHaveLength(1);
+  });
+});
+
+// ---- I7 slice 8 fix pass (R56.3): the contract-tester proposals ----
+
+describe('CT COM-09 / BR-COM-05 the announcement fan-out itself holds (not only the send-time re-check)', () => {
+  it('COM-09 / BR-COM-05: right after the fan-out at 23:00 IST, before any dispatch job runs, each email row is held and its decision says held', async () => {
+    const h = harness();
+    const w = await seedWorld({ flag: true, reminderAt: 600 });
+    now = new Date('2027-01-31T17:30:00.000Z'); // 23:00 IST
+    const a = ids.next();
+    await db.superPool.query(
+      `INSERT INTO communications.announcement (id, tenant_id, property_id, title, body, audience, channels, status,
+         scheduled_at, updated_at)
+       VALUES ($1, $2, $3, 'Lift maintenance', 'Synthetic notice body.', '{"kind":"property"}',
+         ARRAY['in_app', 'email'], 'scheduled', $4, $4)`,
+      [a, w.tenantId, w.propertyId, new Date(now.getTime() - 60_000)],
+    );
+    await h.tickAnnouncements(w.tenantId);
+    await h.pump(w.tenantId, [SEND]); // the fan-out only: no communications.message.queued.v1 job is run
+    const rows = (await messagesOf(w.tenantId, ANNOUNCEMENT)).filter((m) => m.status === 'queued');
+    expect(rows.length).toBeGreaterThanOrEqual(2);
+    for (const m of rows) expect([m.not_before, m.held_for]).toEqual([MORNING, 'quiet_hours']);
+    const { rows: decisions } = await db.superPool.query<{
+      d: { channel: string; outcome: string; heldUntil: string | null };
+    }>(
+      `SELECT jsonb_array_elements(n.decisions) AS d FROM communications.notification n
+        WHERE n.tenant_id = $1 AND n.template_key = $2 AND n.source_event_id LIKE $3`,
+      [w.tenantId, ANNOUNCEMENT, `%${a}%`],
+    );
+    const email = decisions.map((r) => r.d).filter((d) => d.channel === 'email');
+    expect(email.length).toBe(rows.length);
+    for (const d of email) expect([d.outcome, d.heldUntil]).toEqual(['held', MORNING.toISOString()]);
+    expect(h.email.sent).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 8 fix pass (R54, R57; ADR-0018 Amendment G1): the timed release and the property zone through the worker.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+const RESCHEDULED = 'communications.message.rescheduled.v1';
+const INVOICE_NOTICE = 'receivables.invoice.issued';
+
+/** `n` invoice notices to `n` members, as Receivables writes them into its own outbox. */
+async function writeInvoiceNotices(w: { tenantId: string; propertyId: string }, n: number): Promise<void> {
+  for (let i = 0; i < n; i += 1) {
+    const memberId = ids.next();
+    const id = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.outbox_event (id, tenant_id, property_id, type, aggregate_id, payload, occurred_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, now())`,
+      [
+        id,
+        w.tenantId,
+        w.propertyId,
+        REQUESTED,
+        memberId,
+        JSON.stringify({
+          templateKey: INVOICE_NOTICE,
+          idempotencyKey: id,
+          recipient: { kind: 'member', memberId },
+          channel: null,
+          unitId: UNIT,
+          data: { invoiceId: ids.next(), dueDate: '2027-01-31', totalMinor: '1250000' },
+        }),
+      ],
+    );
+  }
+}
+
+describe('R54 / M1 the timed release: each hold has its own dispatch at the window end', () => {
+  it('R54: 130 notices held at 23:30 IST (more than SWEEP_BATCH) all go out at 07:00 IST through their own timed jobs, with no sweep', async () => {
+    zone = 'Asia/Kolkata';
+    const h = harness();
+    const w = await seedWorld({ flag: true, reminderAt: 600 });
+    now = new Date('2027-01-31T18:00:00.000Z'); // 23:30 IST
+    await writeInvoiceNotices(w, 130);
+    await h.pump(w.tenantId, [REQUESTED, QUEUED]);
+    const held = await messagesOf(w.tenantId, INVOICE_NOTICE);
+    expect(held).toHaveLength(130);
+    expect(held.every((m) => m.status === 'queued' && m.held_for === 'quiet_hours')).toBe(true);
+    expect(h.timed.size).toBe(130);
+    expect([...h.timed.keys()].every((k) => /^[0-9a-f-]{36}@\d+$/.test(k))).toBe(true);
+    now = new Date(MORNING.getTime() - 1);
+    await h.fireDue();
+    expect(h.email.sent).toHaveLength(0);
+    now = MORNING;
+    await h.fireDue();
+    expect(h.timedRuns()).toBe(130);
+    expect(h.email.sent).toHaveLength(130);
+    expect((await messagesOf(w.tenantId, INVOICE_NOTICE)).every((m) => m.status === 'sent' && m.attempts === 1)).toBe(
+      true,
+    );
+  });
+
+  it('R54: a duplicate delayed job (the same job run twice, or a re-relayed event) sends the message once', async () => {
+    zone = 'Asia/Kolkata';
+    const h = harness();
+    const w = await seedWorld({ flag: true, reminderAt: 600 });
+    now = new Date('2027-01-31T18:00:00.000Z');
+    await writeInvoiceNotices(w, 1);
+    await h.pump(w.tenantId, [REQUESTED, QUEUED]);
+    const [job] = [...h.timed.values()];
+    now = MORNING;
+    await h.fireDue();
+    await h.deliver(job!.e);
+    await h.deliver(job!.e);
+    expect(h.email.sent).toHaveLength(1);
+  });
+
+  it('R54 / OQ-451: a retry re-held inside the window is rescheduled (message.rescheduled.v1) and sent by its timed job at 07:00 IST', async () => {
+    zone = 'Asia/Kolkata';
+    const h = harness();
+    const w = await seedWorld({ flag: true, reminderAt: 21 * 60 + 55 });
+    now = new Date('2027-01-10T04:30:00.000Z');
+    await postDue(w);
+    now = new Date('2027-01-31T16:29:45.000Z'); // 21:59:45 IST: the first attempt fails transiently
+    h.email.failNext('transient');
+    await h.ports.reminders.runTenant(w.tenantId);
+    await h.pump(w.tenantId, [DUE, QUEUED]);
+    now = new Date('2027-01-31T16:35:00.000Z'); // 22:05 IST: the sweep claims the retry and dispatch holds it again
+    await h.sweep(w.tenantId);
+    await h.pump(w.tenantId, [RESCHEDULED]);
+    expect(h.timed.size).toBe(1);
+    now = MORNING;
+    await h.fireDue();
+    expect((await messagesOf(w.tenantId, REMINDER))[0]).toMatchObject({ status: 'sent', attempts: 2, held_for: null });
+    expect(h.email.sent).toHaveLength(1);
+  });
+});
+
+describe('R57 / COM-09 the holds follow the property timezone through the worker (tenancy.property.updated.v1)', () => {
+  const propertyUpdated = (w: { tenantId: string; propertyId: string }): EventEnvelope => ({
+    id: ids.next(),
+    type: 'tenancy.property.updated.v1',
+    occurredAt: now.toISOString(),
+    tenantId: w.tenantId,
+    propertyId: w.propertyId,
+    aggregateId: w.propertyId,
+    payload: { version: 2, status: 'active' },
+    traceparent: null,
+  });
+
+  it('R57: moved east (Asia/Tokyo) at 23:30 IST, the hold comes forward to 07:00 JST and its new timed job sends it then', async () => {
+    zone = 'Asia/Kolkata';
+    const h = harness();
+    const w = await seedWorld({ flag: true, reminderAt: 600 });
+    now = new Date('2027-01-31T18:00:00.000Z'); // 23:30 IST = 03:00 JST
+    await writeInvoiceNotices(w, 1);
+    await h.pump(w.tenantId, [REQUESTED, QUEUED]);
+    zone = 'Asia/Tokyo';
+    await h.deliver(propertyUpdated(w));
+    const jst = new Date('2027-01-31T22:00:00.000Z'); // 07:00 JST on 1 February
+    expect((await messagesOf(w.tenantId, INVOICE_NOTICE))[0]).toMatchObject({
+      not_before: jst,
+      held_for: 'quiet_hours',
+    });
+    await h.pump(w.tenantId, [RESCHEDULED]);
+    now = jst;
+    await h.fireDue();
+    expect(h.email.sent).toHaveLength(1);
+    zone = 'Asia/Kolkata';
+  });
+
+  it('R57: moved west (Asia/Dubai) at 23:30 IST, the hold goes back to 07:00 GST and nothing is sent at 07:00 IST', async () => {
+    zone = 'Asia/Kolkata';
+    const h = harness();
+    const w = await seedWorld({ flag: true, reminderAt: 600 });
+    now = new Date('2027-01-31T18:00:00.000Z'); // 23:30 IST = 22:00 GST
+    await writeInvoiceNotices(w, 1);
+    await h.pump(w.tenantId, [REQUESTED, QUEUED]);
+    zone = 'Asia/Dubai';
+    await h.deliver(propertyUpdated(w));
+    const gst = new Date('2027-02-01T03:00:00.000Z'); // 07:00 GST
+    expect((await messagesOf(w.tenantId, INVOICE_NOTICE))[0]).toMatchObject({
+      not_before: gst,
+      held_for: 'quiet_hours',
+    });
+    await h.pump(w.tenantId, [RESCHEDULED]);
+    now = MORNING; // 07:00 IST: the old job runs and finds the message not yet due
+    await h.fireDue();
+    await h.sweep(w.tenantId);
+    expect(h.email.sent).toHaveLength(0);
+    now = gst;
+    await h.fireDue();
+    expect(h.email.sent).toHaveLength(1);
+    zone = 'Asia/Kolkata';
   });
 });

@@ -69,6 +69,30 @@ describe('ADR-0006 BullMQ publisher (jobId = event id)', () => {
   });
 });
 
+describe('R54 (I7 slice 8 fix pass) the publisher delays the jobs a timed-job rule names', () => {
+  it('R54: a timed job gets its own id and delay; two events naming one job id make one job; other events keep jobId = event id', async () => {
+    const timedJobOf = (e: EventEnvelope) =>
+      (e.payload as { n: number }).n >= 100
+        ? { jobId: `held-${String(e.aggregateId)}@1800000000000`, delayMs: 60_000 }
+        : null;
+    const timed = new BullMqEventPublisher(redisConnectionFromUrl(url), 'fixture-timed', { timedJobOf });
+    try {
+      const a = { ...envelope(101), aggregateId: uuidN(7) };
+      const b = { ...envelope(102), aggregateId: uuidN(7) };
+      await timed.publish([a, b, envelope(5)]);
+      const jobId = `held-${uuidN(7)}@1800000000000`;
+      const job = await timed.queue.getJob(jobId);
+      expect([job?.id, await job?.getState(), job?.opts.delay, job?.data]).toEqual([jobId, 'delayed', 60_000, a]);
+      expect((await timed.queue.getJobs(['delayed'])).map((j) => j.id)).toEqual([jobId]);
+      expect((await timed.queue.getJobs(['waiting'])).map((j) => j.id)).toEqual([uuidN(5)]);
+      await timed.publish([a]);
+      expect(await timed.queue.getJobCounts('delayed')).toMatchObject({ delayed: 1 });
+    } finally {
+      await timed.close();
+    }
+  });
+});
+
 describe('ADR-0006 redis connection helpers', () => {
   it('ADR-0006: redisConnectionFromUrl parses host, port, auth, db and tls', () => {
     expect(redisConnectionFromUrl('redis://:p%40ss@cache.local:6380/2')).toMatchObject({

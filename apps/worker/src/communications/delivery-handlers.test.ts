@@ -1,7 +1,7 @@
 import type { DispatchOutcome, IntakeOutcome, NoticeRequestInput } from '@propsquare/application-communications';
 import type { EventEnvelope } from '@propsquare/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { deliveryHandlers } from './delivery-handlers';
+import { deliveryHandlers, timedDispatchJobOf } from './delivery-handlers';
 
 /**
  * I7 slice 3 (COM-01, BR-COM-02, BR-COM-04, BR-COM-06, OQ-128, OQ-341, ADR-0018): the worker's intake and dispatch consumers. Each
@@ -300,5 +300,85 @@ describe('R47 the auto-cancelled announcement consumer', () => {
     await expect(handler!.handle(envelope(AUTO, { ...payload, title: 'x' }))).rejects.toThrow(/malformed/);
     await expect(handler!.handle(envelope(AUTO, payload, null))).rejects.toThrow(/property/);
     expect(announcementNotices.announcementAutoCancelled).not.toHaveBeenCalled();
+  });
+});
+
+describe('R54 / R57 (I7 slice 8 fix pass) the timed dispatch of held messages and the property zone consumer', () => {
+  const NOT_BEFORE = '2026-12-15T01:30:00.000Z';
+  const AT = Date.parse(NOT_BEFORE);
+
+  function quietServices() {
+    const intake = { handle: vi.fn(async (_i: NoticeRequestInput) => OUT), planLimitReached: vi.fn(async () => OUT) };
+    const dispatch = { dispatch: vi.fn(async (): Promise<DispatchOutcome> => ({ status: 'skipped' })) };
+    const zones = { propertyChanged: vi.fn(async () => ({ moved: 1 })) };
+    const handlers = deliveryHandlers({ intake, dispatch, timedDispatch: dispatch, zones });
+    const byType = (type: string) => {
+      const h = handlers.find((x) => x.eventType === type);
+      if (!h) throw new Error(`no handler for ${type}`);
+      return h;
+    };
+    return { dispatch, zones, handlers, byType };
+  }
+
+  it('R54 / R57: the timed dispatch and the zone consumer are appended after every earlier consumer (R1)', () => {
+    expect(quietServices().handlers.map((h) => [h.consumer, h.eventType])).toEqual([
+      ['communications.intake', 'bookings.notification.requested.v1'],
+      ['communications.intake', 'receivables.notification.requested.v1'],
+      ['communications.intake', 'identity.notification.requested.v1'],
+      ['communications.plan-limit-notice', 'communications.usage.plan-limit-reached.v1'],
+      ['communications.dispatch', 'communications.message.queued.v1'],
+      ['communications.dispatch', 'communications.message.rescheduled.v1'],
+      ['communications.quiet-hours-zone', 'tenancy.property.updated.v1'],
+    ]);
+  });
+
+  it('R54: message.rescheduled.v1 makes one dispatch attempt of its message under the envelope tenant and property; a malformed one throws', async () => {
+    const { dispatch, byType } = quietServices();
+    const h = byType('communications.message.rescheduled.v1');
+    await h.handle(envelope(h.eventType, { messageId: M, channel: 'email', notBefore: NOT_BEFORE }));
+    expect(dispatch.dispatch).toHaveBeenCalledWith({ tenantId: T, propertyId: P, messageId: M });
+    await expect(h.handle(envelope(h.eventType, { messageId: M, channel: 'email', notBefore: null }))).rejects.toThrow(
+      `malformed communications.message.rescheduled.v1 payload for event ${E}`,
+    );
+  });
+
+  it('R57: tenancy.property.updated.v1 moves the property holds (propertyChanged with the event id); one without a property throws', async () => {
+    const { zones, byType } = quietServices();
+    const h = byType('tenancy.property.updated.v1');
+    await h.handle(envelope(h.eventType, { version: 4, status: 'active' }));
+    expect(zones.propertyChanged).toHaveBeenCalledWith({ eventId: E, tenantId: T, propertyId: P });
+    await expect(h.handle(envelope(h.eventType, { version: 4, status: 'active' }, null))).rejects.toThrow(
+      `tenancy.property.updated.v1 without a property: event ${E}`,
+    );
+    await expect(h.handle(envelope(h.eventType, { version: 'four' }))).rejects.toThrow(/malformed/);
+  });
+
+  it('R54: a held message.queued.v1 and every message.rescheduled.v1 become a job delayed to notBefore, keyed <messageId>@<epoch ms>; others keep the event id', () => {
+    const queued = envelope('communications.message.queued.v1', {
+      messageId: M,
+      channel: 'email',
+      notBefore: NOT_BEFORE,
+    });
+    expect(timedDispatchJobOf(queued, AT - 60_000)).toEqual({ jobId: `${M}@${AT}`, delayMs: 60_000 });
+    const due = envelope('communications.message.rescheduled.v1', {
+      messageId: M,
+      channel: 'email',
+      notBefore: NOT_BEFORE,
+    });
+    expect(timedDispatchJobOf(due, AT + 5_000)).toEqual({ jobId: `${M}@${AT}`, delayMs: 0 });
+    // BullMQ 5 refuses a custom id with a single ':' (only the legacy three-part repeat ids may contain it).
+    expect(timedDispatchJobOf(due, AT)?.jobId).not.toContain(':');
+    expect(
+      timedDispatchJobOf(
+        envelope('communications.message.queued.v1', { messageId: M, channel: 'email', notBefore: null }),
+        AT,
+      ),
+    ).toBeNull();
+    expect(
+      timedDispatchJobOf(envelope('communications.usage.plan-limit-reached.v1', { notBefore: NOT_BEFORE }), AT),
+    ).toBeNull();
+    expect(
+      timedDispatchJobOf(envelope('communications.message.rescheduled.v1', { messageId: M, notBefore: 'soon' }), AT),
+    ).toBeNull();
   });
 });
