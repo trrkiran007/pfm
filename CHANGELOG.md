@@ -33,6 +33,12 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Callbacks that arrive before their message is known are matched later or alerted after a grace period, and purged after 30 days (unmatched) or 90 days (processed) (NFR-13, OQ-381).
 - Ops alert when a tenant's notices wait on the preference backfill for more than 30 minutes (OQ-371).
 
+### Added (I7 slice 9: communications web and journeys)
+- Residents get a notification bell and centre, per-type and per-channel preferences with WhatsApp consent, and an announcements view (COM-01, COM-04, COM-05, COM-06, COM-08).
+- Staff screens for communication settings, templates, the dues reminder schedule, announcements with an audience builder and server counts, the delivery log with status history, the unit communication log and tenant usage (COM-03, COM-07, COM-09, COM-15, PRP-07).
+- The staff invitation list shows whether an invitation awaits an in-person share or was shared, and a share screen re-shares only after confirmation; `GET /tenant/invitations/{invitationId}` (MEM-05, IAM-03, OQ-396, OQ-461, OQ-465).
+- The I7 communications journey runs in the browser at 360 and 1280 px, and the earlier invoice, payment and booking journeys check their notices (E2E-02, E2E-03, E2E-06).
+
 ### Added (I7 slice 8: quiet hours)
 - Behind the P1 flag `com.quiet_hours` (off by default), each property can set quiet hours, default 22:00 to 07:00 and off until enabled; email and WhatsApp notices inside them wait until they end, in the property's timezone (COM-09, BR-COM-05, OQ-449).
 - Payment confirmations, OTPs and invitations are always sent at once; in-app notices and notices without a property are never held (BR-COM-05, OQ-447, OQ-448, OQ-454).
@@ -59,6 +65,12 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Members without an email are invited in person: staff issue a fresh link shown once, and the action is audited (MEM-05, OQ-396).
 - A member invited by email can also sign in with their recorded mobile (OQ-398).
 - Receipt emails attach the receipt version they are about, or carry the link only (RCT-01, OQ-394).
+
+### Changed (I7 slice 9)
+- `UnitDetail.communications` is deprecated and always empty; use the unit communication log endpoint (PRP-07, OQ-462).
+
+### Fixed (I7 slice 9)
+- A resident's or staff user's recorded WhatsApp consent was never honoured, so WhatsApp notices, receipts, announcements and reminders were skipped for lack of consent, announcement previews counted no WhatsApp recipients, and WhatsApp sends were never metered; earlier slices proved these only with test fakes (COM-06, BR-COM-01, BR-COM-06, OQ-467).
 
 ### Changed (I7 slice 5)
 - Staff notice texts name the account rather than the unit; tenant-wide notices sign off with the tenant name (OQ-387, OQ-388).
