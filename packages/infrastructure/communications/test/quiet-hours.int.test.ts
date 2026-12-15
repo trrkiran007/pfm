@@ -1153,3 +1153,30 @@ describe('R67 / T-m2 @isolation the zone consumer never moves another tenant’s
     delete ZONES[p];
   });
 });
+
+describe('R67 / T-n2 @isolation the quiet-hold writes name their tenant explicitly (defence in depth beside RLS)', () => {
+  /** The repository on a connection that bypasses RLS (the owner's view), with tenant B as the transaction's context. */
+  async function asBWithoutRls<T>(fn: (r: PgQuietHoldRepository) => Promise<T>): Promise<T> {
+    const c = await db.superPool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [TENANT_B]);
+      const out = await fn(new PgQuietHoldRepository(c, clock));
+      await c.query('ROLLBACK');
+      return out;
+    } finally {
+      c.release();
+    }
+  }
+
+  it('T-n2 @isolation: with tenant B as context, hold and move change no message of tenant A even where RLS does not apply', async () => {
+    const p = await freshProperty(true);
+    const id = await emailOf(TENANT_A, p);
+    const before = await messageRow(id);
+    expect(before).toMatchObject({ held_for: 'quiet_hours' });
+    expect(await asBWithoutRls((r) => r.hold(id, new Date(now.getTime() + 3_600_000)))).toBe(false);
+    expect(await asBWithoutRls((r) => r.move(now, { kind: 'property', propertyId: p }, null))).toEqual([]);
+    expect(await asBWithoutRls((r) => r.move(now, { kind: 'all' }, null))).toEqual([]);
+    expect(await messageRow(id)).toEqual(before);
+  });
+});
