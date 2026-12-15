@@ -633,7 +633,8 @@ describe('COM-03 the simulated clock: each offset fires once, at local send time
     ]);
     expect(w.occurrences.map((o) => o.offsetDays)).toEqual([-3, 0, 3, 7, 15]);
     expect(new Set(requests().map((r) => r.requestKey)).size).toBe(5);
-  });
+    // 6,336 simulated ticks: about 1.5 s locally, 15 s on the shared CI runner; the limit is time, not behaviour.
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------- the notification-rule endpoints ----------------------------
