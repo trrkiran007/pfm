@@ -67,6 +67,29 @@ Platform
   must serialise refresh calls.
 - Negative: third-party telemetry (Sentry) needs a residency and scrubbing review (OQ-17).
 
+## Addendum (2026-12-16, I7 exit fix pass; owner rulings R67, R68)
+
+- **Invitation issuance limit (R68, security review S-M1).** Every invitation link issued (a new invitation, or a fresh link
+  shared in person) counts against two stored tenant settings, `invitationIssuesPerUserPerHour` (default 20) and
+  `invitationIssuesPerTenantPerHour` (default 100). The count is the rows of `identity.invitation_issuance` (migration 0147) in
+  the last hour, read in the issuing transaction under the tenant's RLS and a per-tenant transaction lock, so it is the truth
+  Postgres keeps and survives a Redis loss. Over a limit the request is 429 `RATE_LIMITED` (details: window, limit, scope),
+  nothing is created, sent or replaced, and a `refused` row is kept. The member invitations Residency requests are not limited
+  (OQ-468).
+- **Metric and alert (NFR-13).** Counter `identity_invitation_issuance` (attributes `kind` created or shared, `outcome` issued or
+  refused, and `scope` user or tenant on a refusal). Alert `identity_invitation_issuance_limited`: the first refusal of a tenant in
+  a window (tenant id, scope and limit only). It joins the required alerts above as a rate alert on secret-message issuance; the
+  existing `secret_message` counter (purpose, channel, status, scope) still counts every send.
+- **Live secrets are not cached (S-N1).** Responses that carry a live secret send `Cache-Control: no-store`: the token answers
+  of OTP and password sign-in, refresh, invitation acceptance and the context switch, the MFA enrolment (its TOTP secret), and
+  the invitation create and in-person share (a fresh invitation token).
+- **Explicit tenant predicates (T-n2).** The quiet-hold writes name the transaction's tenant beside RLS; migration 0146 adds a
+  trigger so the runtime role changes an invitation token hash only within its own tenant (T-m3).
+- **Append-only migrations (T-n4).** `infra/ci/migrations-append-only.sh` (`pnpm migrations:check`, and a CI step) fails when a
+  migration released in the last tag is modified, renamed or deleted.
+- **Runtime pools (T-n1).** Outside development and test the worker refuses to start without its `ps_system` pool; it never
+  falls back to the runtime pool for cross-tenant jobs.
+
 ## Alternatives considered
 
 - Cookie sessions: rejected; API-02 requires cookie-independent tokens for mobile and desktop.
