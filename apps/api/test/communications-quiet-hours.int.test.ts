@@ -214,3 +214,55 @@ describe('COM-09 GET and PUT communication-settings with quiet hours (flag on)',
     expect('quietHours' in (await h.get(url(w.beta.p2), w.beta.admin.accessToken)).body).toBe(false);
   });
 });
+
+// ---- I7 slice 8 fix pass (R56.3): the contract-tester proposals ----
+
+describe('CT COM-09 the error envelope and the stored state through HTTP (flag on)', () => {
+  let off: () => Promise<void>;
+  beforeAll(async () => {
+    off = await flagOn(w.alpha.tenantId);
+  });
+  afterAll(async () => {
+    await off();
+  });
+
+  it('COM-09: 400 VALIDATION_FAILED, 409 VERSION_CONFLICT and 422 PROPERTY_TIMEZONE_INVALID answer the documented error envelope', async () => {
+    const tok = w.alpha.admin.accessToken;
+    const p = await createProperty(h, tok, 'Quiet Envelope Meadows');
+    const bad = await h.put(url(p), tok, {
+      version: 0,
+      enabledChannels: ['in_app', 'email'],
+      quietHours: { enabled: true, start: '22:00', end: '22:00' },
+    });
+    expect([bad.status, bad.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+    expect(ErrorEnvelopeSchema.safeParse(bad.body).success, JSON.stringify(bad.body)).toBe(true);
+    const first = await h.put(url(p), tok, { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const stale = await h.put(url(p), tok, { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night });
+    expect([stale.status, stale.body.error?.code]).toEqual([409, 'VERSION_CONFLICT']);
+    expect(ErrorEnvelopeSchema.safeParse(stale.body).success, JSON.stringify(stale.body)).toBe(true);
+    const z = await createProperty(h, tok, 'Quiet Envelope Zone Meadows');
+    await h.db.superPool.query(`UPDATE tenancy.property SET timezone = 'Mars/Olympus_Mons' WHERE id = $1`, [z]);
+    const tz = await h.put(url(z), tok, { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night });
+    expect([tz.status, tz.body.error?.code]).toEqual([422, 'PROPERTY_TIMEZONE_INVALID']);
+    expect(ErrorEnvelopeSchema.safeParse(tz.body).success, JSON.stringify(tz.body)).toBe(true);
+    // The refused write stored nothing.
+    const rows = await h.db.superPool.query(
+      `SELECT count(*)::int AS n FROM communications.property_channel_setting WHERE property_id = $1`,
+      [z],
+    );
+    expect(rows.rows[0]?.n).toBe(0);
+  });
+
+  it('COM-09: a PUT without quietHours keeps the stored window (enabled included) and answers it', async () => {
+    const tok = w.alpha.admin.accessToken;
+    const p = await createProperty(h, tok, 'Quiet Keep Meadows');
+    const window = { enabled: true, start: '21:15', end: '06:30' };
+    const set = await h.put(url(p), tok, { version: 0, enabledChannels: ['in_app', 'email'], quietHours: window });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    const keep = await h.put(url(p), tok, { version: 1, enabledChannels: ['in_app'] });
+    expect(keep.status, JSON.stringify(keep.body)).toBe(200);
+    expect(keep.body).toMatchObject({ version: 2, enabledChannels: ['in_app'], quietHours: window });
+    expect((await h.get(url(p), tok)).body.quietHours).toEqual(window);
+  });
+});
