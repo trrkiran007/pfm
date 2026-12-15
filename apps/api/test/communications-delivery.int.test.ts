@@ -318,3 +318,49 @@ describe('R24 / OQ-368, R25 m2 and m7: the delivery log permission and property 
     expect(logged.at(-1)?.after).toMatchObject({ permission: 'notification_message:read' });
   });
 });
+
+describe('PRP-07 GET /properties/{propertyId}/messages?unitId= (the unit detail’s communications; I7 exit fix pass, R67)', () => {
+  /** A sent email of the property, recorded against `unitId`. */
+  async function messageForUnit(propertyId: string, unitId: string): Promise<string> {
+    const { messageId } = await seedNotice({
+      tenantId: w.alpha.tenantId,
+      propertyId,
+      recipient: { kind: 'member', id: memberId },
+      message: true,
+    });
+    await h.db.superPool.query(`UPDATE communications.message SET unit_id = $2 WHERE id = $1`, [messageId, unitId]);
+    return messageId!;
+  }
+  const idsOf = (res: { body: { items: { id: string }[] } }) => res.body.items.map((m) => m.id).sort();
+
+  it('PRP-07: only that unit’s messages are listed; another unit’s are excluded; a unit of another property gives an empty list', async () => {
+    const u1 = h.ids.next();
+    const u2 = h.ids.next();
+    const uOther = h.ids.next();
+    const a = await messageForUnit(w.alpha.p1, u1);
+    const b = await messageForUnit(w.alpha.p1, u1);
+    const c = await messageForUnit(w.alpha.p1, u2);
+    const d = await messageForUnit(w.alpha.p2, uOther);
+    const one = await h.get(messagesOf(w.alpha.p1), w.alpha.accountant.accessToken, { unitId: u1, limit: 200 });
+    expect(one.status, JSON.stringify(one.body)).toBe(200);
+    expect(idsOf(one)).toEqual([a, b].sort());
+    expect(one.body.items.every((m: { unitId: string }) => m.unitId === u1)).toBe(true);
+    const two = await h.get(messagesOf(w.alpha.p1), w.alpha.accountant.accessToken, { unitId: u2, limit: 200 });
+    expect(idsOf(two)).toEqual([c]);
+    // A unit of another property under this property's path: an empty list (the property scope applies first).
+    const other = await h.get(messagesOf(w.alpha.p1), w.alpha.admin.accessToken, { unitId: uOther, limit: 200 });
+    expect([other.status, other.body.items]).toEqual([200, []]);
+    const own = await h.get(messagesOf(w.alpha.p2), w.alpha.admin.accessToken, { unitId: uOther, limit: 200 });
+    expect(idsOf(own)).toEqual([d]);
+  });
+
+  it('PRP-07 @isolation: another tenant’s admin asking for this tenant’s property and unit gets 404, and the denial is logged', async () => {
+    const u = h.ids.next();
+    await messageForUnit(w.alpha.p1, u);
+    const before = await denials(w.beta.admin.userId);
+    const res = await h.get(messagesOf(w.alpha.p1), w.beta.admin.accessToken, { unitId: u });
+    expect([res.status, res.body.error?.code]).toEqual([404, 'NOT_FOUND']);
+    expect(JSON.stringify(res.body)).not.toContain(u);
+    expect(await denials(w.beta.admin.userId)).toBe(before + 1);
+  });
+});
