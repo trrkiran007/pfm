@@ -1176,7 +1176,14 @@ describe('R67 / T-n2 @isolation the quiet-hold writes name their tenant explicit
     expect(before).toMatchObject({ held_for: 'quiet_hours' });
     expect(await asBWithoutRls((r) => r.hold(id, new Date(now.getTime() + 3_600_000)))).toBe(false);
     expect(await asBWithoutRls((r) => r.move(now, { kind: 'property', propertyId: p }, null))).toEqual([]);
-    expect(await asBWithoutRls((r) => r.move(now, { kind: 'all' }, null))).toEqual([]);
+    // A move of all B's holds moves B's own (earlier tests hold some), never A's.
+    const all = await asBWithoutRls((r) => r.move(now, { kind: 'all' }, null));
+    expect(all.map((m) => m.id)).not.toContain(id);
+    const tenants = await superRows<{ tenant_id: string }>(
+      `SELECT DISTINCT tenant_id FROM communications.message WHERE id = ANY($1::uuid[])`,
+      [all.map((m) => m.id)],
+    );
+    expect(tenants.every((t) => t.tenant_id === TENANT_B)).toBe(true);
     expect(await messageRow(id)).toEqual(before);
   });
 });

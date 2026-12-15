@@ -395,6 +395,7 @@ export class PgQuietHoursBypassReader implements QuietHoursBypassReader {
 /**
  * COM-09 (ADR-0018 Addendum G, OQ-451, OQ-452): the quiet-hours holds of queued messages. A hold moves not_before to the end of
  * the window and clears the lease (no attempt spent). A release makes the still-held messages due now and clears the mark.
+ * R67 (T-n2): each write names the transaction's tenant explicitly beside RLS (defence in depth).
  */
 export class PgQuietHoldRepository implements QuietHoldRepository {
   constructor(
@@ -406,7 +407,7 @@ export class PgQuietHoldRepository implements QuietHoldRepository {
     const { rowCount } = await this.client.query(
       `UPDATE communications.message
           SET not_before = $2, held_for = 'quiet_hours', claimed_until = NULL, updated_at = $3, version = version + 1
-        WHERE id = $1 AND status = 'queued'`,
+        WHERE id = $1 AND status = 'queued' AND tenant_id = platform.current_tenant_id()`,
       [messageId, until, this.clock.now()],
     );
     return (rowCount ?? 0) > 0;
@@ -443,7 +444,8 @@ export class PgQuietHoldRepository implements QuietHoldRepository {
           SET not_before = COALESCE($3::timestamptz, $1::timestamptz),
               held_for = CASE WHEN $3::timestamptz IS NULL THEN NULL ELSE 'quiet_hours' END,
               updated_at = $2, version = m.version + 1
-        WHERE m.held_for = 'quiet_hours' AND m.status = 'queued' AND m.not_before > $1
+        WHERE m.tenant_id = platform.current_tenant_id()
+          AND m.held_for = 'quiet_hours' AND m.status = 'queued' AND m.not_before > $1
           AND m.not_before IS DISTINCT FROM COALESCE($3::timestamptz, $1::timestamptz) ${scope.sql}
         RETURNING m.id::text AS id, m.property_id::text AS property_id, m.channel, m.not_before`,
       [now, this.clock.now(), until, ...scope.params],
