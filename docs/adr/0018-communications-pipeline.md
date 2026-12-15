@@ -673,3 +673,62 @@ applies and every answer and message is as before the slice (Q-12).
 - **Secrets (OQ-448).** SecretMessageCommand (OTP and invitation) never calls the policy, so it is never held. The OTP is on the
   bypass list. The invitation's catalogue entry says held, but its token is never stored (R4), so a held invitation could not be
   sent later; it is sent at once.
+
+### Amendment G1 (2026-12-15, I7 slice 8 fix pass; owner rulings R53 to R58)
+
+This amendment changes Addendum G where it says otherwise. OQ-447, OQ-449, OQ-450, OQ-451, OQ-452 (as changed below) and OQ-453
+are accepted as built (R58). With the flag off every behaviour is still as before the slice (Q-12).
+
+- **The invitation (R53, OQ-448).** The staff-initiated invitation is sent during quiet hours. Migration 0145 adds the platform
+  bypass row `identity.invitation` (NO FORCE, insert, FORCE, as 0143), so the stored data says what the code does. The domain
+  default lists the stored rows in the order the reader returns them: `payment_received`; `identity.invitation`, `identity.otp`.
+- **The OTP and invitation rows are structural (R56, arch m2).** Both go through SecretMessageCommand and never reach the policy,
+  so neither is ever held, whatever the list says. The rows are kept as data that documents this; removing one changes nothing.
+- **Fixed floor (R56, arch m1).** `payment_received` and `identity.otp` are a fixed floor in the domain
+  (`QUIET_HOURS_BYPASS_FLOOR`, BR-COM-05 names them). The stored list only adds to it: an empty or unreadable list still sends a
+  receipt at once.
+- **Fail-safe reads (R56, arch m1 and m5, CT O4).** A failed flag read in intake, the fan-out, dispatch or the zone consumer is
+  counted `quiet_hours_flag_unavailable` (tenant, stage) and treated as off: nothing is held. In the sweep it skips only that
+  tick's release; the due read and the dispatches run. A failed bypass read is counted `quiet_hours_bypass_unavailable` and holds
+  nothing. The bypass reader runs under a savepoint, so its failure leaves the caller's transaction usable. A property without
+  Tenancy facts is counted `quiet_hours_property_missing`, apart from `quiet_hours_timezone_invalid` (CT O2). The settings API
+  still answers 500 on a failed flag read.
+- **Timed release (R54, arch M1).** Every hold has its own dispatch at its end. A hold at intake or in the fan-out is scheduled by
+  its `communications.message.queued.v1`, whose `notBefore` names the end. A re-hold at dispatch, a window PUT, a release by the
+  sweep and a zone change write `communications.message.rescheduled.v1` (messageId, channel, notBefore; additive, a new type) in
+  the transaction that changed `not_before`. The relay's BullMQ publisher delays these jobs until `notBefore` and keys them
+  `<messageId>@<notBefore epoch ms>`, so the same timed dispatch is queued once. The ruling's `:` separator is not used: BullMQ 5
+  refuses a custom job id with a single `:` (proposal OQ-457). The job makes one dispatch attempt; a message sent meanwhile or
+  held later is skipped, so a duplicate job sends nothing. Postgres stays the source of truth: a lost job is recovered by the
+  minute sweep, which stays the safety net. A large night backlog (more than `SWEEP_BATCH`) therefore goes out at the window end,
+  not at 100 a minute behind the P0 retries.
+- **Window PUT (R54, OQ-452 as changed).** A PUT that changes the window computes the new end once,
+  `quietWindowEnd(now, newWindow)` in the property zone, and moves the property's held messages to it in one UPDATE, or frees
+  them (due now) when the window is off or no longer covers now. Only rows whose `not_before` changes are written, and each gets
+  its rescheduled event, in the PUT's transaction: a failure rolls the move back with it. There is no release-then-re-hold cycle.
+  A sweep release frees through the same UPDATE and schedules each freed message.
+- **Race with a PUT (R56.2, arch m4).** With quiet hours on, intake and each fan-out chunk read the setting `FOR SHARE`. A window
+  PUT (`FOR UPDATE`) waits until a hold made against the old window has committed, then moves it; a hold that starts after the
+  PUT reads the new window.
+- **The zone follows the property (R57, arch n5).** Communications consumes Tenancy's existing `tenancy.property.updated.v1`
+  (written by every property update; no new Tenancy event). The consumer `communications.quiet-hours-zone` reads the property's
+  current zone through Tenancy's published facts, computes the window end there and moves the property's holds to it, or frees
+  them when the window no longer covers now: east, a hold comes forward; west, it goes back. It is deduplicated on its inbox and
+  does nothing with the flag off (the sweep frees flag-off holds). The consumer runs on every property update; a hold whose end
+  does not change is not written.
+- **Delivery log (O5).** A re-hold at dispatch writes the message event `queued -> queued` with code `quiet_hours`, so the COM-07
+  log shows it. A sent message has `held_for` cleared by its attempt (n1).
+- **The notification's decision (n2).** `heldUntil` in the stored decision is the first decision only. A later re-hold, move or
+  release is in the message row and its events, not in the decision.
+- **The announcement (n4).** An announcement is `sent` when its fan-out has written every recipient's notices. Its email and
+  WhatsApp messages may still be held until the window ends.
+- **The domain window (n3).** `quietWindowEnd` keeps a memo of one formatter per zone. It holds no time and no outcome, so every
+  answer is a pure function of the instant, the window and the zone. An invalid zone throws a RangeError rather than a Result:
+  every caller validates the zone first, so the throw marks a caller defect, not a business outcome.
+- **Migration 0144 (R56.2, arch m6).** 0144 is not edited. Its `ADD CONSTRAINT` and plain `CREATE INDEX` scan
+  `communications.message` under a lock. That table is created in this iteration (0122) and no release tag contains it, so on the
+  first deployment it is empty and the scan is trivial. This pass adds no constraint on an existing table (0145 inserts one row).
+  A later constraint on `message` uses `NOT VALID` then `VALIDATE` and `CREATE INDEX CONCURRENTLY`.
+- **Not built.** A per-tenant cache of the flag (CT O3) is not added: a cache delays a flag switch by its lifetime, and the read is
+  one indexed query; proposal OQ-456.
+- **Without a property (R55, OQ-454).** A notice with no property (tenant-wide) is never held.
