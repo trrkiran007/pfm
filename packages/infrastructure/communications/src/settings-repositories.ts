@@ -253,7 +253,8 @@ export class PgChannelConsentRepository implements ChannelConsentRepository {
         ORDER BY recipient_kind, recipient_id, consented_at DESC, created_at DESC, id DESC`,
       [channel, recipients.map((r) => r.kind), recipients.map((r) => r.id)],
     );
-    return new Set(rows.filter((r) => r.action === 'granted').map((r) => `${r.recipient_kind}:${r.recipient_id}`));
+    // I7 slice 9 (finding F1): the recipient ids (UUID v7, unique across members and users), as every caller looks them up.
+    return new Set(rows.filter((r) => r.action === 'granted').map((r) => r.recipient_id));
   }
 }
 

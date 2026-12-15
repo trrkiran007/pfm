@@ -79,7 +79,7 @@ export interface ChannelConsentRepository {
   append(record: ConsentAppend): Promise<void>;
   /** The recipient's history on the channel, oldest first. */
   history(recipient: RecipientRef, channel: 'whatsapp'): Promise<ConsentRecord[]>;
-  /** Batch (no N+1): the recipients among these whose latest action on the channel is a grant. */
+  /** Batch (no N+1): the ids of the recipients among these whose latest action on the channel is a grant. */
   consented(recipients: readonly RecipientRef[], channel: 'whatsapp'): Promise<ReadonlySet<string>>;
 }
 
