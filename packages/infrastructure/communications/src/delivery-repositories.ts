@@ -189,8 +189,9 @@ export class PgMessageRepository implements MessageRepository {
 
   async recordAttempt(id: string, attempts: number, claimedUntil: Date): Promise<void> {
     await this.client.query(
+      // n1: an attempt ends any quiet-hours hold (the mark stays only on queued rows that are still held).
       `UPDATE communications.message
-          SET attempts = $2, claimed_until = $3, version = version + 1, updated_at = $4
+          SET attempts = $2, claimed_until = $3, held_for = NULL, version = version + 1, updated_at = $4
         WHERE id = $1`,
       [id, attempts, claimedUntil, this.now()],
     );

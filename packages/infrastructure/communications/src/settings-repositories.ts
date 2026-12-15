@@ -7,6 +7,7 @@ import type {
   ConsentAppend,
   NotificationPreferenceRepository,
   PropertyChannelSettingRepository,
+  MovedHold,
   QuietHoldRelease,
   QuietHoldRepository,
   QuietHoursBypassReader,
@@ -294,10 +295,12 @@ export class PgPropertyChannelSettingRepository implements PropertyChannelSettin
     return this.propertyId;
   }
 
-  async get(opts: { forUpdate?: boolean } = {}): Promise<StoredChannelSetting | null> {
+  async get(opts: { forUpdate?: boolean; forShare?: boolean } = {}): Promise<StoredChannelSetting | null> {
+    // R56.2: FOR SHARE (intake and the fan-out with quiet hours on) makes a window PUT (FOR UPDATE) wait for their holds.
+    const lock = opts.forUpdate ? ' FOR UPDATE' : opts.forShare ? ' FOR SHARE' : '';
     const { rows } = await this.client.query<ChannelSettingRow>(
       `SELECT ${SETTING_COLUMNS} FROM communications.property_channel_setting
-        WHERE property_id = $1 AND deleted_at IS NULL${opts.forUpdate ? ' FOR UPDATE' : ''}`,
+        WHERE property_id = $1 AND deleted_at IS NULL${lock}`,
       [this.property()],
     );
     return rows[0] ? settingOf(rows[0]) : null;
@@ -364,11 +367,23 @@ export class PgPropertyChannelSettingRepository implements PropertyChannelSettin
 export class PgQuietHoursBypassReader implements QuietHoursBypassReader {
   constructor(private readonly client: PoolClient) {}
 
+  /**
+   * R56: read under a savepoint, so a failed read (a lock timeout, a cancelled statement) throws without aborting the caller's
+   * transaction; the application counts it and holds nothing.
+   */
   async get(): Promise<QuietHoursBypass> {
-    const { rows } = await this.client.query<{ notification_type: string | null; template_key: string | null }>(
-      `SELECT notification_type, template_key FROM communications.quiet_hours_bypass
-        WHERE deleted_at IS NULL ORDER BY notification_type NULLS LAST, template_key NULLS LAST`,
-    );
+    await this.client.query('SAVEPOINT quiet_hours_bypass_read');
+    let rows: { notification_type: string | null; template_key: string | null }[];
+    try {
+      ({ rows } = await this.client.query<{ notification_type: string | null; template_key: string | null }>(
+        `SELECT notification_type, template_key FROM communications.quiet_hours_bypass
+          WHERE deleted_at IS NULL ORDER BY notification_type NULLS LAST, template_key NULLS LAST`,
+      ));
+    } catch (error) {
+      await this.client.query('ROLLBACK TO SAVEPOINT quiet_hours_bypass_read');
+      throw error;
+    }
+    await this.client.query('RELEASE SAVEPOINT quiet_hours_bypass_read');
     return {
       notificationTypes: rows.flatMap((r) => (r.notification_type ? [r.notification_type as NotificationType] : [])),
       templateKeys: rows.flatMap((r) => (r.template_key ? [r.template_key] : [])),
@@ -397,9 +412,18 @@ export class PgQuietHoldRepository implements QuietHoldRepository {
   }
 
   async release(now: Date, which: QuietHoldRelease): Promise<number> {
+    return (await this.move(now, which, null)).length;
+  }
+
+  /**
+   * R54: one UPDATE. The queued messages still held past `now` (of one property, of the tenant, or of the properties whose quiet
+   * hours are not enabled) move to `until`, still held; with `until` null they are freed (due at `now`, mark cleared). A row
+   * whose not_before would not change is left alone, so a repeated move writes and returns nothing.
+   */
+  async move(now: Date, which: QuietHoldRelease, until: Date | null): Promise<readonly MovedHold[]> {
     const scope =
       which.kind === 'property'
-        ? { sql: 'AND m.property_id = $3', params: [which.propertyId] }
+        ? { sql: 'AND m.property_id = $4', params: [which.propertyId] }
         : which.kind === 'not_enabled'
           ? {
               sql: `AND NOT EXISTS (SELECT 1 FROM communications.property_channel_setting s
@@ -408,13 +432,22 @@ export class PgQuietHoldRepository implements QuietHoldRepository {
               params: [],
             }
           : { sql: '', params: [] };
-    const { rowCount } = await this.client.query(
+    const { rows } = await this.client.query<{
+      id: string;
+      property_id: string | null;
+      channel: string;
+      not_before: Date;
+    }>(
       `UPDATE communications.message m
-          SET not_before = $1, held_for = NULL, updated_at = $2, version = m.version + 1
-        WHERE m.held_for = 'quiet_hours' AND m.status = 'queued' AND m.not_before > $1 ${scope.sql}`,
-      [now, this.clock.now(), ...scope.params],
+          SET not_before = COALESCE($3::timestamptz, $1::timestamptz),
+              held_for = CASE WHEN $3::timestamptz IS NULL THEN NULL ELSE 'quiet_hours' END,
+              updated_at = $2, version = m.version + 1
+        WHERE m.held_for = 'quiet_hours' AND m.status = 'queued' AND m.not_before > $1
+          AND m.not_before IS DISTINCT FROM COALESCE($3::timestamptz, $1::timestamptz) ${scope.sql}
+        RETURNING m.id::text AS id, m.property_id::text AS property_id, m.channel, m.not_before`,
+      [now, this.clock.now(), until, ...scope.params],
     );
-    return rowCount ?? 0;
+    return rows.map((r) => ({ id: r.id, propertyId: r.property_id, channel: r.channel, notBefore: r.not_before }));
   }
 }
 

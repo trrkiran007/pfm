@@ -9,7 +9,7 @@ import {
 import type { RequestMeta } from '@propsquare/application-kernel';
 import { DEFAULT_QUIET_HOURS_BYPASS } from '@propsquare/domain-communications';
 import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
-import type { Actor, Clock, Grant, TenantRole } from '@propsquare/shared-kernel';
+import type { Actor, Clock, Grant, TenantRole, Uuid } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   COMMUNICATIONS_QUIET_HOURS_TABLES,
@@ -510,7 +510,7 @@ describe('@isolation NFR-08 the quiet-hours holds and the bypass list never cros
 // Every case uses its own property so it does not depend on the rows earlier cases leave behind.
 
 /** A fresh property of tenant A whose quiet hours are 22:00 to 07:00 on (or no setting row when `quiet` is false). */
-async function freshProperty(quiet: boolean): Promise<string> {
+async function freshProperty(quiet: boolean): Promise<Uuid> {
   const p = ids.next();
   PROPS[p] = TENANT_A;
   if (quiet)
