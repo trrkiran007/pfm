@@ -21,6 +21,7 @@ import {
   type CommunicationsSettingsTx,
   type PropertyMessagingFacts,
   type QuietHoldRelease,
+  type MovedHold,
   type RecipientRef,
   type StoredChannelSetting,
   type UsageAlertMarker,
@@ -1106,6 +1107,9 @@ describe('R15 / OQ-360 PreferenceBackfill (members created before slice 2)', () 
 describe('COM-09 GET and PUT /properties/{propertyId}/communication-settings with quiet hours (use case, flag com.quiet_hours)', () => {
   let flag = true;
   let releases: { propertyId: string | null; which: QuietHoldRelease }[] = [];
+  /** R54: the end each move was made to (null: released now), and the held rows the fake store moves. */
+  let untils: (Date | null)[] = [];
+  let heldRows: MovedHold[] = [];
   /** The settings ports with the flag, a channel-setting store that keeps the quiet hours, and the hold store's releases. */
   function quietDeps(): CommunicationsSettingsDeps {
     const base = deps();
@@ -1135,7 +1139,14 @@ describe('COM-09 GET and PUT /properties/{propertyId}/communication-settings wit
               },
               quietHolds: {
                 hold: async () => true,
-                release: async (_now, which) => (releases.push({ propertyId: scope.propertyId ?? null, which }), 2),
+                release: async () => {
+                  throw new Error('R54: the PUT moves holds (move), it never calls the count-only release');
+                },
+                move: async (now, which, until) => {
+                  releases.push({ propertyId: scope.propertyId ?? null, which });
+                  untils.push(until);
+                  return heldRows.map((r) => ({ ...r, notBefore: until ?? now }));
+                },
               },
             });
           }),
@@ -1149,6 +1160,8 @@ describe('COM-09 GET and PUT /properties/{propertyId}/communication-settings wit
   beforeEach(() => {
     flag = true;
     releases = [];
+    untils = [];
+    heldRows = [];
   });
 
   it('COM-09 / OQ-325: flag on: GET adds the quiet hours, the default 22:00 to 07:00 off (version 0)', async () => {
@@ -1272,5 +1285,136 @@ describe('COM-09 GET and PUT /properties/{propertyId}/communication-settings wit
     w.moduleOn = false;
     const m = await svc().put(ta, PROPERTY, body, meta);
     expect(!m.ok && m.error.code).toBe('MODULE_DISABLED');
+  });
+
+  it('R54 / OQ-452: at 23:30 IST a PUT that extends the window to 08:00 moves the held messages to 08:00 IST in one move and schedules each', async () => {
+    const at = new Date('2026-12-14T18:00:00.000Z');
+    const d = { ...quietDeps(), clock: { now: () => at } };
+    await new ChannelSettingsService(d).put(
+      ta,
+      PROPERTY,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night },
+      meta,
+    );
+    heldRows = [
+      { id: ID(9301), propertyId: PROPERTY, channel: 'email', notBefore: new Date('2026-12-15T01:30:00.000Z') },
+      { id: ID(9302), propertyId: PROPERTY, channel: 'whatsapp', notBefore: new Date('2026-12-15T01:30:00.000Z') },
+    ];
+    untils = [];
+    w.outbox = [];
+    const r = await new ChannelSettingsService(d).put(
+      ta,
+      PROPERTY,
+      { version: 1, enabledChannels: ['in_app', 'email'], quietHours: { ...night, end: '08:00' } },
+      meta,
+    );
+    expect(r.ok).toBe(true);
+    const end = new Date('2026-12-15T02:30:00.000Z');
+    expect(untils).toEqual([end]);
+    expect(w.outbox.filter((e) => e.type === CommunicationsEvents.MessageRescheduled)).toEqual(
+      heldRows.map((h) => ({
+        type: CommunicationsEvents.MessageRescheduled,
+        tenantId: TENANT,
+        propertyId: PROPERTY,
+        aggregateId: h.id,
+        payload: { messageId: h.id, channel: h.channel, notBefore: end.toISOString() },
+      })),
+    );
+  });
+
+  it('R54 / OQ-452: switching quiet hours off, or a window that no longer covers now, releases the holds now (until null)', async () => {
+    const at = new Date('2026-12-14T18:00:00.000Z'); // 23:30 IST
+    const d = { ...quietDeps(), clock: { now: () => at } };
+    const s1 = new ChannelSettingsService(d);
+    await s1.put(ta, PROPERTY, { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night }, meta);
+    await s1.put(
+      ta,
+      PROPERTY,
+      { version: 1, enabledChannels: ['in_app', 'email'], quietHours: { ...night, start: '23:45' } },
+      meta,
+    );
+    await s1.put(
+      ta,
+      PROPERTY,
+      { version: 2, enabledChannels: ['in_app', 'email'], quietHours: { ...night, enabled: false } },
+      meta,
+    );
+    expect(untils).toEqual([new Date('2026-12-15T01:30:00.000Z'), null, null]);
+  });
+});
+
+// ---- I7 slice 8 fix pass (R56.3): the contract-tester proposals ----
+
+describe('CT COM-09 / OQ-452 every change of the window releases the property holds (each field on its own)', () => {
+  let releases: QuietHoldRelease[] = [];
+  function ctDeps(): CommunicationsSettingsDeps {
+    const base = deps();
+    return {
+      ...base,
+      quietHoursFlag: { isOn: async () => true },
+      uow: {
+        run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsSettingsTx) => Promise<T>) =>
+          base.uow.run(scope, (tx) => {
+            const rowOf = (id: string) => w.settings.find((x) => x.tenantId === scope.tenantId && x.row.id === id);
+            return fn({
+              ...tx,
+              channelSettings: {
+                get: (o) => tx.channelSettings.get(o),
+                insert: async (id, channels, quietHours) => {
+                  const saved = await tx.channelSettings.insert(id, channels);
+                  const s = saved && rowOf(saved.id);
+                  if (s && quietHours) s.row = { ...s.row, quietHours };
+                  return s ? { ...s.row } : saved;
+                },
+                update: async (id, channels, expected, quietHours) => {
+                  const saved = await tx.channelSettings.update(id, channels, expected);
+                  const s = saved && rowOf(saved.id);
+                  if (s && quietHours) s.row = { ...s.row, quietHours };
+                  return s ? { ...s.row } : saved;
+                },
+              },
+              // R54 adaptation: the PUT moves the holds (move); release stays the count-only form it no longer calls.
+              quietHolds: {
+                hold: async () => true,
+                release: async (_now, which) => (releases.push(which), 0),
+                move: async (_now, which) => (releases.push(which), []),
+              },
+            });
+          }),
+      },
+    };
+  }
+
+  it('COM-09 / OQ-452: changing only the start, only the end, or only enabled each releases the property holds once', async () => {
+    releases = [];
+    const s = new ChannelSettingsService(ctDeps());
+    const ta = actor('TENANT_ADMIN');
+    const steps = [
+      { enabled: true, start: '22:00', end: '07:00' },
+      { enabled: true, start: '21:00', end: '07:00' },
+      { enabled: true, start: '21:00', end: '06:00' },
+      { enabled: false, start: '21:00', end: '06:00' },
+    ];
+    for (const [i, quietHours] of steps.entries()) {
+      const r = await s.put(ta, PROPERTY, { version: i, enabledChannels: ['in_app', 'email'], quietHours }, meta);
+      expect(r.ok, JSON.stringify(quietHours)).toBe(true);
+      expect(releases, JSON.stringify(quietHours)).toEqual(
+        Array.from({ length: i + 1 }, () => ({ kind: 'property', propertyId: PROPERTY })),
+      );
+    }
+  });
+});
+
+describe('CT COM-09 / Q-12 with the flag off the audit is exactly as before', () => {
+  it('COM-09 / Q-12: flag off: a channels-only PUT audits before and after without any quiet-hours field', async () => {
+    const s = new ChannelSettingsService({ ...deps(), quietHoursFlag: { isOn: async () => false } });
+    const r = await s.put(actor('TENANT_ADMIN'), PROPERTY, { version: 0, enabledChannels: ['in_app', 'email'] }, meta);
+    expect(r.ok).toBe(true);
+    expect(w.audit.at(-1)).toMatchObject({
+      before: { enabledChannels: ['in_app', 'email'] },
+      after: { enabledChannels: ['in_app', 'email'] },
+    });
+    expect(Object.keys(w.audit.at(-1)!.before as object)).toEqual(['enabledChannels']);
+    expect(Object.keys(w.audit.at(-1)!.after as object)).toEqual(['enabledChannels']);
   });
 });

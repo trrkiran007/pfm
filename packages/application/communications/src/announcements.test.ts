@@ -2552,3 +2552,98 @@ describe('COM-09 / BR-COM-05 the announcement fan-out inside quiet hours (I7 sli
     expect(r.ok && r.value.channels.email).toBe(5);
   });
 });
+
+// ---- I7 slice 8 fix pass (R56.3): the contract-tester proposals ----
+
+describe('CT COM-09 / OQ-453 the fan-out names its stage when a property zone is invalid', () => {
+  it('OQ-453: an invalid property timezone at fan-out is counted quiet_hours_timezone_invalid with stage fan_out (not intake)', async () => {
+    const counted: { metric: string; attrs: Record<string, string> }[] = [];
+    const a = await sendingFix();
+    w.now = new Date('2026-12-14T18:00:00.000Z'); // 23:30 IST
+    w.timezone = 'Mars/Olympus';
+    await runFanOut(a.id, {
+      quietHoursFlag: { isOn: async () => true },
+      monitor: {
+        count: (metric: string, attrs: Record<string, string> = {}) =>
+          void counted.push({ metric, attrs: { ...attrs } }),
+        alert: () => undefined,
+      },
+      uow: {
+        run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsAnnouncementTx) => Promise<T>) =>
+          uow.run(scope, (tx) =>
+            fn({
+              ...tx,
+              channelSettings: {
+                get: async () => {
+                  const row = await tx.channelSettings.get();
+                  return row ? { ...row, quietHours: { enabled: true, start: '22:00', end: '07:00' } } : row;
+                },
+              },
+              quietHoursBypass: { get: async () => ({ notificationTypes: ['payment_received'], templateKeys: [] }) },
+            }),
+          ),
+      },
+    });
+    const invalid = counted.filter((c) => c.metric === 'quiet_hours_timezone_invalid');
+    expect(invalid.length).toBeGreaterThan(0);
+    for (const c of invalid) expect(c.attrs).toEqual({ tenantId: TENANT, stage: 'fan_out' });
+  });
+});
+
+describe('R56 / COM-09 the fan-out reads the window under a share lock and fails safe (I7 slice 8 fix pass)', () => {
+  const QUIET_NOW = new Date('2026-12-14T18:00:00.000Z');
+  const reads: unknown[] = [];
+  const counted: string[] = [];
+  const fanOut = (id: string, isOn: () => Promise<boolean>) =>
+    runFanOut(id, {
+      quietHoursFlag: { isOn },
+      monitor: { count: (metric: string) => void counted.push(metric), alert: () => undefined },
+      uow: {
+        run: <T>(scope: CommunicationsScope, fn: (tx: CommunicationsAnnouncementTx) => Promise<T>) =>
+          uow.run(scope, (tx) =>
+            fn({
+              ...tx,
+              channelSettings: {
+                get: async (o?: unknown) => {
+                  reads.push(o ?? null);
+                  const row = await tx.channelSettings.get();
+                  return row ? { ...row, quietHours: { enabled: true, start: '22:00', end: '07:00' } } : row;
+                },
+              },
+              quietHoursBypass: { get: async () => ({ notificationTypes: [], templateKeys: [] }) },
+            }),
+          ),
+      },
+    });
+
+  beforeEach(() => {
+    reads.length = 0;
+    counted.length = 0;
+  });
+
+  it('R56.2: with the flag on, each chunk reads the setting FOR SHARE (a window PUT waits for the chunk to commit); flag off as before', async () => {
+    const a = await sendingFix();
+    w.now = QUIET_NOW;
+    await fanOut(a.id, async () => true);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((o) => JSON.stringify(o) === JSON.stringify({ forShare: true }))).toBe(true);
+    reads.length = 0;
+    const b = await sendingFix({}, 'fix-send-000002');
+    await fanOut(b.id, async () => false);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((o) => o === null)).toBe(true);
+  });
+
+  it('R56: a flag read failure at fan-out is counted quiet_hours_flag_unavailable, holds nothing and notifies everyone', async () => {
+    const a = await sendingFix();
+    w.now = QUIET_NOW;
+    expect(
+      await fanOut(a.id, async () => {
+        throw new Error('flag read failed');
+      }),
+    ).toMatchObject({ kind: 'sent', recipients: 5 });
+    expect(counted).toContain('quiet_hours_flag_unavailable');
+    expect(w.messages.length).toBeGreaterThan(0);
+    expect(w.messages.every((m) => m.notBefore === null)).toBe(true);
+  });
+});
