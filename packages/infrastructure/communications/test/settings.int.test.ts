@@ -498,7 +498,29 @@ describe('proposed: adapter guards and consent constraints through the real stor
       await add(granted, 'granted', '2026-12-02T00:00:00Z');
       return tx.consent.consented([revoked, granted], 'whatsapp');
     });
-    expect([...out]).toEqual([`user:${granted.id}`]);
+    // A15 (I7 slice 9, finding F1; the port reads "the recipients among these"): the set holds recipient ids, as every caller checks it (intake, the announcement fan-out
+    // and consentedUsers look a member or user up by its id); it held `kind:id` keys, so no member consent was ever honoured.
+    expect([...out]).toEqual([granted.id]);
+  });
+
+  it('OQ-330 / BR-COM-01 (I7 slice 9): a member who granted WhatsApp consent is in consented() by the member id its callers check', async () => {
+    const member = { kind: 'member' as const, id: ids.next() };
+    const other = { kind: 'member' as const, id: ids.next() };
+    const prop = ids.next();
+    const out = await runC<ReadonlySet<string>>(prop, async (tx) => {
+      await tx.consent.append({
+        id: ids.next(),
+        recipient: member,
+        propertyId: prop,
+        channel: 'whatsapp',
+        action: 'granted',
+        at: new Date('2026-12-01T00:00:00Z'),
+        source: 'me_preferences',
+      });
+      return tx.consent.consented([member, other], 'whatsapp');
+    });
+    expect(out.has(member.id)).toBe(true);
+    expect(out.has(other.id)).toBe(false);
   });
 
   it('COM-08: the channel setting adapter refuses an update at a stale version (returns null)', async () => {
