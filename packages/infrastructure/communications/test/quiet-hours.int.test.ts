@@ -58,6 +58,8 @@ let flag = true;
 let email: FakeEmailChannel;
 const counted: { name: string; attrs: Record<string, string> }[] = [];
 
+/** R57: a property's current zone as Tenancy's facts give it (Asia/Kolkata unless a test moves it). */
+const ZONES: Record<string, string> = {};
 const PROPS: Record<string, string> = {
   [PROPERTY_A]: TENANT_A,
   [PROPERTY_A2]: TENANT_A,
@@ -79,7 +81,7 @@ function deps(): DeliveryDeps {
             id,
             name: 'Synthetic',
             status: 'active',
-            timezone: 'Asia/Kolkata',
+            timezone: ZONES[id] ?? 'Asia/Kolkata',
             notificationTypes: TYPES,
           })),
     },
@@ -284,13 +286,16 @@ describe('ADR-0004 / OQ-325 migration 0143: the quiet hours and the stored bypas
     ).rejects.toThrow(/permission denied/);
   });
 
-  it('OQ-325 / CLAUDE.md 1.12: the stored platform list equals DEFAULT_QUIET_HOURS_BYPASS (payment_received, identity.otp)', async () => {
+  // A15 (R53, OQ-448): the platform list gains identity.invitation (migration 0145); the rows are ordered by both columns now
+  // that two template keys are stored.
+  it('OQ-325 / R53 / CLAUDE.md 1.12: the stored platform list equals DEFAULT_QUIET_HOURS_BYPASS (payment_received, identity.invitation, identity.otp)', async () => {
     const rows = await superRows<{ notification_type: string | null; template_key: string | null; version: number }>(
       `SELECT notification_type, template_key, version FROM communications.quiet_hours_bypass
-        WHERE tenant_id IS NULL ORDER BY notification_type NULLS LAST`,
+        WHERE tenant_id IS NULL ORDER BY notification_type NULLS LAST, template_key NULLS LAST`,
     );
     expect(rows).toEqual([
       { notification_type: 'payment_received', template_key: null, version: 1 },
+      { notification_type: null, template_key: 'identity.invitation', version: 1 },
       { notification_type: null, template_key: 'identity.otp', version: 1 },
     ]);
     const read = await withTenantTransaction(db.appPool, { tenantId: TENANT_B }, (tx) =>
@@ -495,5 +500,619 @@ describe('@isolation NFR-08 the quiet-hours holds and the bypass list never cros
     expect(b).toEqual(DEFAULT_QUIET_HOURS_BYPASS);
     const none = await db.appPool.query(`SELECT count(*)::int AS n FROM communications.quiet_hours_bypass`);
     expect(none.rows[0]?.n).toBe(0);
+  });
+});
+
+// ---- I7 slice 8 fix pass (R56.3): the contract-tester proposals ----
+
+// ---- contract-tester proposals (I7 slice 8): append to packages/infrastructure/communications/test/quiet-hours.int.test.ts ----
+// Uses the file's own helpers (db, ids, deps, settingsDeps, actor, emailOf, messageRow, superRows, PROPS, clock, now, email).
+// Every case uses its own property so it does not depend on the rows earlier cases leave behind.
+
+/** A fresh property of tenant A whose quiet hours are 22:00 to 07:00 on (or no setting row when `quiet` is false). */
+async function freshProperty(quiet: boolean): Promise<string> {
+  const p = ids.next();
+  PROPS[p] = TENANT_A;
+  if (quiet)
+    await db.superPool.query(
+      `INSERT INTO communications.property_channel_setting
+         (id, tenant_id, property_id, enabled_channels, quiet_hours_enabled, quiet_hours_start, quiet_hours_end)
+       VALUES ($1, $2, $3, ARRAY['in_app', 'email'], true, '22:00', '07:00')`,
+      [ids.next(), TENANT_A, p],
+    );
+  return p;
+}
+
+describe('CT COM-09 the adapters keep and read exactly what is stored', () => {
+  it('COM-09: a PUT without quiet hours keeps ENABLED quiet hours enabled, with their start and end (the update never resets them)', async () => {
+    const p = await freshProperty(false);
+    const s = new ChannelSettingsService(settingsDeps());
+    const ta = actor('TENANT_ADMIN', TENANT_A, p);
+    const quietHours = { enabled: true, start: '21:30', end: '06:45' };
+    const first = await s.put(ta, p, { version: 0, enabledChannels: ['in_app', 'email'], quietHours }, meta);
+    expect(first.ok && first.value).toMatchObject({ version: 1, quietHours });
+    const kept = await s.put(ta, p, { version: 1, enabledChannels: ['in_app'] }, meta);
+    expect(kept.ok && kept.value).toMatchObject({ version: 2, enabledChannels: ['in_app'], quietHours });
+    expect(
+      await superRows(
+        `SELECT quiet_hours_enabled, quiet_hours_start, quiet_hours_end FROM communications.property_channel_setting
+          WHERE property_id = $1`,
+        [p],
+      ),
+    ).toEqual([{ quiet_hours_enabled: true, quiet_hours_start: '21:30', quiet_hours_end: '06:45' }]);
+  });
+
+  it('OQ-325: a soft-deleted bypass row is not read (deleted_at): the tenant sees the platform list only', async () => {
+    const t = ids.next();
+    await db.superPool.query(
+      `INSERT INTO communications.quiet_hours_bypass (id, tenant_id, notification_type, deleted_at)
+       VALUES ($1, $2, 'dues_reminder', now())`,
+      [ids.next(), t],
+    );
+    const read = await withTenantTransaction(db.appPool, { tenantId: t }, (tx) =>
+      new PgQuietHoursBypassReader(tx.client).get(),
+    );
+    expect(read).toEqual(DEFAULT_QUIET_HOURS_BYPASS);
+  });
+
+  it('COM-09: hold refuses a message that is no longer queued (false, the row unchanged)', async () => {
+    const p = await freshProperty(false);
+    const id = await emailOf(TENANT_A, p);
+    const r = await new DispatchService(deps()).dispatch({ tenantId: TENANT_A, propertyId: p, messageId: id });
+    expect(r.status).toBe('sent');
+    const held = await withTenantTransaction(db.appPool, { tenantId: TENANT_A }, (tx) =>
+      new PgQuietHoldRepository(tx.client, clock).hold(id, WINDOW_END),
+    );
+    expect(held).toBe(false);
+    expect(await messageRow(id)).toMatchObject({ status: 'sent', not_before: null, held_for: null });
+  });
+});
+
+describe('CT COM-09 / OQ-452 what a release frees and counts', () => {
+  it('COM-09: a release frees and counts only holds still ahead of now (not_before > now): at the window end it frees none', async () => {
+    const p = await freshProperty(true);
+    const id = await emailOf(TENANT_A, p);
+    expect(await messageRow(id)).toMatchObject({ not_before: WINDOW_END, held_for: 'quiet_hours' });
+    const release = (at: Date) =>
+      withTenantTransaction(db.appPool, { tenantId: TENANT_A, propertyId: p }, (tx) =>
+        new PgQuietHoldRepository(tx.client, clock).release(at, { kind: 'property', propertyId: p }),
+      );
+    expect(await release(new Date(WINDOW_END.getTime() + 60_000))).toBe(0);
+    expect(await release(WINDOW_END)).toBe(0);
+    expect(await messageRow(id)).toMatchObject({ not_before: WINDOW_END, held_for: 'quiet_hours' });
+    expect(await release(new Date(WINDOW_END.getTime() - 1))).toBe(1);
+  });
+
+  it('BR-COM-04 / OQ-452: a release (flag off: every hold of the tenant) never moves a retry backoff', async () => {
+    const p = await freshProperty(false);
+    const id = await emailOf(TENANT_A, p);
+    email.failNext('transient');
+    const r = await new DispatchService(deps()).dispatch({ tenantId: TENANT_A, propertyId: p, messageId: id });
+    expect(r.status).toBe('retry');
+    const backoff = await messageRow(id);
+    expect(backoff).toMatchObject({ status: 'queued', attempts: 1, held_for: null });
+    expect(backoff!.not_before!.getTime()).toBeGreaterThan(now.getTime());
+    for (const which of [{ kind: 'all' }, { kind: 'not_enabled' }, { kind: 'property', propertyId: p }] as const)
+      await withTenantTransaction(db.appPool, { tenantId: TENANT_A }, (tx) =>
+        new PgQuietHoldRepository(tx.client, clock).release(now, which),
+      );
+    expect(await messageRow(id)).toEqual(backoff);
+  });
+});
+
+describe('CT COM-09 / OQ-452 which holds each release frees (the port contract, under a tenant-wide transaction)', () => {
+  const holdRepo = (fn: (r: PgQuietHoldRepository) => Promise<unknown>) =>
+    withTenantTransaction(db.appPool, { tenantId: TENANT_A }, (tx) => fn(new PgQuietHoldRepository(tx.client, clock)));
+
+  it('OQ-452: not_enabled frees the holds of a property whose stored row has quiet hours switched OFF (not only of one with no row)', async () => {
+    const p = await freshProperty(true);
+    const id = await emailOf(TENANT_A, p);
+    expect(await messageRow(id)).toMatchObject({ held_for: 'quiet_hours' });
+    await db.superPool.query(
+      `UPDATE communications.property_channel_setting SET quiet_hours_enabled = false WHERE property_id = $1`,
+      [p],
+    );
+    await holdRepo((r) => r.release(now, { kind: 'not_enabled' }));
+    expect(await messageRow(id)).toMatchObject({ not_before: now, held_for: null });
+  });
+
+  it('OQ-452: not_enabled frees the holds of a property whose setting row is soft-deleted (read as no setting, as get() does)', async () => {
+    const p = await freshProperty(true);
+    const id = await emailOf(TENANT_A, p);
+    await db.superPool.query(
+      `UPDATE communications.property_channel_setting SET deleted_at = now() WHERE property_id = $1`,
+      [p],
+    );
+    await holdRepo((r) => r.release(now, { kind: 'not_enabled' }));
+    expect(await messageRow(id)).toMatchObject({ not_before: now, held_for: null });
+  });
+
+  it('OQ-452: a property release frees that property only, even in a tenant-wide transaction (another property stays held)', async () => {
+    const p1 = await freshProperty(true);
+    const p2 = await freshProperty(true);
+    const m1 = await emailOf(TENANT_A, p1);
+    const m2 = await emailOf(TENANT_A, p2);
+    expect(await holdRepo((r) => r.release(now, { kind: 'property', propertyId: p1 }))).toBe(1);
+    expect(await messageRow(m1)).toMatchObject({ not_before: now, held_for: null });
+    expect(await messageRow(m2)).toMatchObject({ not_before: WINDOW_END, held_for: 'quiet_hours' });
+  });
+});
+
+describe('CT ADR-0004 / OQ-325 migration 0143: the checks and the restrictive property policy, by behaviour', () => {
+  it('COM-09 / OQ-449: the database refuses a start or an end with anything around HH:MM (anchored format)', async () => {
+    for (const [start, end] of [
+      ['22:00', '07:00x'],
+      ['22:00', '107:00'],
+      ['22:00', ' 07:00'],
+      ['22:00x', '07:00'],
+      ['122:00', '07:00'],
+    ])
+      await expect(
+        db.superPool.query(
+          `INSERT INTO communications.property_channel_setting
+             (id, tenant_id, property_id, enabled_channels, quiet_hours_start, quiet_hours_end)
+           VALUES ($1, $2, $3, ARRAY['in_app'], $4, $5)`,
+          [ids.next(), TENANT_A, ids.next(), start, end],
+        ),
+        `${start}-${end}`,
+      ).rejects.toThrow(/check constraint/);
+  });
+
+  it('OQ-325: a bypass row of a property must name its tenant (no orphan property row)', async () => {
+    await expect(
+      db.superPool.query(
+        `INSERT INTO communications.quiet_hours_bypass (id, tenant_id, property_id, notification_type) VALUES ($1, NULL, $2, 'announcement')`,
+        [ids.next(), ids.next()],
+      ),
+    ).rejects.toThrow(/check constraint/);
+  });
+
+  it("@isolation NFR-08: a property's own bypass row is read in that property's scope only (RESTRICTIVE property_scope)", async () => {
+    const p1 = ids.next();
+    const p2 = ids.next();
+    await db.superPool.query(
+      `INSERT INTO communications.quiet_hours_bypass (id, tenant_id, property_id, notification_type) VALUES ($1, $2, $3, 'booking_reminder')`,
+      [ids.next(), TENANT_A, p1],
+    );
+    const read = (propertyId: string) =>
+      withTenantTransaction(db.appPool, { tenantId: TENANT_A, propertyId }, (tx) =>
+        new PgQuietHoursBypassReader(tx.client).get(),
+      );
+    expect((await read(p1)).notificationTypes).toContain('booking_reminder');
+    expect((await read(p2)).notificationTypes).not.toContain('booking_reminder');
+  });
+});
+
+describe('CT OQ-325 migration 0143: the bypass rows are well formed and unique', () => {
+  const insertBypass = (cols: readonly string[], values: readonly unknown[]) =>
+    db.superPool.query(
+      `INSERT INTO communications.quiet_hours_bypass (id, ${cols.join(', ')})
+       VALUES (${['$1', ...cols.map((_, i) => '$' + String(i + 2))].join(', ')})`,
+      [ids.next(), ...values],
+    );
+
+  it('OQ-325: a notification type must be a lower-case snake_case name and a template key a dotted key, both bounded', async () => {
+    const t = ids.next();
+    await expect(insertBypass(['tenant_id', 'notification_type'], [t, 'Announcement'])).rejects.toThrow(
+      /check constraint/,
+    );
+    await expect(insertBypass(['tenant_id', 'notification_type'], [t, 'x'.repeat(51)])).rejects.toThrow(
+      /check constraint/,
+    );
+    await expect(insertBypass(['tenant_id', 'template_key'], [t, 'otp'])).rejects.toThrow(/check constraint/);
+    await expect(insertBypass(['tenant_id', 'template_key'], [t, 'identity.' + 'o'.repeat(100)])).rejects.toThrow(
+      /check constraint/,
+    );
+  });
+
+  it('OQ-325: the same entry cannot be stored twice in one scope (the platform list included); version starts at 1', async () => {
+    await expect(insertBypass(['notification_type'], ['payment_received'])).rejects.toThrow(/duplicate key/);
+    const t = ids.next();
+    await insertBypass(['tenant_id', 'template_key'], [t, 'receivables.receipt.issued']);
+    await expect(insertBypass(['tenant_id', 'template_key'], [t, 'receivables.receipt.issued'])).rejects.toThrow(
+      /duplicate key/,
+    );
+    await expect(insertBypass(['tenant_id', 'notification_type', 'version'], [t, 'announcement', 0])).rejects.toThrow(
+      /check constraint/,
+    );
+  });
+});
+
+// ---- I7 slice 8 fix pass (R56.3): the contract-tester probes (real code) ----
+
+// ---- contract-tester PROBES (I7 slice 8), real code, expected to pass: append to
+// packages/infrastructure/communications/test/quiet-hours.int.test.ts (after quiet-hours.infra.int.test.append.ts, whose
+// freshProperty() helper they use).
+
+describe('PROBE COM-09 / OQ-452 a held message when the window is edited or switched off (real PostgreSQL)', () => {
+  it('COM-09 / OQ-452: at 23:30 IST the window is moved to 23:45 to 07:00: the PUT frees the hold and the next sweep sends it once', async () => {
+    const p = await freshProperty(false);
+    const s = new ChannelSettingsService(settingsDeps());
+    const ta = actor('TENANT_ADMIN', TENANT_A, p);
+    const on = await s.put(
+      ta,
+      p,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: { enabled: true, start: '22:00', end: '07:00' } },
+      meta,
+    );
+    expect(on.ok).toBe(true);
+    const id = await emailOf(TENANT_A, p);
+    expect(await messageRow(id)).toMatchObject({ not_before: WINDOW_END, held_for: 'quiet_hours' });
+    const moved = await s.put(
+      ta,
+      p,
+      { version: 1, enabledChannels: ['in_app', 'email'], quietHours: { enabled: true, start: '23:45', end: '07:00' } },
+      meta,
+    );
+    expect(moved.ok).toBe(true);
+    expect(await messageRow(id)).toMatchObject({ not_before: INSIDE, held_for: null });
+    now = new Date(INSIDE.getTime() + 3 * 60_000); // 23:33 IST: outside the new window
+    const d = new DispatchService(deps());
+    await d.sweep(TENANT_A);
+    await d.sweep(TENANT_A);
+    expect(email.sent.filter((m) => m.clientReference === id)).toHaveLength(1);
+    expect(await messageRow(id)).toMatchObject({ status: 'sent', attempts: 1 });
+  });
+
+  // R54 adaptation: the PUT now moves the hold straight to 08:00 IST (no release-then-re-hold); the end state is unchanged.
+  it('COM-09 / OQ-452 / R54: at 23:30 IST the window is extended to 22:00 to 08:00: the hold moves to 08:00 IST and stays until then', async () => {
+    const p = await freshProperty(false);
+    const s = new ChannelSettingsService(settingsDeps());
+    const ta = actor('TENANT_ADMIN', TENANT_A, p);
+    await s.put(
+      ta,
+      p,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: { enabled: true, start: '22:00', end: '07:00' } },
+      meta,
+    );
+    const id = await emailOf(TENANT_A, p);
+    await s.put(
+      ta,
+      p,
+      { version: 1, enabledChannels: ['in_app', 'email'], quietHours: { enabled: true, start: '22:00', end: '08:00' } },
+      meta,
+    );
+    now = new Date(INSIDE.getTime() + 3 * 60_000);
+    await new DispatchService(deps()).sweep(TENANT_A);
+    expect(email.sent.filter((m) => m.clientReference === id)).toHaveLength(0);
+    expect(await messageRow(id)).toEqual({
+      status: 'queued',
+      attempts: 0,
+      not_before: new Date('2026-12-15T02:30:00.000Z'),
+      held_for: 'quiet_hours',
+    });
+  });
+
+  it('COM-09 / OQ-452: switching quiet hours off by PUT frees the hold in the same transaction; the next sweep sends it once', async () => {
+    const p = await freshProperty(false);
+    const s = new ChannelSettingsService(settingsDeps());
+    const ta = actor('TENANT_ADMIN', TENANT_A, p);
+    await s.put(
+      ta,
+      p,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: { enabled: true, start: '22:00', end: '07:00' } },
+      meta,
+    );
+    const id = await emailOf(TENANT_A, p);
+    await s.put(
+      ta,
+      p,
+      {
+        version: 1,
+        enabledChannels: ['in_app', 'email'],
+        quietHours: { enabled: false, start: '22:00', end: '07:00' },
+      },
+      meta,
+    );
+    expect(await messageRow(id)).toMatchObject({ not_before: INSIDE, held_for: null });
+    now = new Date(INSIDE.getTime() + 3 * 60_000);
+    await new DispatchService(deps()).sweep(TENANT_A);
+    expect(email.sent.filter((m) => m.clientReference === id)).toHaveLength(1);
+  });
+
+  it('COM-09: a held message dispatched exactly at the window end (07:00:00.000 IST) is sent, not held again (end exclusive)', async () => {
+    const p = await freshProperty(true);
+    const id = await emailOf(TENANT_A, p);
+    now = WINDOW_END;
+    const r = await new DispatchService(deps()).dispatch({ tenantId: TENANT_A, propertyId: p, messageId: id });
+    expect(r.status).toBe('sent');
+    expect(await messageRow(id)).toMatchObject({ status: 'sent', attempts: 1 });
+  });
+
+  it('COM-09 / Q-12: flag on but the property quiet hours disabled: a notice at 23:30 IST is sent at once by dispatch', async () => {
+    const p = await freshProperty(true);
+    await db.superPool.query(
+      `UPDATE communications.property_channel_setting SET quiet_hours_enabled = false WHERE property_id = $1`,
+      [p],
+    );
+    const id = await emailOf(TENANT_A, p);
+    expect(await messageRow(id)).toMatchObject({ not_before: null, held_for: null });
+    expect(
+      (await new DispatchService(deps()).dispatch({ tenantId: TENANT_A, propertyId: p, messageId: id })).status,
+    ).toBe('sent');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// I7 slice 8 fix pass (R53, R54, R56, R57; ADR-0018 Amendment G1) on PostgreSQL.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+const outboxOf = (aggregateId: string) =>
+  superRows<{ type: string; property_id: string | null; payload: Record<string, unknown> }>(
+    `SELECT type, property_id, payload FROM communications.outbox_event WHERE aggregate_id = $1 ORDER BY id`,
+    [aggregateId],
+  );
+const RESCHEDULED = 'communications.message.rescheduled.v1';
+
+describe('R53 / OQ-448 migration 0145: the invitation is on the stored bypass list', () => {
+  it('R53: the platform row identity.invitation exists (version 1) and every tenant reads it', async () => {
+    expect(
+      await superRows(
+        `SELECT id::text, tenant_id, property_id, notification_type, version FROM communications.quiet_hours_bypass
+          WHERE template_key = 'identity.invitation'`,
+      ),
+    ).toEqual([
+      {
+        id: '01936f00-0145-7000-8001-000000000001',
+        tenant_id: null,
+        property_id: null,
+        notification_type: null,
+        version: 1,
+      },
+    ]);
+    const read = await withTenantTransaction(db.appPool, { tenantId: ids.next() }, (tx) =>
+      new PgQuietHoursBypassReader(tx.client).get(),
+    );
+    expect(read.templateKeys).toContain('identity.invitation');
+  });
+});
+
+describe('R54 / OQ-452 the move of a property holds (one UPDATE) and its timed dispatch', () => {
+  const holdRepo = <T>(fn: (r: PgQuietHoldRepository) => Promise<T>, propertyId?: string) =>
+    withTenantTransaction(db.appPool, { tenantId: TENANT_A, ...(propertyId ? { propertyId } : {}) }, (tx) =>
+      fn(new PgQuietHoldRepository(tx.client, clock)),
+    );
+
+  it('R54: move sets every hold of the property still ahead of now to the new end (still held) and returns only the rows it changed', async () => {
+    const p = await freshProperty(true);
+    const m1 = await emailOf(TENANT_A, p);
+    const m2 = await emailOf(TENANT_A, p);
+    const later = new Date('2026-12-15T02:30:00.000Z');
+    const moved = await holdRepo((r) => r.move(now, { kind: 'property', propertyId: p }, later));
+    expect(moved.map((m) => m.id).sort()).toEqual([m1, m2].sort());
+    for (const m of moved) expect(m).toEqual({ id: m.id, propertyId: p, channel: 'email', notBefore: later });
+    expect(await messageRow(m1)).toMatchObject({ not_before: later, held_for: 'quiet_hours' });
+    expect(await holdRepo((r) => r.move(now, { kind: 'property', propertyId: p }, later))).toEqual([]);
+    const freed = await holdRepo((r) => r.move(now, { kind: 'property', propertyId: p }, null));
+    expect(freed.map((m) => m.notBefore)).toEqual([now, now]);
+    expect(await messageRow(m2)).toMatchObject({ not_before: now, held_for: null });
+  });
+
+  it('R54 / OQ-452: at 23:30 IST a window PUT to 22:00 to 08:00 moves the hold and writes its message.rescheduled.v1 in the same transaction', async () => {
+    const p = await freshProperty(false);
+    const s = new ChannelSettingsService(settingsDeps());
+    const ta = actor('TENANT_ADMIN', TENANT_A, p);
+    const night = { enabled: true, start: '22:00', end: '07:00' };
+    await s.put(ta, p, { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night }, meta);
+    const id = await emailOf(TENANT_A, p);
+    await s.put(
+      ta,
+      p,
+      { version: 1, enabledChannels: ['in_app', 'email'], quietHours: { ...night, end: '08:00' } },
+      meta,
+    );
+    const end = new Date('2026-12-15T02:30:00.000Z');
+    expect(await messageRow(id)).toMatchObject({ not_before: end, held_for: 'quiet_hours' });
+    expect((await outboxOf(id)).filter((e) => e.type === RESCHEDULED)).toEqual([
+      { type: RESCHEDULED, property_id: p, payload: { messageId: id, channel: 'email', notBefore: end.toISOString() } },
+    ]);
+  });
+
+  it('m7 / R54: a PUT that fails after the move rolls the move back with its transaction (the hold and the setting are unchanged)', async () => {
+    const p = await freshProperty(false);
+    const night = { enabled: true, start: '22:00', end: '07:00' };
+    const ta = actor('TENANT_ADMIN', TENANT_A, p);
+    await new ChannelSettingsService(settingsDeps()).put(
+      ta,
+      p,
+      { version: 0, enabledChannels: ['in_app', 'email'], quietHours: night },
+      meta,
+    );
+    const id = await emailOf(TENANT_A, p);
+    const base = new PgCommunicationsSettingsUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock });
+    const failing: CommunicationsSettingsDeps = {
+      ...settingsDeps(),
+      uow: {
+        run: (scope, fn) =>
+          base.run(scope, (tx) => {
+            const h = tx.quietHolds!;
+            return fn({
+              ...tx,
+              quietHolds: {
+                hold: (i, u) => h.hold(i, u),
+                release: (n, w) => h.release(n, w),
+                move: async (n, w, u) => {
+                  await h.move(n, w, u);
+                  throw new Error('synthetic failure after the move');
+                },
+              },
+            });
+          }),
+      },
+    };
+    await expect(
+      new ChannelSettingsService(failing).put(
+        ta,
+        p,
+        { version: 1, enabledChannels: ['in_app', 'email'], quietHours: { ...night, enabled: false } },
+        meta,
+      ),
+    ).rejects.toThrow(/synthetic failure/);
+    expect(await messageRow(id)).toMatchObject({ not_before: WINDOW_END, held_for: 'quiet_hours' });
+    expect(
+      await superRows(
+        `SELECT version, quiet_hours_enabled FROM communications.property_channel_setting WHERE property_id = $1`,
+        [p],
+      ),
+    ).toEqual([{ version: 1, quiet_hours_enabled: true }]);
+    expect((await outboxOf(id)).filter((e) => e.type === RESCHEDULED)).toEqual([]);
+  });
+
+  it('R54 / OQ-451 / O5: a re-hold at dispatch writes a queued -> queued quiet_hours message event and its message.rescheduled.v1', async () => {
+    const p = await freshProperty(true);
+    now = new Date('2026-12-14T16:29:00.000Z'); // 21:59 IST: queued to send at once
+    const id = await emailOf(TENANT_A, p);
+    now = new Date('2026-12-14T16:31:00.000Z'); // 22:01 IST
+    expect(await new DispatchService(deps()).dispatch({ tenantId: TENANT_A, propertyId: p, messageId: id })).toEqual({
+      status: 'held',
+      notBefore: WINDOW_END,
+    });
+    expect(
+      await superRows(
+        `SELECT from_status, to_status, code FROM communications.message_event WHERE message_id = $1 ORDER BY at, id`,
+        [id],
+      ),
+    ).toEqual([
+      { from_status: null, to_status: 'queued', code: null },
+      { from_status: 'queued', to_status: 'queued', code: 'quiet_hours' },
+    ]);
+    expect((await outboxOf(id)).map((e) => [e.type, e.payload.notBefore])).toEqual([
+      ['communications.message.queued.v1', null],
+      [RESCHEDULED, WINDOW_END.toISOString()],
+    ]);
+  });
+
+  it('n1: a held message sent at the window end has its hold mark cleared by the attempt (held_for is NULL on the sent row)', async () => {
+    const p = await freshProperty(true);
+    const id = await emailOf(TENANT_A, p);
+    now = WINDOW_END;
+    expect(
+      (await new DispatchService(deps()).dispatch({ tenantId: TENANT_A, propertyId: p, messageId: id })).status,
+    ).toBe('sent');
+    expect(await messageRow(id)).toMatchObject({ status: 'sent', held_for: null });
+  });
+
+  it('m7 / BR-COM-06: a message held across a month end (31 January 23:30 IST to 1 February 07:00 IST) is metered once, in the month it is sent', async () => {
+    const t = ids.next();
+    const p = ids.next();
+    PROPS[p] = t;
+    await db.superPool.query(
+      `INSERT INTO communications.property_channel_setting
+         (id, tenant_id, property_id, enabled_channels, quiet_hours_enabled, quiet_hours_start, quiet_hours_end)
+       VALUES ($1, $2, $3, ARRAY['in_app', 'email'], true, '22:00', '07:00')`,
+      [ids.next(), t, p],
+    );
+    const m = ids.next();
+    const memberDeps = (): DeliveryDeps => ({
+      ...deps(),
+      members: {
+        getMembers: async (_t, _p, list) =>
+          list.map((id) => ({
+            id,
+            name: 'Synthetic Resident',
+            email: 'resident@example.test',
+            mobile: null,
+            status: 'active',
+          })),
+      },
+    });
+    now = new Date('2027-01-31T18:00:00.000Z');
+    const r = request(t, p, m);
+    await new IntakeService(memberDeps()).handle(r);
+    const [row] = await superRows<{ id: string }>(
+      `SELECT id FROM communications.message WHERE source_event_id = $1 AND channel = 'email'`,
+      [r.eventId],
+    );
+    const end = new Date('2027-02-01T01:30:00.000Z');
+    expect(await messageRow(row!.id)).toMatchObject({ not_before: end, held_for: 'quiet_hours' });
+    const usage = () =>
+      superRows<{ usage_month: string; channel: string; count: number }>(
+        `SELECT usage_month, channel, count::int AS count FROM communications.usage_counter WHERE tenant_id = $1 ORDER BY usage_month`,
+        [t],
+      );
+    expect(await usage()).toEqual([]);
+    now = end;
+    await new DispatchService(memberDeps()).dispatch({ tenantId: t, propertyId: p, messageId: row!.id });
+    await new DispatchService(memberDeps()).sweep(t);
+    expect(await usage()).toEqual([{ usage_month: '2027-02', channel: 'email', count: 1 }]);
+  });
+});
+
+describe('R56 the reads fail safe and lock on PostgreSQL', () => {
+  it('R56: a bypass read that fails (lock timeout) throws without spoiling the transaction: the next statement still runs', async () => {
+    const locker = await db.superPool.connect();
+    try {
+      await locker.query('BEGIN');
+      await locker.query('LOCK TABLE communications.quiet_hours_bypass IN ACCESS EXCLUSIVE MODE');
+      const after = await withTenantTransaction(db.appPool, { tenantId: TENANT_A }, async (tx) => {
+        await tx.client.query(`SET LOCAL lock_timeout = '200ms'`);
+        await expect(new PgQuietHoursBypassReader(tx.client).get()).rejects.toThrow(/lock timeout/);
+        const { rows } = await tx.client.query<{ one: number }>('SELECT 1 AS one');
+        return rows[0]?.one;
+      });
+      expect(after).toBe(1);
+    } finally {
+      await locker.query('ROLLBACK');
+      locker.release();
+    }
+  });
+
+  it('R56.2: the setting read FOR SHARE (intake and fan-out with quiet hours on) makes a concurrent window PUT wait for the hold to commit', async () => {
+    const p = await freshProperty(true);
+    const uow = new PgCommunicationsSettingsUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock });
+    const other = await db.superPool.connect();
+    try {
+      await uow.run({ tenantId: TENANT_A, propertyId: p, userId: null }, async (tx) => {
+        expect((await tx.channelSettings.get({ forShare: true }))?.quietHours).toEqual({
+          enabled: true,
+          start: '22:00',
+          end: '07:00',
+        });
+        await other.query('BEGIN');
+        await other.query(`SET LOCAL lock_timeout = '200ms'`);
+        await expect(
+          other.query(
+            `UPDATE communications.property_channel_setting SET quiet_hours_end = '08:00' WHERE property_id = $1`,
+            [p],
+          ),
+        ).rejects.toThrow(/lock timeout/);
+        await other.query('ROLLBACK');
+      });
+    } finally {
+      other.release();
+    }
+  });
+});
+
+describe('R57 / COM-09 the holds follow the property timezone on PostgreSQL (tenancy.property.updated.v1)', () => {
+  it('R57: an eastward move (Asia/Tokyo) brings the hold earlier, a westward one (Asia/Dubai) takes it later; each is rescheduled; the inbox dedupes', async () => {
+    const p = await freshProperty(true);
+    const id = await emailOf(TENANT_A, p);
+    const changed = (eventId: string) =>
+      new DispatchService(deps()).propertyChanged({ eventId, tenantId: TENANT_A, propertyId: p });
+    ZONES[p] = 'Asia/Tokyo';
+    const east = ids.next();
+    expect(await changed(east)).toEqual({ moved: 1 });
+    expect(await messageRow(id)).toMatchObject({
+      not_before: new Date('2026-12-14T22:00:00.000Z'),
+      held_for: 'quiet_hours',
+    });
+    expect(await changed(east)).toEqual({ moved: 0 });
+    ZONES[p] = 'Asia/Dubai';
+    expect(await changed(ids.next())).toEqual({ moved: 1 });
+    expect(await messageRow(id)).toMatchObject({
+      not_before: new Date('2026-12-15T03:00:00.000Z'),
+      held_for: 'quiet_hours',
+    });
+    expect((await outboxOf(id)).filter((e) => e.type === RESCHEDULED).map((e) => e.payload.notBefore)).toEqual([
+      '2026-12-14T22:00:00.000Z',
+      '2026-12-15T03:00:00.000Z',
+    ]);
+    expect(
+      await superRows(
+        `SELECT count(*)::int AS n FROM communications.inbox_event WHERE consumer = $1 AND event_id = $2`,
+        ['communications.quiet-hours-zone', east],
+      ),
+    ).toEqual([{ n: 1 }]);
   });
 });
