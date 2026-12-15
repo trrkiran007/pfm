@@ -311,7 +311,10 @@ export class IntakeService {
         ? await this.d.consent.consentedUsers(tenantId, userIds, propertyId)
         : new Set<string>();
     // I7 slice 8 (COM-09, Q-12): the flag, read before our transaction, only for a property's notice that is decided.
-    const quietOn = deciding && propertyId ? await quietHoursOn(this.d.quietHoursFlag, tenantId) : false;
+    const quietOn =
+      deciding && propertyId
+        ? await quietHoursOn(this.d.quietHoursFlag, tenantId, { monitor: this.d.monitor, stage: 'intake' })
+        : false;
 
     const now = this.d.clock.now();
     const sourceType = input.eventType;
@@ -339,7 +342,12 @@ export class IntakeService {
         await tx.inbox.record(consumer, input.eventId, tenantId);
         return out;
       }
-      const setting = propertyId ? await tx.channelSettings.get() : null;
+      // R56.2: with quiet hours on, the setting is read FOR SHARE: a window PUT waits for this hold to commit, then moves it.
+      const setting = propertyId
+        ? quietOn
+          ? await tx.channelSettings.get({ forShare: true })
+          : await tx.channelSettings.get()
+        : null;
       const propertyChannels = setting?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS;
       // COM-09 / BR-COM-05: the property's window and the stored bypass list, with the flag on only (otherwise null).
       const quietHours = await quietHoursInputOf({

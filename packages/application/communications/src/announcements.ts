@@ -971,9 +971,11 @@ async function channelFacts(
   tx: CommunicationsAnnouncementTx,
   channels: readonly ChannelKind[],
   memberIds: readonly string[],
+  quietOn = false,
 ): Promise<ChannelFacts> {
   const persons: PersonRef[] = memberIds.map((id) => ({ kind: 'member', id }));
-  const setting = await tx.channelSettings.get();
+  // R56.2: with quiet hours on, FOR SHARE: a window PUT waits until this chunk's holds have committed, then moves them.
+  const setting = quietOn ? await tx.channelSettings.get({ forShare: true }) : await tx.channelSettings.get();
   return {
     propertyChannels: setting?.enabledChannels ?? DEFAULT_PROPERTY_CHANNELS,
     quietHours: setting?.quietHours ?? null,
@@ -1104,7 +1106,9 @@ export class AnnouncementFanOut {
     const blocked: IntakeSkipReason | null = !property || property.status === 'archived' ? 'property_archived' : null;
     const plan = blocked ? [] : await this.d.plans.enabledChannels(tenantId);
     // I7 slice 8 (COM-09, Q-12): the flag, read once per run before the chunk transactions.
-    const quietOn = blocked ? false : await quietHoursOn(this.d.quietHoursFlag, tenantId);
+    const quietOn = blocked
+      ? false
+      : await quietHoursOn(this.d.quietHoursFlag, tenantId, { monitor: this.d.monitor, stage: 'fan_out' });
     let notified = 0;
     for (;;) {
       const peek = await this.d.uow.run(scope, (tx) => tx.announcementRecipients.pendingPeek(id, chunk));
@@ -1182,7 +1186,7 @@ export class AnnouncementFanOut {
         });
       return;
     }
-    const facts = await channelFacts(tx, a.channels, memberIds);
+    const facts = await channelFacts(tx, a.channels, memberIds, quietOn);
     const inAppRevision = a.channels.includes('in_app') ? await inAppRevisionOf(tx) : null;
     // COM-09 / BR-COM-05: announcements respect quiet hours: external channels are held until the window ends.
     const quietHours = await quietHoursInputOf({

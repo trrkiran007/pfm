@@ -16,6 +16,8 @@ import {
   messageMachine,
   noticeMergeValues,
   quietHoursHoldFor,
+  quietWindowEnd,
+  QUIET_HOURS_HELD_FOR,
   renderTemplate,
   renderWhatsApp,
   sendDeadline,
@@ -33,7 +35,18 @@ import { resolveNotices } from './notice-facts';
 import type { StoredWhatsAppMapping } from './ports';
 import { meterAcceptedSend, type MeteringOutcome } from './settings-services';
 import { DUES_REMINDER_TEMPLATE_KEY, effectiveRule } from './reminders';
-import { QUIET_HOURS_HELD_METRIC, QUIET_HOURS_RELEASED_METRIC, quietHoursInputOf, quietHoursOn } from './quiet-hours';
+import {
+  QUIET_HOURS_FLAG_UNAVAILABLE,
+  QUIET_HOURS_HELD_METRIC,
+  QUIET_HOURS_PROPERTY_MISSING,
+  QUIET_HOURS_RELEASED_METRIC,
+  QUIET_HOURS_ZONE_CONSUMER,
+  quietHoursInputOf,
+  quietHoursOn,
+  quietZoneOf,
+  scheduleMoved,
+} from './quiet-hours';
+import type { MovedHold } from './settings-ports';
 
 /** I7 slice 5 (OQ-322): the receipt notices whose email attaches the receipt PDF (the copy's for a duplicate). */
 export const RECEIPT_ATTACHMENT_KEYS: ReadonlySet<string> = new Set([
@@ -156,7 +169,9 @@ export class DispatchService {
     // I7 slice 8 (COM-09): the flag `com.quiet_hours` is read with the property facts, before any transaction opens.
     const [facts, quietOn] = await Promise.all([
       propertyId ? this.d.properties.facts(tenantId, [propertyId]) : Promise.resolve([]),
-      propertyId ? quietHoursOn(this.d.quietHoursFlag, tenantId) : Promise.resolve(false),
+      propertyId
+        ? quietHoursOn(this.d.quietHoursFlag, tenantId, { monitor: this.d.monitor, stage: 'dispatch' })
+        : Promise.resolve(false),
     ]);
     const property = propertyId ? (facts.find((p) => p.id === propertyId) ?? null) : null;
     const now = this.d.clock.now();
@@ -211,8 +226,22 @@ export class DispatchService {
           quietHours,
           now,
         });
-        if (until)
-          return (await tx.quietHolds.hold(row.id, until)) ? ({ held: until, channel: row.channel } as const) : null;
+        if (until) {
+          if (!(await tx.quietHolds.hold(row.id, until))) return null;
+          // O5 (COM-07): the delivery log shows the re-hold; R54: its timed dispatch at the window end, in this transaction.
+          await tx.messages.appendEvent({
+            id: this.d.ids.next(),
+            messageId: row.id,
+            fromStatus: 'queued',
+            toStatus: 'queued',
+            code: QUIET_HOURS_HELD_FOR,
+            at: now,
+          });
+          await scheduleMoved(tx.outbox, tenantId, [
+            { id: row.id, propertyId: row.propertyId, channel: row.channel, notBefore: until },
+          ]);
+          return { held: until, channel: row.channel } as const;
+        }
       }
       const attempts = row.attempts + 1;
       await tx.messages.recordAttempt(row.id, attempts, leaseUntil(now));
@@ -399,13 +428,27 @@ export class DispatchService {
     const now = this.d.clock.now();
     // I7 slice 8 (COM-09, OQ-452): held messages are released (due now) when the flag is off for the tenant, or the quiet hours
     // of their property are not enabled any more; the due read below then dispatches them. Dispatch re-checks every claim.
+    // R54: each freed message gets its own dispatch now (message.rescheduled.v1), so a large release never waits on SWEEP_BATCH.
+    // R56: a flag read that fails is counted and only this tick's release is skipped; the due read below still runs.
     if (this.d.quietHoursFlag) {
-      const on = await this.d.quietHoursFlag.isOn(tenantId);
-      const released = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, async (tx) =>
-        tx.quietHolds ? tx.quietHolds.release(now, on ? { kind: 'not_enabled' } : { kind: 'all' }) : 0,
-      );
-      if (released > 0)
-        this.d.monitor.count(QUIET_HOURS_RELEASED_METRIC, { tenantId, reason: on ? 'not_enabled' : 'flag_off' });
+      let on: boolean | null;
+      try {
+        on = await this.d.quietHoursFlag.isOn(tenantId);
+      } catch {
+        this.d.monitor.count(QUIET_HOURS_FLAG_UNAVAILABLE, { tenantId, stage: 'sweep' });
+        on = null;
+      }
+      if (on !== null) {
+        const which = on ? ({ kind: 'not_enabled' } as const) : ({ kind: 'all' } as const);
+        const released = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, async (tx) => {
+          if (!tx.quietHolds) return 0;
+          const moved = await tx.quietHolds.move(now, which, null);
+          await scheduleMoved(tx.outbox, tenantId, moved);
+          return moved.length;
+        });
+        if (released > 0)
+          this.d.monitor.count(QUIET_HOURS_RELEASED_METRIC, { tenantId, reason: on ? 'not_enabled' : 'flag_off' });
+      }
     }
     const due = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, (tx) =>
       tx.messages.claimableIds(now, new Date(now.getTime() - STRANDED_AFTER_MS), opts.limit ?? SWEEP_BATCH),
@@ -416,6 +459,40 @@ export class DispatchService {
       if (r.status !== 'skipped' && r.status !== 'held') dispatched += 1;
     }
     return { dispatched };
+  }
+
+  /**
+   * R57 (COM-09; ADR-0018 Amendment G1): Tenancy reported a change of the property (`tenancy.property.updated.v1`, its timezone
+   * among others). With the flag on, the property's holds are moved to the end of the window in the zone the property has now
+   * (Tenancy's published facts), or released when the window no longer covers now, so a hold computed in the old zone is never
+   * late (east) nor early (west). Deduplicated on the inbox; only holds whose end changes are written and rescheduled. With the
+   * flag off nothing is done (the sweep releases flag-off holds); without facts for the property nothing is moved (counted).
+   */
+  async propertyChanged(input: {
+    readonly eventId: string;
+    readonly tenantId: string;
+    readonly propertyId: string;
+  }): Promise<{ readonly moved: number }> {
+    const { eventId, tenantId, propertyId } = input;
+    const on = await quietHoursOn(this.d.quietHoursFlag, tenantId, { monitor: this.d.monitor, stage: 'zone' });
+    if (!on) return { moved: 0 };
+    const facts = await this.d.properties.facts(tenantId, [propertyId]);
+    const property = facts.find((p) => p.id === propertyId) ?? null;
+    const now = this.d.clock.now();
+    return this.d.uow.run({ tenantId, propertyId, userId: null }, async (tx) => {
+      if (await tx.inbox.seen(QUIET_HOURS_ZONE_CONSUMER, eventId)) return { moved: 0 };
+      let moved: readonly MovedHold[] = [];
+      if (tx.quietHolds && property) {
+        const setting = (await tx.channelSettings.get({ forShare: true }))?.quietHours;
+        const zone = setting?.enabled ? quietZoneOf(property.timezone, this.d.monitor, tenantId, 'zone') : null;
+        const until =
+          setting && zone ? quietWindowEnd(now, { start: setting.start, end: setting.end, timeZone: zone }) : null;
+        moved = await tx.quietHolds.move(now, { kind: 'property', propertyId }, until);
+        await scheduleMoved(tx.outbox, tenantId, moved);
+      } else if (!property) this.d.monitor.count(QUIET_HOURS_PROPERTY_MISSING, { tenantId, stage: 'zone' });
+      await tx.inbox.record(QUIET_HOURS_ZONE_CONSUMER, eventId, tenantId);
+      return { moved: moved.length };
+    });
   }
 
   private async prepare(

@@ -34,6 +34,13 @@ export const CommunicationsEvents = {
    * author's user id (null without one). Ids and a code only.
    */
   AnnouncementAutoCancelled: 'communications.announcement.auto-cancelled.v1',
+  /**
+   * I7 slice 8 fix (R54, COM-09): a queued message's `not_before` was set again by quiet hours (a re-hold at dispatch, a window
+   * PUT, a release by the sweep, a property zone change); written with the change in one transaction. The relay delays its
+   * dispatch job until `notBefore` (the timed release); the sweep is the safety net. Payload: the message id, its channel and
+   * `notBefore`. Ids and codes only.
+   */
+  MessageRescheduled: 'communications.message.rescheduled.v1',
 } as const;
 
 /** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */

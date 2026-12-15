@@ -27,6 +27,7 @@ import {
   USAGE_TIME_ZONE,
   validatePropertyChannels,
   validateQuietHours,
+  quietWindowEnd,
   type ChannelKind,
   type ConsentAction,
   type ConsentRecord,
@@ -50,7 +51,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { CommunicationsEvents, PREFERENCE_BACKFILL_CONSUMER } from './events';
 import type { PropertyMessagingFacts, R, WhatsAppConsentQuery } from './ports';
-import { quietHoursOn, sameQuietHours } from './quiet-hours';
+import { quietHoursOn, sameQuietHours, scheduleMoved } from './quiet-hours';
 import type {
   CommunicationsSettingsDeps,
   CommunicationsSettingsTx,
@@ -390,8 +391,9 @@ export class ChannelSettingsService {
   /**
    * COM-08, COM-09 (I7 slice 8): the channels, and with the flag on the quiet hours (version-checked together: one row, one
    * version). With the flag off a body that sets quiet hours is 404 FEATURE_DISABLED. Enabling them on a property whose timezone
-   * is not valid is 422 PROPERTY_TIMEZONE_INVALID. A change of the quiet hours releases the property's held messages in the same
-   * transaction; dispatch holds again whatever the new window still covers (OQ-452). Audited before and after.
+   * is not valid is 422 PROPERTY_TIMEZONE_INVALID. A change of the quiet hours moves the property's held messages in the same
+   * transaction to the new window's end, or frees them when it does not cover now (OQ-452 as changed by R54). Audited before and
+   * after.
    */
   async put(actor: Actor, propertyId: string, input: ChannelSettingsUpdate, meta: RequestMeta): R<ChannelSettingsView> {
     const e = await this.enter(actor, propertyId, meta, true);
@@ -435,9 +437,16 @@ export class ChannelSettingsService {
             ...(quietOn ? { quietHours: { ...afterQuiet } } : {}),
           },
         });
-        // OQ-452: a changed window frees the property's held messages now; dispatch re-checks each against the new one.
-        if (quiet && !sameQuietHours(beforeQuiet, quiet) && tx.quietHolds)
-          await tx.quietHolds.release(this.d.clock.now(), { kind: 'property', propertyId });
+        // OQ-452 as changed by R54: a changed window moves the property's held messages, in this transaction, to the end of the
+        // new window computed once (or frees them when it does not cover now), and schedules each moved message's dispatch.
+        if (quiet && !sameQuietHours(beforeQuiet, quiet) && tx.quietHolds) {
+          const now = this.d.clock.now();
+          const until = quiet.enabled
+            ? quietWindowEnd(now, { start: quiet.start, end: quiet.end, timeZone: e.value.facts.timezone })
+            : null;
+          const moved = await tx.quietHolds.move(now, { kind: 'property', propertyId }, until);
+          await scheduleMoved(tx.outbox, tenantId, moved);
+        }
         return ok(settingsView(propertyId, { ...saved, quietHours: afterQuiet }, plan, quietOn));
       }),
     );

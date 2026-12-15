@@ -94,7 +94,11 @@ export interface StoredChannelSetting {
 }
 
 export interface PropertyChannelSettingRepository {
-  get(opts?: { readonly forUpdate?: boolean }): Promise<StoredChannelSetting | null>;
+  /**
+   * `forUpdate`: the settings PUT. `forShare` (R56.2): intake and the fan-out with quiet hours on, so a window PUT waits until a
+   * hold made against the old window has committed, and then moves it.
+   */
+  get(opts?: { readonly forUpdate?: boolean; readonly forShare?: boolean }): Promise<StoredChannelSetting | null>;
   /** False when the property already has its row. COM-09: `quietHours` given are stored; otherwise the column defaults. */
   insert(
     id: string,
@@ -129,12 +133,25 @@ export type QuietHoldRelease =
   | { readonly kind: 'all' }
   | { readonly kind: 'not_enabled' };
 
+/** R54: one held message whose `not_before` a move changed (its timed dispatch is scheduled from this). */
+export interface MovedHold {
+  readonly id: string;
+  readonly propertyId: string | null;
+  readonly channel: string;
+  readonly notBefore: Date;
+}
+
 /** COM-09: the quiet-hours holds of queued messages (`message.not_before` with `held_for = 'quiet_hours'`). */
 export interface QuietHoldRepository {
   /** Holds a queued message until `until` (lease cleared, no attempt spent). False when it is no longer queued. */
   hold(messageId: string, until: Date): Promise<boolean>;
-  /** Frees the queued messages still held past `now` (due at `now`, hold mark cleared); the count freed. */
+  /** Frees the queued messages still held past `now` (due at `now`, hold mark cleared); the count freed. `move(now, which, null)`. */
   release(now: Date, which: QuietHoldRelease): Promise<number>;
+  /**
+   * R54: one UPDATE: the queued messages still held past `now` move to `until` (still held), or with `until` null are freed (due
+   * at `now`, hold mark cleared). Only rows whose `not_before` changes are written and returned.
+   */
+  move(now: Date, which: QuietHoldRelease, until: Date | null): Promise<readonly MovedHold[]>;
 }
 
 /** BR-COM-06: the alert marker of a tenant and month (one at most). */
