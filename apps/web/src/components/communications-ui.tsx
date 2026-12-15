@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { canReadComms, enumKey, type Role } from '../lib/communications';
 import { t } from '../lib/i18n';
 import { applyLatest } from '../lib/latest-answer';
 import { apiMessage } from '../lib/messages';
 import { useSession } from '../lib/session';
+import { onUnreadChanged } from '../lib/unread-signal';
 import { useActiveProperty } from '../lib/use-property';
 import { Button, Notice } from './ui';
 
@@ -16,7 +17,8 @@ export type ReadState = 'loading' | 'ready' | 'error';
 
 /**
  * OQ-356: one read whose answer is applied only while it is still current (a later read, or a changed dependency, makes an
- * earlier answer stale and it is ignored). `reload` starts a fresh read.
+ * earlier answer stale and it is ignored). `reload` starts a fresh read of the same query and keeps the answer shown meanwhile;
+ * R64 m5: a changed dependency is another query, so the earlier answer is dropped at once (never shown as the new one's).
  */
 export function useLatestRead<T>(
   read: (() => Promise<{ data?: T; error?: unknown }>) | null,
@@ -26,8 +28,12 @@ export function useLatestRead<T>(
   const [error, setError] = useState<unknown>(null);
   const [state, setState] = useState<ReadState>('loading');
   const [tick, setTick] = useState(0);
+  const last = useRef<readonly unknown[] | null>(null);
   useEffect(() => {
     if (!read) return;
+    const changed = last.current === null || last.current.some((d, i) => !Object.is(d, deps[i]));
+    last.current = deps;
+    if (changed) setData(null);
     setState('loading');
     return applyLatest(
       () => read().catch(() => ({ error: { error: { code: 'NETWORK' } } })),
@@ -107,9 +113,11 @@ export function CommsGate({
       </p>
     );
   }
-  if (!prop.propertyId || !prop.enabled('communications')) return <Notice kind="error">{t('comms.moduleOff')}</Notice>;
+  if (!prop.propertyId || !prop.property || !prop.enabled('communications'))
+    return <Notice kind="error">{t('comms.moduleOff')}</Notice>;
   if (!allowed(roles)) return <Notice kind="error">{t('errors.FORBIDDEN')}</Notice>;
-  return <>{children({ propertyId: prop.propertyId, roles, timezone: prop.timezone })}</>;
+  // R64 n2: the screens use the property's own zone (known here), never a default one.
+  return <>{children({ propertyId: prop.propertyId, roles, timezone: prop.property.timezone })}</>;
 }
 
 /** A translated value of a closed API set (an unknown value shows as it came). */
@@ -127,10 +135,14 @@ export function StatusBadge({ prefix, value }: { prefix: string; value: string |
   );
 }
 
-/** COM-01: the bell in the header, with the server's unread count; re-read on every navigation (a stale answer is dropped). */
+/**
+ * COM-01: the bell in the header, with the server's unread count; re-read on every navigation and (R64 m6) whenever this page
+ * marks items read (a stale answer is dropped).
+ */
 export function NotificationBell() {
   const path = usePathname();
-  const { data } = useLatestRead(() => api.GET('/api/v1/me/notifications/unread-count'), [path]);
+  const { data, reload } = useLatestRead(() => api.GET('/api/v1/me/notifications/unread-count'), [path]);
+  useEffect(() => onUnreadChanged(reload), [reload]);
   const count = data?.count ?? 0;
   return (
     <Link

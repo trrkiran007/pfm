@@ -4,11 +4,17 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { api } from '../lib/api';
-import { MESSAGE_STATUSES, NOTIFICATION_TYPES, localInputToIso } from '../lib/communications';
+import {
+  EXTERNAL_CHANNELS,
+  MESSAGE_STATUSES,
+  NOTIFICATION_TYPES,
+  listReadState,
+  localInputToIso,
+} from '../lib/communications';
 import { formatInstant } from '../lib/format';
 import { t } from '../lib/i18n';
 import { EnumText, ReadStates, StatusBadge, useLatestRead } from './communications-ui';
-import { Button, Field } from './ui';
+import { Button, Field, Notice } from './ui';
 
 type Message = ResponseOf<'/api/v1/properties/{propertyId}/messages', 'get'>['items'][number];
 
@@ -32,10 +38,11 @@ export function MessageLog({
   const query = {
     limit: 50,
     ...(applied.status ? { status: applied.status as (typeof MESSAGE_STATUSES)[number] } : {}),
-    ...(applied.channel ? { channel: applied.channel as 'email' | 'whatsapp' } : {}),
+    ...(applied.channel ? { channel: applied.channel as (typeof EXTERNAL_CHANNELS)[number] } : {}),
     ...(applied.notificationType ? { notificationType: applied.notificationType } : {}),
-    ...(localInputToIso(applied.from) ? { from: localInputToIso(applied.from) as string } : {}),
-    ...(localInputToIso(applied.to) ? { to: localInputToIso(applied.to) as string } : {}),
+    // R64 m1: the filter times are wall times of the property's zone, as the log shows them.
+    ...(localInputToIso(applied.from, timezone) ? { from: localInputToIso(applied.from, timezone) as string } : {}),
+    ...(localInputToIso(applied.to, timezone) ? { to: localInputToIso(applied.to, timezone) as string } : {}),
     ...(unitId ? { unitId } : {}),
     ...(cursor ? { cursor } : {}),
   };
@@ -43,6 +50,12 @@ export function MessageLog({
     () => api.GET('/api/v1/properties/{propertyId}/messages', { params: { path: { propertyId }, query } }),
     [propertyId, unitId, JSON.stringify(applied), cursor],
   );
+  // R64 m5: another query (filters, unit, property) starts from its own first page; a later page appends.
+  const listKey = `${propertyId}|${unitId ?? ''}|${JSON.stringify(applied)}`;
+  useEffect(() => {
+    setItems([]);
+    setCursor(null);
+  }, [listKey]);
   useEffect(() => {
     if (read.data) setItems((prev) => (cursor ? [...prev, ...read.data!.items] : read.data!.items));
   }, [read.data, cursor]);
@@ -76,7 +89,7 @@ export function MessageLog({
         }}
       >
         {select('status', t('comms.messages.status'), MESSAGE_STATUSES, 'comms.messageStatus')}
-        {select('channel', t('comms.messages.channel'), ['email', 'whatsapp'], 'comms.channel')}
+        {select('channel', t('comms.messages.channel'), EXTERNAL_CHANNELS, 'comms.channel')}
         {select('notificationType', t('comms.messages.type'), NOTIFICATION_TYPES, 'comms.type')}
         <Field
           label={t('comms.messages.from')}
@@ -95,7 +108,7 @@ export function MessageLog({
         </div>
       </form>
       <ReadStates
-        state={items.length > 0 ? 'ready' : read.state}
+        state={listReadState({ rows: items.length, appending: cursor !== null, state: read.state })}
         error={read.error}
         empty={items.length === 0}
         onReload={read.reload}
@@ -150,6 +163,7 @@ export function MessageLog({
             </tbody>
           </table>
         </div>
+        {cursor !== null && read.state === 'error' && <Notice kind="error">{t('comms.moreFailed')}</Notice>}
         {read.data?.pageInfo.hasNextPage && (
           <div className="mt-3">
             <Button variant="secondary" onClick={() => setCursor(read.data?.pageInfo.nextCursor ?? null)}>

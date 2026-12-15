@@ -1,12 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { AUDIENCE_KINDS, OCCUPANCY_TYPES } from '../lib/communications';
+import { AUDIENCE_KINDS, OCCUPANCY_TYPES, listReadState, missingPicks } from '../lib/communications';
 import { t } from '../lib/i18n';
 import { ReadStates, useLatestRead } from './communications-ui';
+import { Button } from './ui';
 
 type Kind = (typeof AUDIENCE_KINDS)[number];
+type Choice = { id: string; label: string };
 
 /**
  * COM-04 (OQ-326, OQ-327): the audience builder. The choices come from the server's lists (structure nodes, unit types, members);
@@ -82,21 +84,56 @@ function Choices({
   onToggle: (ids: string[]) => void;
 }) {
   const [q, setQ] = useState('');
-  const read = useLatestRead<Array<{ id: string; label: string }>>(async () => {
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [rows, setRows] = useState<Choice[]>([]);
+  // R64 m9: towers and unit types are unpaged lists (the whole list in one answer); members page with "Show more" and search.
+  const read = useLatestRead<{ items: Choice[]; next: string | null }>(async () => {
     if (source === 'nodes') {
       const r = await api.GET('/api/v1/properties/{propertyId}/structure-nodes', { params: { path: { propertyId } } });
-      return r.data ? { data: r.data.items.map((n) => ({ id: n.id, label: n.name })) } : { error: r.error };
+      return r.data
+        ? { data: { items: r.data.items.map((n) => ({ id: n.id, label: n.name })), next: null } }
+        : { error: r.error };
     }
     if (source === 'types') {
       const r = await api.GET('/api/v1/properties/{propertyId}/unit-types', { params: { path: { propertyId } } });
-      return r.data ? { data: r.data.items.map((n) => ({ id: n.id, label: n.name })) } : { error: r.error };
+      return r.data
+        ? { data: { items: r.data.items.map((n) => ({ id: n.id, label: n.name })), next: null } }
+        : { error: r.error };
     }
     const r = await api.GET('/api/v1/properties/{propertyId}/members', {
-      params: { path: { propertyId }, query: { limit: 50, ...(q ? { q } : {}) } },
+      params: { path: { propertyId }, query: { limit: 50, ...(q ? { q } : {}), ...(cursor ? { cursor } : {}) } },
     });
-    return r.data ? { data: r.data.items.map((n) => ({ id: n.id, label: n.name })) } : { error: r.error };
-  }, [propertyId, source, q]);
-  const items = read.data ?? [];
+    return r.data
+      ? {
+          data: {
+            items: r.data.items.map((n) => ({ id: n.id, label: n.name })),
+            next: r.data.pageInfo.hasNextPage ? (r.data.pageInfo.nextCursor ?? null) : null,
+          },
+        }
+      : { error: r.error };
+  }, [propertyId, source, q, cursor]);
+  useEffect(() => setRows([]), [propertyId, source, q]);
+  useEffect(() => {
+    if (read.data) setRows((prev) => (cursor ? [...prev, ...read.data!.items] : read.data!.items));
+  }, [read.data, cursor]);
+  // R64 m9: a member picked earlier but not on the loaded pages is still shown (by its own read) and can be removed.
+  const missing = source === 'members' ? missingPicks(picked, rows) : [];
+  const others = useLatestRead<Choice[]>(
+    missing.length === 0
+      ? null
+      : async () => {
+          const found = await Promise.all(
+            missing.map((memberId) =>
+              api.GET('/api/v1/properties/{propertyId}/members/{memberId}', {
+                params: { path: { propertyId, memberId } },
+              }),
+            ),
+          );
+          return { data: missing.map((id, i) => ({ id, label: found[i]?.data?.name ?? id })) };
+        },
+    [propertyId, missing.join(',')],
+  );
+  const toggle = (id: string, on: boolean) => onToggle(on ? [...picked, id] : picked.filter((x) => x !== id));
   return (
     <div className="flex flex-col gap-2">
       {source === 'members' && (
@@ -105,24 +142,46 @@ function Choices({
           <input
             className="rounded-md border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setCursor(null);
+              setQ(e.target.value);
+            }}
           />
         </label>
       )}
-      <ReadStates state={read.state} error={read.error} empty={items.length === 0} onReload={read.reload}>
+      <ReadStates
+        state={listReadState({ rows: rows.length, appending: cursor !== null, state: read.state })}
+        error={read.error}
+        empty={rows.length === 0}
+        onReload={read.reload}
+      >
         <div className="flex max-h-60 flex-col gap-1 overflow-y-auto">
-          {items.map((i) => (
+          {rows.map((i) => (
             <label key={i.id} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={picked.includes(i.id)}
-                onChange={(e) => onToggle(e.target.checked ? [...picked, i.id] : picked.filter((x) => x !== i.id))}
-              />
+              <input type="checkbox" checked={picked.includes(i.id)} onChange={(e) => toggle(i.id, e.target.checked)} />
               <span className="break-words">{i.label}</span>
             </label>
           ))}
         </div>
+        {read.data?.next && (
+          <div>
+            <Button variant="secondary" onClick={() => setCursor(read.data?.next ?? null)}>
+              {t('comms.more')}
+            </Button>
+          </div>
+        )}
       </ReadStates>
+      {missing.length > 0 && (
+        <fieldset className="flex flex-col gap-1">
+          <legend className="font-medium">{t('comms.audience.pickedElsewhere')}</legend>
+          {(others.data ?? missing.map((id) => ({ id, label: id }))).map((i) => (
+            <label key={i.id} className="flex items-center gap-2">
+              <input type="checkbox" checked onChange={(e) => toggle(i.id, e.target.checked)} />
+              <span className="break-words">{i.label}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
     </div>
   );
 }

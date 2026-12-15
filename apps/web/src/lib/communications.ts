@@ -4,6 +4,8 @@
  * floor, consent, plan limits, audience counts, quiet hours) is computed by the API (API-04). Nothing here decides an outcome.
  */
 
+import { localInZoneToInstant } from './zoned-time';
+
 export type Role = 'TENANT_ADMIN' | 'PROPERTY_MANAGER' | 'ACCOUNTANT' | 'FRONT_DESK' | 'AUDITOR' | 'CONSUMER' | string;
 
 const has = (roles: readonly Role[], wanted: readonly Role[]) => roles.some((r) => wanted.includes(r));
@@ -29,8 +31,14 @@ export const canSeeUsage = (roles: readonly Role[]) => roles.includes('TENANT_AD
 /** OQ-396 / R34: an in-person share is a staff update (tenant admin, property manager). */
 export const canShareInvitations = (roles: readonly Role[]) => has(roles, COMMS_EDITORS);
 
-/** Closed sets of API values the screens translate (each has an en.json key under its prefix). */
+/**
+ * Closed sets of API values the screens translate (each has an en.json key under its prefix). R64 n2: each equals its enum in
+ * the committed OpenAPI document (communications-contract-sets.test.ts). NOTIFICATION_TYPES is the BRD catalogue; the contract
+ * leaves the type open (a pattern), so it has no enum to follow.
+ */
 export const CHANNELS = ['in_app', 'email', 'whatsapp'] as const;
+/** R64 n2: the channels the delivery log filters by (the external ones; in-app items are not messages). */
+export const EXTERNAL_CHANNELS = ['email', 'whatsapp'] as const;
 export const MESSAGE_STATUSES = ['queued', 'sent', 'delivered', 'read', 'failed', 'cancelled'] as const;
 export const ANNOUNCEMENT_STATUSES = ['draft', 'scheduled', 'sending', 'sent', 'cancelled'] as const;
 export const APPROVAL_STATUSES = ['pending', 'approved', 'rejected', 'paused'] as const;
@@ -115,11 +123,30 @@ export function parseOffsets(text: string): number[] {
     .map((s) => (/^-?\d+$/.test(s) ? Number(s) : Number.NaN));
 }
 
-/** A `datetime-local` value (wall clock, no zone) as an ISO instant read in the browser's zone, or null when empty or bad. */
-export function localInputToIso(value: string): string | null {
-  if (!value) return null;
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+/**
+ * R64 m1: a `datetime-local` value (wall clock, no zone) as the ISO instant of that wall time in the property's zone (as every
+ * time on these screens is shown), never the browser's; null when empty or bad.
+ */
+export function localInputToIso(value: string, timeZone: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+  const iso = localInZoneToInstant(value, timeZone);
+  return Number.isNaN(Date.parse(iso)) ? null : iso;
+}
+
+/** R64 m1: an instant as the `datetime-local` value of its wall time in the property's zone ('' for none). */
+export function isoToLocalInput(iso: string | null | undefined, timeZone: string): string {
+  if (!iso) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(new Date(iso));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
 }
 
 /** The audience body for the builder's choice; ids come from the server's lists (no audience is computed here). */
@@ -160,7 +187,55 @@ export function pickedOf(audience: { kind: string } & Record<string, unknown>): 
   return Array.isArray(list) ? list.map(String) : [];
 }
 
-/** The message a failed cancel shows: a 409 means the announcement went out first (OQ-428: no recall in MVP). */
+/**
+ * The message a failed cancel shows. R64 m2: INVALID_STATE means the announcement went out first (OQ-428: no recall in MVP);
+ * VERSION_CONFLICT means it changed since it was read (reload and look again).
+ */
 export function cancelFailureKey(code: string | undefined): string | null {
-  return code === 'INVALID_STATE' || code === 'VERSION_CONFLICT' ? 'comms.announcements.cancelLost' : null;
+  if (code === 'INVALID_STATE') return 'comms.announcements.cancelLost';
+  if (code === 'VERSION_CONFLICT') return 'comms.announcements.changedReload';
+  return null;
+}
+
+/**
+ * R64 M1: Count, Send now and Schedule act on the saved announcement; while the form has unsaved changes they are refused with
+ * this notice (save first, then act on the new version).
+ */
+export function sendBlockedKey(dirty: boolean): string | null {
+  return dirty ? 'comms.announcements.unsaved' : null;
+}
+
+/** R61: the delivery state of an invitation as the server reports it (absent: sent). */
+export function invitationDeliveryKey(delivery: string | null | undefined): string {
+  if (delivery === 'awaiting_in_person') return 'comms.share.awaiting';
+  if (delivery === 'shared_in_person') return 'comms.share.shared';
+  return 'comms.share.sent';
+}
+
+/**
+ * R61: what the share screen offers. Awaiting: issue a link. Shared: issuing another link kills the one already handed over, so
+ * it is offered only after a confirmation. Sent (no delivery): nothing to share.
+ */
+export function shareStep(delivery: string | null | undefined, confirmed: boolean): 'issue' | 'confirm' | 'none' {
+  if (delivery === 'awaiting_in_person') return 'issue';
+  if (delivery === 'shared_in_person') return confirmed ? 'issue' : 'confirm';
+  return 'none';
+}
+
+/**
+ * R64 m5 (OQ-356): the state a paged list shows. Rows are shown only while they answer the current query: a new query (filter,
+ * property) starts from its own read; a later page of the same query keeps the rows already shown while it loads or fails.
+ */
+export function listReadState(o: {
+  readonly rows: number;
+  readonly appending: boolean;
+  readonly state: 'loading' | 'ready' | 'error';
+}): 'loading' | 'ready' | 'error' {
+  return o.appending && o.rows > 0 ? 'ready' : o.state;
+}
+
+/** R64 m9: the picked ids the loaded choices do not show (an edit must still see and be able to remove them). */
+export function missingPicks(picked: readonly string[], loaded: ReadonlyArray<{ readonly id: string }>): string[] {
+  const shown = new Set(loaded.map((l) => l.id));
+  return picked.filter((p) => !shown.has(p));
 }

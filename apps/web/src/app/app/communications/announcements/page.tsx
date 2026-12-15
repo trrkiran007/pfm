@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { AudienceBuilder } from '../../../../components/announcement-audience';
 import {
   CommsGate,
@@ -48,6 +48,7 @@ function Announcements({ ctx }: { ctx: CommsCtx }) {
     [propertyId, status],
   );
   const items = read.data?.items ?? [];
+  const bodyId = useId();
   const [form, setForm] = useState({
     title: '',
     body: '',
@@ -127,15 +128,19 @@ function Announcements({ ctx }: { ctx: CommsCtx }) {
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
               />
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="font-medium">{t('comms.announcements.bodyField')}</span>
+              {/* A label outside the field: a wrapping label would add the text typed to the field's accessible name. */}
+              <div className="flex flex-col gap-1 text-sm">
+                <label htmlFor={bodyId} className="font-medium">
+                  {t('comms.announcements.bodyField')}
+                </label>
                 <textarea
+                  id={bodyId}
                   required
                   className="min-h-[8rem] rounded-md border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
                   value={form.body}
                   onChange={(e) => setForm({ ...form, body: e.target.value })}
                 />
-              </label>
+              </div>
               <AudienceBuilder
                 propertyId={propertyId}
                 kind={form.kind}

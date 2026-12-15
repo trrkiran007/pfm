@@ -1,9 +1,16 @@
 import { createBookingNoticeDisplayQueries } from '@propsquare/application-bookings';
 import {
+  AnnouncementFanOut,
   createAnnouncementTitleQuery,
   DispatchService,
+  DuesReminderScheduler,
   InAppCentreService,
   IntakeService,
+  NoticeDeferred,
+  PreferenceBackfill,
+  QUIET_HOURS_FLAG,
+  RecordedWhatsAppConsent,
+  type CommunicationsSettingsDeps,
   type DeliveryDeps,
   type InAppItemView,
 } from '@propsquare/application-communications';
@@ -12,7 +19,12 @@ import {
   createStaffRecipientQueries,
   createUserContactQueries,
 } from '@propsquare/application-identity';
-import { createDuesReminderQueries, createNoticeDisplayQueries } from '@propsquare/application-receivables';
+import {
+  createAnnouncementAudienceQueries,
+  createDuesReminderQueries,
+  createNoticeDisplayQueries,
+} from '@propsquare/application-receivables';
+import { createResidencyAudienceQueries } from '@propsquare/application-residency';
 import { parseNotificationRequestedLeniently } from '@propsquare/contracts';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import {
@@ -20,9 +32,14 @@ import {
   FakeWhatsAppChannel,
   PgCommunicationsAnnouncementUnitOfWork,
   PgCommunicationsDeliveryUnitOfWork,
+  PgCommunicationsOpsSettings,
+  PgCommunicationsReminderUnitOfWork,
+  PgCommunicationsSettingsUnitOfWork,
+  PgSharedAlertWindows,
 } from '@propsquare/infrastructure-communications';
 import { PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
+import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { UuidV7Generator } from '@propsquare/platform';
 import type { Harness } from './harness';
 import { sql } from './receivables-s2';
@@ -39,6 +56,14 @@ export interface Delivered {
 }
 
 /**
+ * I7 slice 9 fix pass (owner ruling R64 M2): the delivery ports are the worker's production wiring (apps/worker/src/composition/
+ * build.ts, deliveryDepsOf and communicationsWorkerPorts) re-composed here over the API harness's published queries, because the
+ * API app may not import the worker app (dependency-cruiser apps-do-not-import-each-other). Only the provider adapters (fake
+ * email and WhatsApp), the jitter (0), the monitor (silent) and the web origin differ; e2e-worker-parity.int.test.ts fails if a
+ * port bound by the worker is missing here or is bound to a constant. In particular the WhatsApp consent is the recorded consent
+ * (RecordedWhatsAppConsent over the settings store), the quiet-hours flag reads com.quiet_hours through Tenancy, the plan limit
+ * is the plan's, and the preference backfill is the real one (run inline, as the worker does without a queue).
+ *
  * I7 slice 3 (COM-01, ADR-0018): the Communications steps of the worker for the API journeys, as e2e-worker.ts does for the
  * receivables steps: every unhandled `notification.requested.v1` of the bookings and receivables outboxes goes through intake
  * (preferences, plan channels, contacts read through the published queries of the API composition), and every queued message
@@ -58,22 +83,43 @@ export function communicationsPipeline(
   const bookingNotices = createBookingNoticeDisplayQueries(new PgBookingsUnitOfWork(audit));
   const email = new FakeEmailChannel();
   const whatsapp = new FakeWhatsAppChannel();
+  const monitor = { count: () => undefined, alert: () => undefined };
+  // As communicationsWorkerPorts binds them: the settings ports behind the recorded consent and the quiet-hours flag.
+  const settings: CommunicationsSettingsDeps = {
+    uow: new PgCommunicationsSettingsUnitOfWork(audit),
+    denials: { recordDenied: async () => undefined },
+    ids,
+    clock: h.clock,
+    properties: { facts: (t, p) => s.tenancyQueries.getPropertyMessagingFacts(t, p) },
+    modules: { isEnabled: (t, p) => s.tenancyQueries.isModuleEnabled(t, p, 'communications') },
+    plans: {
+      enabledChannels: (t) => s.tenancyQueries.getEnabledChannels(t),
+      monthlyNotificationLimit: async (t) => (await s.tenancyQueries.getPlanLimits(t))?.monthlyNotifications ?? null,
+    },
+    members: {
+      memberIdForUser: (i) => s.residencyQueries.memberIdForUser(i),
+      memberIdsForUsers: (i) => s.residencyQueries.memberIdsForUsers(i),
+    },
+    monitor,
+    quietHoursFlag: { isOn: async (t) => (await s.tenancyQueries.getFlags(t))[QUIET_HOURS_FLAG] === true },
+  };
+  const consent = new RecordedWhatsAppConsent(settings);
+  const preferenceBackfill = new PreferenceBackfill({
+    uow: settings.uow,
+    residency: { membersForPreferenceBackfill: (i) => s.residencyQueries.membersForPreferenceBackfill(i) },
+  });
   const deps: DeliveryDeps = {
     uow: new PgCommunicationsDeliveryUnitOfWork(audit),
     ids,
     clock: h.clock,
     jitter: () => 0,
-    properties: { facts: (t, p) => s.tenancyQueries.getPropertyMessagingFacts(t, p) },
-    plans: {
-      enabledChannels: (t) => s.tenancyQueries.getEnabledChannels(t),
-      monthlyNotificationLimit: async (t) => (await s.tenancyQueries.getPlanLimits(t))?.monthlyNotifications ?? null,
-    },
+    properties: settings.properties,
+    plans: settings.plans,
     members: { getMembers: (t, p, list) => s.residencyQueries.getMembers(t, p, list) },
     userContacts: createUserContactQueries(identity),
     staffNames: createStaffNameQueries(identity),
     staff: createStaffRecipientQueries(identity),
-    // The journeys grant no WhatsApp consent (OQ-330: WhatsApp is off until granted).
-    consent: { hasConsent: async () => false, consentedUsers: async () => new Set<string>() },
+    consent,
     display: {
       invoices: (t, p, i) => receivableNotices.invoices(t, p, i),
       receipts: (t, p, i) => receivableNotices.receipts(t, p, i),
@@ -85,16 +131,23 @@ export function communicationsPipeline(
     },
     email,
     whatsapp,
-    // R15 / R25 M4: members created in these journeys have no stored preferences; the tenant counts as backfilled (the defaults
-    // apply). The deferral on a missing marker is proven in the worker suite.
-    backfill: { isDone: async () => true, schedule: async () => undefined },
-    monitor: { count: () => undefined, alert: () => undefined },
+    // R25 M4: intake reads the marker; a missing one runs the tenant's backfill (inline, as the worker without a queue) and
+    // defers the notice, which `run` then redelivers once (at-least-once delivery, as the job retry does).
+    backfill: {
+      isDone: (t) => preferenceBackfill.isDone(t),
+      schedule: (t) => preferenceBackfill.run(t).then(() => undefined),
+    },
+    monitor,
+    ...(opts.receiptAttachments ? { receiptAttachments: opts.receiptAttachments } : {}),
+    webBaseUrl: 'http://localhost:3001',
+    opsSettings: new PgCommunicationsOpsSettings(h.built.pool),
+    alertWindows: new PgSharedAlertWindows(h.built.pool),
     // R44 m3: required; Receivables' published state read, as the worker binds it.
     invoiceStatus: { forInvoices: (t, p, list) => dues.forInvoices(t, p, list) },
     // I7 slice 9 (COM-04): the announcement title an announcement notice renders, as the worker binds it.
     announcementTitles: createAnnouncementTitleQuery(new PgCommunicationsAnnouncementUnitOfWork(audit)),
-    webBaseUrl: 'http://localhost:3001',
-    ...(opts.receiptAttachments ? { receiptAttachments: opts.receiptAttachments } : {}),
+    // I7 slice 8 (COM-09): the flag for intake's hold, dispatch's send-time re-check and the sweep's release (R64 M2).
+    ...(settings.quietHoursFlag ? { quietHoursFlag: settings.quietHoursFlag } : {}),
   };
   const intake = new IntakeService(deps);
   // R25 M1: the in-app centre as a member reads it (titles and bodies rendered on read); the caller is a stand-in user whose
@@ -121,12 +174,61 @@ export function communicationsPipeline(
     payload: Record<string, unknown>;
   };
 
+  // As communicationsWorkerPorts composes them (R64 M2): the announcement fan-out and the dues reminder scheduler.
+  const residencyAudience = createResidencyAudienceQueries(new PgResidencyUnitOfWork(audit), {
+    timezones: async (t, list) =>
+      list.length === 0
+        ? new Map()
+        : new Map((await s.tenancyQueries.getProperties(t, list)).map((b) => [b.id, b.timezone] as const)),
+  });
+  const announcementFanOut = new AnnouncementFanOut({
+    uow: new PgCommunicationsAnnouncementUnitOfWork(audit),
+    ids,
+    clock: h.clock,
+    properties: deps.properties,
+    plans: deps.plans,
+    directory: deps.members,
+    backfill: deps.backfill,
+    monitor,
+    audience: {
+      units: { getUnitFacts: (t: string, p: string) => s.registryQueries.getUnitFacts(t, p, null) },
+      members: residencyAudience,
+      defaulters: createAnnouncementAudienceQueries(new PgReceivablesUnitOfWork(audit)),
+      occupants: {
+        getPrimaryOccupants: (t: string, p: string, unitIds: readonly string[], asOf: Date) =>
+          s.residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      },
+    },
+    ...(deps.quietHoursFlag ? { quietHoursFlag: deps.quietHoursFlag } : {}),
+  });
+  const reminders = new DuesReminderScheduler({
+    uow: new PgCommunicationsReminderUnitOfWork(audit),
+    ids,
+    clock: h.clock,
+    properties: {
+      properties: async (t) =>
+        (await s.tenancyQueries.getProperties(t, null)).map((p) => ({
+          id: p.id,
+          status: p.status,
+          timezone: p.timezone,
+        })),
+    },
+    dues: { openInvoicesDueOn: (t, p, d) => dues.openInvoicesDueOn(t, p, d) },
+    monitor,
+    modules: { isEnabled: (t, p) => s.tenancyQueries.isModuleEnabled(t, p, 'communications') },
+  });
+
   return {
     email,
     whatsapp,
     /** I7 slice 5: the intake and dispatch services of this pipeline (the plan-limit notice is asked of intake directly). */
     intake,
     dispatch,
+    /** R64 M2: the delivery ports (production wiring, providers faked) and the worker's fan-out and reminder scheduler. */
+    deps,
+    consent,
+    announcementFanOut,
+    reminders,
     /** Runs intake on every unhandled request of the tenant, then dispatch on every unhandled queued message. */
     async run(tenantId: string): Promise<void> {
       for (const schema of ['bookings', 'receivables'] as const) {
@@ -141,12 +243,17 @@ export function communicationsPipeline(
           seen.add(r.id);
           const parsed = parseNotificationRequestedLeniently(r.payload);
           if (!parsed.success) throw new Error(`malformed request ${r.id}`);
-          await intake.handle({
+          const input = {
             eventId: r.id,
             eventType: r.type,
             tenantId: r.tenant_id,
             propertyId: r.property_id,
             request: { ...parsed.data },
+          };
+          // R25 M4: deferred while the tenant's backfill ran (inline here); the redelivery decides it.
+          await intake.handle(input).catch(async (e: unknown) => {
+            if (!(e instanceof NoticeDeferred)) throw e;
+            await intake.handle(input);
           });
         }
       }

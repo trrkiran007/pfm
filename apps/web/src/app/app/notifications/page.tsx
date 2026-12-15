@@ -5,9 +5,11 @@ import type { ResponseOf } from '@propsquare/contracts/client';
 import { ReadStates, useLatestRead } from '../../../components/communications-ui';
 import { Button, Card, Notice } from '../../../components/ui';
 import { api } from '../../../lib/api';
+import { listReadState } from '../../../lib/communications';
 import { formatInstant } from '../../../lib/format';
 import { t } from '../../../lib/i18n';
 import { apiMessage } from '../../../lib/messages';
+import { unreadChanged } from '../../../lib/unread-signal';
 import { useActiveProperty } from '../../../lib/use-property';
 
 type Item = ResponseOf<'/api/v1/me/notifications', 'get'>['items'][number];
@@ -23,6 +25,11 @@ export default function NotificationsPage() {
     () => api.GET('/api/v1/me/notifications', { params: { query: { limit: 50, ...(cursor ? { cursor } : {}) } } }),
     [cursor, prop.propertyId],
   );
+  // R64 m5: a first page replaces the rows, a later page of the same list appends; another property starts over.
+  useEffect(() => {
+    setItems([]);
+    setCursor(null);
+  }, [prop.propertyId]);
   useEffect(() => {
     if (page.data) setItems((prev) => (cursor ? [...prev, ...page.data!.items] : page.data!.items));
   }, [page.data, cursor]);
@@ -34,6 +41,8 @@ export default function NotificationsPage() {
     });
     if (!data) return setError(apiMessage(err));
     setItems((prev) => prev.map((i) => (i.id === itemId ? { ...i, readAt: data.readAt } : i)));
+    // R64 m6: the bell reads the server's count again.
+    unreadChanged();
   }
 
   async function markAll() {
@@ -43,6 +52,7 @@ export default function NotificationsPage() {
     setInfo(t('comms.centre.markedAll', { count: data.updated }));
     setCursor(null);
     page.reload();
+    unreadChanged();
   }
 
   const unread = items.some((i) => !i.readAt);
@@ -62,7 +72,7 @@ export default function NotificationsPage() {
         }
       >
         <ReadStates
-          state={items.length > 0 ? 'ready' : page.state}
+          state={listReadState({ rows: items.length, appending: cursor !== null, state: page.state })}
           error={page.error}
           empty={items.length === 0}
           onReload={page.reload}
@@ -88,6 +98,7 @@ export default function NotificationsPage() {
               </li>
             ))}
           </ul>
+          {cursor !== null && page.state === 'error' && <Notice kind="error">{t('comms.moreFailed')}</Notice>}
           {page.data?.pageInfo.hasNextPage && (
             <div className="mt-3">
               <Button variant="secondary" onClick={() => setCursor(page.data?.pageInfo.nextCursor ?? null)}>

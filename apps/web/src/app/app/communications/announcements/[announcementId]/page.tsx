@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { AudienceBuilder } from '../../../../../components/announcement-audience';
 import {
@@ -23,8 +23,10 @@ import {
   canCreateAnnouncements,
   canReadComms,
   cancelFailureKey,
+  isoToLocalInput,
   localInputToIso,
   pickedOf,
+  sendBlockedKey,
 } from '../../../../../lib/communications';
 import { errorCodeOf } from '../../../../../lib/errors';
 import { formatInstant } from '../../../../../lib/format';
@@ -40,7 +42,8 @@ type Channel = (typeof CHANNELS)[number];
  * COM-04 (I7 slice 7; OQ-326, OQ-338, OQ-428, R47, R49): one announcement. A draft or scheduled one is edited (version-checked),
  * its audience counted by the server, sent now or scheduled (Idempotency-Key), and cancelled. A cancel that loses to the send
  * (the tick took it first) is the server's 409 and is said so (OQ-428: no recall in MVP). Attachments upload through a signed
- * link and are confirmed by the server.
+ * link and are confirmed by the server. R64 M1: Count, Send now and Schedule act on the saved version, so they are disabled
+ * while the form has unsaved changes (with a notice to save first). R64 m1: the schedule time is a property-zone wall time.
  */
 export default function AnnouncementPage() {
   return <CommsGate allowed={canReadComms}>{(ctx) => <Detail ctx={ctx} />}</CommsGate>;
@@ -64,7 +67,12 @@ function Detail({ ctx }: { ctx: CommsCtx }) {
           {t('comms.announcements.back')}
         </Link>
       </p>
-      <ReadStates state={a ? 'ready' : read.state} error={read.error} onReload={read.reload}>
+      {/* R64 m5: the answer shown is this announcement's (a changed id drops the earlier one); a failed reload says so. */}
+      <ReadStates
+        state={read.state === 'error' ? 'error' : a ? 'ready' : read.state}
+        error={read.error}
+        onReload={read.reload}
+      >
         {a && <Body key={a.version} ctx={ctx} a={a} onChanged={read.reload} />}
       </ReadStates>
     </div>
@@ -75,14 +83,22 @@ function Body({ ctx, a, onChanged }: { ctx: CommsCtx; a: Announcement; onChanged
   const { propertyId } = ctx;
   const path = { propertyId, announcementId: a.id };
   const editable = (a.status === 'draft' || a.status === 'scheduled') && canCreateAnnouncements(ctx.roles);
-  const [form, setForm] = useState({
+  const [saved] = useState(() => ({
     title: a.title,
     body: a.body,
     kind: a.audience.kind as (typeof AUDIENCE_KINDS)[number],
     picked: pickedOf(a.audience as { kind: string } & Record<string, unknown>),
     channels: [...a.channels] as Channel[],
-  });
-  const [when, setWhen] = useState('');
+  }));
+  const [form, setForm] = useState(saved);
+  const bodyId = useId();
+  // R64 M1: unsaved edits (order of picks and channels does not matter).
+  const norm = (f: typeof saved) =>
+    JSON.stringify({ ...f, picked: [...f.picked].sort(), channels: [...f.channels].sort() });
+  const dirty = editable && norm(form) !== norm(saved);
+  const blocked = sendBlockedKey(dirty);
+  const [when, setWhen] = useState(() => isoToLocalInput(a.scheduledAt, ctx.timezone));
+  const whenIso = localInputToIso(when, ctx.timezone);
   const [counts, setCounts] = useState<Counts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -208,15 +224,19 @@ function Body({ ctx, a, onChanged }: { ctx: CommsCtx; a: Announcement; onChanged
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
           />
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">{t('comms.announcements.bodyField')}</span>
+          {/* A label outside the field: a wrapping label would add the text typed to the field's accessible name. */}
+          <div className="flex flex-col gap-1 text-sm">
+            <label htmlFor={bodyId} className="font-medium">
+              {t('comms.announcements.bodyField')}
+            </label>
             <textarea
+              id={bodyId}
               disabled={!editable}
               className="min-h-[8rem] rounded-md border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
               value={form.body}
               onChange={(e) => setForm({ ...form, body: e.target.value })}
             />
-          </label>
+          </div>
           <AudienceBuilder
             propertyId={propertyId}
             kind={form.kind}
@@ -247,11 +267,12 @@ function Body({ ctx, a, onChanged }: { ctx: CommsCtx; a: Announcement; onChanged
               <Button variant="secondary" disabled={busy} onClick={() => void save()}>
                 {t('common.save')}
               </Button>
-              <Button variant="secondary" disabled={busy} onClick={() => void preview()}>
+              <Button variant="secondary" disabled={busy || dirty} onClick={() => void preview()}>
                 {t('comms.announcements.count')}
               </Button>
             </div>
           )}
+          {blocked && <Notice kind="info">{t(blocked)}</Notice>}
           {counts && (
             <p role="status" className="text-sm">
               {t('comms.announcements.counts', {
@@ -268,7 +289,7 @@ function Body({ ctx, a, onChanged }: { ctx: CommsCtx; a: Announcement; onChanged
         <Card title={t('comms.announcements.sendTitle')}>
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap gap-2">
-              <Button disabled={busy} onClick={() => void send(null)}>
+              <Button disabled={busy || dirty} onClick={() => void send(null)}>
                 {t('comms.announcements.sendNow')}
               </Button>
             </div>
@@ -279,11 +300,7 @@ function Body({ ctx, a, onChanged }: { ctx: CommsCtx; a: Announcement; onChanged
                 value={when}
                 onChange={(e) => setWhen(e.target.value)}
               />
-              <Button
-                variant="secondary"
-                disabled={busy || !localInputToIso(when)}
-                onClick={() => void send(localInputToIso(when))}
-              >
+              <Button variant="secondary" disabled={busy || dirty || !whenIso} onClick={() => void send(whenIso)}>
                 {t('comms.announcements.schedule')}
               </Button>
             </div>

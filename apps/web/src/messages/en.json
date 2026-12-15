@@ -1486,5 +1486,16 @@
   "errors.PLAN_LIMIT_REACHED": "Your plan's limit is reached.",
   "errors.CHANNEL_NOT_IN_PLAN": "Your plan does not include this channel.",
   "errors.ACTIVE_PROPERTY_REQUIRED": "Choose a property first.",
-  "errors.PROPERTY_TIMEZONE_INVALID": "The property's time zone is not valid. Fix it in the property settings."
+  "errors.PROPERTY_TIMEZONE_INVALID": "The property's time zone is not valid. Fix it in the property settings.",
+  "comms.announcements.changedReload": "This announcement changed since you opened it. Reload it and check again before cancelling.",
+  "comms.announcements.unsaved": "You have unsaved changes. Save them first: counting, sending and scheduling use the saved announcement.",
+  "comms.share.shared": "Shared in person",
+  "comms.share.sharedHelp": "A link for this invitation was already handed over in person.",
+  "comms.share.reissue": "Issue a new link",
+  "comms.share.reissueWarning": "Issuing a new link stops the link already handed over from working. Only do this if the invitee lost it.",
+  "comms.share.reissueConfirm": "Yes, issue a new link",
+  "comms.share.reissueCancel": "Keep the current link",
+  "comms.audience.pickedElsewhere": "Also chosen (not in the list above)",
+  "comms.unitLog.notFound": "This unit was not found.",
+  "comms.moreFailed": "The next page could not be loaded."
 }
