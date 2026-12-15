@@ -34,3 +34,4 @@ export * from './events/communications';
 export * from './events/communications-settings';
 export * from './events/communications-reminders';
 export * from './events/communications-announcements';
+export * from './events/tenancy';

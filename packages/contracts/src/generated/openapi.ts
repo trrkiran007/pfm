@@ -5035,6 +5035,20 @@ export interface components {
       /** @description Staff reads only: the reason for a deduction (null when none); never on the member's own reads. */
       reason?: string | null;
     };
+    /** @description COM-09: the property's quiet hours: external notices (not in-app) raised inside the window are held until it ends, except payment confirmations, the OTP and the invitation. */
+    QuietHours: {
+      enabled: boolean;
+      /**
+       * @description Start of the window, HH:MM on the property wall clock (00:00 to 23:59), inclusive.
+       * @example 22:00
+       */
+      start: string;
+      /**
+       * @description End of the window, HH:MM on the property wall clock, exclusive; before the start means the window crosses midnight. Not equal to the start.
+       * @example 07:00
+       */
+      end: string;
+    };
     HealthResponse: {
       /** @enum {string} */
       status: 'ok';
@@ -10100,20 +10114,6 @@ export interface components {
       /** @enum {string} */
       whatsappConsent?: 'grant' | 'revoke';
     };
-    /** @description COM-09: present only while the flag com.quiet_hours is on for the tenant (the default 22:00 to 07:00, off, until set). */
-    QuietHours: {
-      enabled: boolean;
-      /**
-       * @description Start of the window, HH:MM on the property wall clock (00:00 to 23:59), inclusive.
-       * @example 22:00
-       */
-      start: string;
-      /**
-       * @description End of the window, HH:MM on the property wall clock, exclusive; before the start means the window crosses midnight. Not equal to the start.
-       * @example 07:00
-       */
-      end: string;
-    };
     CommunicationSettings: {
       /**
        * Format: uuid
@@ -10125,7 +10125,7 @@ export interface components {
       version: number;
       /** Format: date-time */
       updatedAt: string | null;
-      quietHours?: components['schemas']['QuietHours'];
+      quietHours?: components['schemas']['QuietHours'] & unknown;
     };
     UpdateCommunicationSettings: {
       version: number;

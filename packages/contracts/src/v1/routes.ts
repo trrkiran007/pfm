@@ -4238,6 +4238,9 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
   // I6 slice 10 fix (R38 / OQ-309): the booking answer's deposit is BookingDepositRead (the slice 8 fields plus the staff read's
   // `mode`); the slice 8 BookingDeposit stays documented as it was.
   registry.register('BookingDeposit', B.BookingDepositSchema);
+  // I7 slice 8 fix (O1): the QuietHours component is registered from its own schema, so its description is its own and the two
+  // properties that use it (CommunicationSettings, UpdateCommunicationSettings) each keep theirs beside the reference.
+  registry.register('QuietHours', CM.QuietHoursSchema);
   const headers = z.object({
     [CLIENT_VERSION_HEADER]: z.string().optional().openapi({ description: 'Client semver (API-05).' }),
   });

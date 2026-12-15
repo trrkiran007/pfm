@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOOKINGS_NOTIFICATION_REQUESTED_V1,
+  MESSAGE_RESCHEDULED_V1,
+  MessageRescheduledPayloadSchema,
   IDENTITY_NOTIFICATION_REQUESTED_V1,
   NOTIFICATION_REQUESTED_EVENT_SCHEMAS,
   NotificationRequestedEnvelopeSchema,
@@ -10,6 +12,7 @@ import {
   parseNotificationRequestedLeniently,
 } from './communications';
 import { EVENT_TYPE_RE } from './envelope';
+import { PropertyUpdatedPayloadSchema, TENANCY_PROPERTY_UPDATED_V1 } from './tenancy';
 
 /**
  * I7 slice 0 (ADR-0018, ADR-0006, OQ-128, OQ-332, BR-COM-02, CLAUDE.md sections 9 and 10): the notification request a
@@ -193,8 +196,7 @@ describe('OQ-128 the intake consumer parses leniently', () => {
 });
 
 describe('R54 / R57 (I7 slice 8 fix pass) the timed dispatch of a held message and the property change it follows', () => {
-  it('R54: communications.message.rescheduled.v1 carries the message id, its external channel and the instant it is due (ids, a code, an instant)', async () => {
-    const { MESSAGE_RESCHEDULED_V1, MessageRescheduledPayloadSchema } = await import('./communications');
+  it('R54: communications.message.rescheduled.v1 carries the message id, its external channel and the instant it is due (ids, a code, an instant)', () => {
     expect(MESSAGE_RESCHEDULED_V1).toBe('communications.message.rescheduled.v1');
     expect(EVENT_TYPE_RE.test(MESSAGE_RESCHEDULED_V1)).toBe(true);
     const ok = { messageId: ID, channel: 'email', notBefore: '2026-12-15T01:30:00.000Z' };
@@ -208,8 +210,7 @@ describe('R54 / R57 (I7 slice 8 fix pass) the timed dispatch of a held message a
       expect(MessageRescheduledPayloadSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
   });
 
-  it('R57: tenancy.property.updated.v1 (the version and status Tenancy writes today) is parsed leniently by its consumers', async () => {
-    const { TENANCY_PROPERTY_UPDATED_V1, PropertyUpdatedPayloadSchema } = await import('./tenancy');
+  it('R57: tenancy.property.updated.v1 (the version and status Tenancy writes today) is parsed leniently by its consumers', () => {
     expect(TENANCY_PROPERTY_UPDATED_V1).toBe('tenancy.property.updated.v1');
     expect(PropertyUpdatedPayloadSchema.safeParse({ version: 3, status: 'active' }).success).toBe(true);
     expect(PropertyUpdatedPayloadSchema.safeParse({ version: 3, status: 'active', later: 'x' }).success).toBe(true);

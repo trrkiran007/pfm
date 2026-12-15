@@ -7,6 +7,7 @@ import {
   UpdateCommunicationSettingsBody,
   UpdateNotificationPreferencesBody,
 } from './communications';
+import { generateOpenApiDocument } from '../openapi-registry';
 import { codesOf, V1_ROUTES } from './routes';
 
 /**
@@ -224,8 +225,7 @@ describe('CT COM-09 the transport bounds of quietHours (the documented maxLength
 });
 
 describe('O1 (I7 slice 8 fix pass) the OpenAPI wording of quiet hours', () => {
-  it('COM-09 / O1: the shared QuietHours component describes the setting; each property keeps its own description', async () => {
-    const { generateOpenApiDocument } = await import('../openapi-registry');
+  it('COM-09 / O1: the shared QuietHours component describes the setting; each property keeps its own description', () => {
     const schemas = generateOpenApiDocument('0.0.0-test').components?.schemas as Record<
       string,
       Record<string, unknown>

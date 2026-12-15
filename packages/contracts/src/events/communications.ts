@@ -166,6 +166,20 @@ export const MessageQueuedPayloadSchema = z.object({
 export type MessageQueuedPayload = z.infer<typeof MessageQueuedPayloadSchema>;
 
 /**
+ * I7 slice 8 fix (R54, COM-09; ADR-0018 Amendment G1): a queued message's hold was set again, moved or released (a re-hold at
+ * dispatch, a window PUT, a release by the sweep, a property zone change), written in that transaction. The relay delays its
+ * dispatch job until `notBefore` (the timed release); the sweep is the safety net. Additive: a new type. Ids, the channel and the
+ * instant only.
+ */
+export const MESSAGE_RESCHEDULED_V1 = 'communications.message.rescheduled.v1';
+export const MessageRescheduledPayloadSchema = z.object({
+  messageId: UuidSchema,
+  channel: z.enum(['email', 'whatsapp', 'sms', 'push']),
+  notBefore: z.string().datetime(),
+});
+export type MessageRescheduledPayload = z.infer<typeof MessageRescheduledPayloadSchema>;
+
+/**
  * I7 slice 4 (COM-07, ADR-0018 "Webhooks"): a verified provider callback was stored and matched to a message of this tenant; the
  * worker's consumer applies it forward-only. Ids only (additive; a breaking change is a new v2).
  */

@@ -241,10 +241,10 @@ export const UpdateNotificationPreferencesBody = z
   })
   .openapi('UpdateNotificationPreferences');
 
-/** COM-08: the channels a property enables, within its plan (quiet hours arrive with slice 8, COM-09). */
 /**
  * COM-09 (I7 slice 8, P1 behind the flag com.quiet_hours): the property's quiet hours. Transport shape only: the HH:MM rule
- * (00:00 to 23:59) and start <> end are the domain's (400 VALIDATION_FAILED), one definition of each invariant.
+ * (00:00 to 23:59) and start <> end are the domain's (400 VALIDATION_FAILED), one definition of each invariant. O1: the
+ * component has its own description; each property that uses it describes its own presence.
  */
 export const QuietHoursSchema = z
   .object({
@@ -260,7 +260,10 @@ export const QuietHoursSchema = z
     }),
   })
   .strict()
-  .openapi('QuietHours');
+  .openapi('QuietHours', {
+    description:
+      "COM-09: the property's quiet hours: external notices (not in-app) raised inside the window are held until it ends, except payment confirmations, the OTP and the invitation.",
+  });
 
 export const CommunicationSettingsSchema = z
   .object({

@@ -134,6 +134,33 @@
           "decidedAt"
         ]
       },
+      "QuietHours": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "start": {
+            "type": "string",
+            "maxLength": 5,
+            "description": "Start of the window, HH:MM on the property wall clock (00:00 to 23:59), inclusive.",
+            "example": "22:00"
+          },
+          "end": {
+            "type": "string",
+            "maxLength": 5,
+            "description": "End of the window, HH:MM on the property wall clock, exclusive; before the start means the window crosses midnight. Not equal to the start.",
+            "example": "07:00"
+          }
+        },
+        "required": [
+          "enabled",
+          "start",
+          "end"
+        ],
+        "additionalProperties": false,
+        "description": "COM-09: the property's quiet hours: external notices (not in-app) raised inside the window are held until it ends, except payment confirmations, the OTP and the invitation."
+      },
       "HealthResponse": {
         "type": "object",
         "properties": {
@@ -14930,33 +14957,6 @@
         ],
         "additionalProperties": false
       },
-      "QuietHours": {
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "start": {
-            "type": "string",
-            "maxLength": 5,
-            "description": "Start of the window, HH:MM on the property wall clock (00:00 to 23:59), inclusive.",
-            "example": "22:00"
-          },
-          "end": {
-            "type": "string",
-            "maxLength": 5,
-            "description": "End of the window, HH:MM on the property wall clock, exclusive; before the start means the window crosses midnight. Not equal to the start.",
-            "example": "07:00"
-          }
-        },
-        "required": [
-          "enabled",
-          "start",
-          "end"
-        ],
-        "additionalProperties": false,
-        "description": "COM-09: present only while the flag com.quiet_hours is on for the tenant (the default 22:00 to 07:00, off, until set)."
-      },
       "CommunicationSettings": {
         "type": "object",
         "properties": {
@@ -14990,7 +14990,14 @@
             "format": "date-time"
           },
           "quietHours": {
-            "$ref": "#/components/schemas/QuietHours"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/QuietHours"
+              },
+              {
+                "description": "COM-09: present only while the flag com.quiet_hours is on for the tenant (the default 22:00 to 07:00, off, until set)."
+              }
+            ]
           }
         },
         "required": [
