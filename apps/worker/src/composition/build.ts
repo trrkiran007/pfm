@@ -388,6 +388,9 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     announcements: communications.announcementFanOut,
     // I7 slice 7 fix (R47): the author's in-app notice of an auto-cancelled announcement (appended last).
     announcementNotices: communications.intake,
+    // I7 slice 8 fix (R54, R57): the timed dispatch of held messages and the property zone consumer of the holds (appended last).
+    timedDispatch: communications.dispatch,
+    zones: communications.dispatch,
   }))
     dispatcher.register(handler);
   return dispatcher;

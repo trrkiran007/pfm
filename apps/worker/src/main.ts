@@ -26,6 +26,7 @@ import {
   ReceiptTokenVault,
 } from '@propsquare/infrastructure-receivables';
 import { DelayedError, Queue, Worker } from 'bullmq';
+import { timedDispatchJobOf } from './communications/delivery-handlers';
 import { communicationsScheduledJobs } from './communications/jobs';
 import {
   buildDispatcher,
@@ -234,6 +235,8 @@ async function main(): Promise<void> {
   // m4 / BR-COM-04 / slice 7 prep: the job of an event gets the largest retry budget of its consumers; each consumer keeps its own.
   const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, {
     attemptsFor: (type) => dispatcher.attemptsFor(type),
+    // I7 slice 8 fix (R54): a held message's dispatch waits until its hold ends (the sweep stays the safety net).
+    timedJobOf: (e) => timedDispatchJobOf(e, Date.now()),
   });
   // I5 slice 0 (BIL-07, ADR-0006): the relay feeds the render queue from the same outbox rows, keyed by the event id.
   const renderQueue = new Queue(RENDER_QUEUE, { connection, defaultJobOptions: renderJobOptions() });

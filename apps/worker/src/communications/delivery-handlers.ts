@@ -9,6 +9,7 @@ import {
   type CallbackProcessor,
   type DispatchService,
   type IntakeService,
+  QUIET_HOURS_ZONE_CONSUMER,
 } from '@propsquare/application-communications';
 import {
   ANNOUNCEMENT_AUTO_CANCELLED_V1,
@@ -20,7 +21,11 @@ import {
   DuesReminderDuePayloadSchema,
   IDENTITY_NOTIFICATION_REQUESTED_V1,
   MESSAGE_QUEUED_V1,
+  MESSAGE_RESCHEDULED_V1,
   MessageQueuedPayloadSchema,
+  MessageRescheduledPayloadSchema,
+  PropertyUpdatedPayloadSchema,
+  TENANCY_PROPERTY_UPDATED_V1,
   parseNotificationRequestedLeniently,
   PLAN_LIMIT_REACHED_V1,
   PlanLimitReachedPayloadSchema,
@@ -36,6 +41,7 @@ export const COMMUNICATIONS_DISPATCH_CONSUMER = 'communications.dispatch';
 
 type Intake = Pick<IntakeService, 'handle' | 'planLimitReached'>;
 type Dispatch = Pick<DispatchService, 'dispatch'>;
+type Zones = Pick<DispatchService, 'propertyChanged'>;
 type Callbacks = Pick<CallbackProcessor, 'process'>;
 type Reminders = Pick<IntakeService, 'duesReminderDue'>;
 type AnnouncementNotices = Pick<IntakeService, 'announcementAutoCancelled'>;
@@ -212,6 +218,65 @@ export class AnnouncementAutoCancelledHandler implements EventHandler {
   }
 }
 
+/**
+ * I7 slice 8 fix (R54, COM-09; ADR-0018 Amendment G1): the timed dispatch of one held message. The job of its rescheduled event is
+ * delayed by the relay until `notBefore` (timedDispatchJobOf); it then makes one dispatch attempt, which is a no-op when the message
+ * was sent meanwhile or is held later (a duplicate job sends nothing). A malformed payload throws (ids only).
+ */
+export class MessageRescheduledHandler implements EventHandler {
+  readonly consumer = COMMUNICATIONS_DISPATCH_CONSUMER;
+  readonly eventType = MESSAGE_RESCHEDULED_V1;
+
+  constructor(private readonly dispatcher: Dispatch) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = MessageRescheduledPayloadSchema.safeParse(event.payload);
+    if (!parsed.success) throw new Error(`malformed ${MESSAGE_RESCHEDULED_V1} payload for event ${event.id}`);
+    await this.dispatcher.dispatch({
+      tenantId: event.tenantId,
+      propertyId: event.propertyId,
+      messageId: parsed.data.messageId,
+    });
+  }
+}
+
+/**
+ * I7 slice 8 fix (R57, COM-09): Tenancy changed a property (its timezone among the fields): the property's quiet-hours holds move
+ * to the window end in its current zone (DispatchService.propertyChanged, deduplicated on its inbox). Parsed leniently; a payload
+ * outside the contract or an event without a property throws (ids only), so the queue retries and dead-letters it.
+ */
+export class PropertyZoneHandler implements EventHandler {
+  readonly consumer = QUIET_HOURS_ZONE_CONSUMER;
+  readonly eventType = TENANCY_PROPERTY_UPDATED_V1;
+
+  constructor(private readonly zones: Zones) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    if (!PropertyUpdatedPayloadSchema.safeParse(event.payload).success)
+      throw new Error(`malformed ${TENANCY_PROPERTY_UPDATED_V1} payload for event ${event.id}`);
+    if (event.propertyId === null)
+      throw new Error(`${TENANCY_PROPERTY_UPDATED_V1} without a property: event ${event.id}`);
+    await this.zones.propertyChanged({ eventId: event.id, tenantId: event.tenantId, propertyId: event.propertyId });
+  }
+}
+
+/**
+ * I7 slice 8 fix (R54): the job of a held `message.queued.v1` (notBefore set) or of a `message.rescheduled.v1` waits until
+ * `notBefore` and is keyed `<messageId>@<notBefore epoch ms>`, so the same timed dispatch is queued once however often it is
+ * named (BullMQ 5 refuses a custom id with a single ':'). Every other event keeps `jobId = event id` and runs at once (null).
+ */
+export function timedDispatchJobOf(
+  event: EventEnvelope,
+  nowMs: number,
+): { readonly jobId: string; readonly delayMs: number } | null {
+  if (event.type !== MESSAGE_QUEUED_V1 && event.type !== MESSAGE_RESCHEDULED_V1) return null;
+  const p = event.payload as { readonly messageId?: unknown; readonly notBefore?: unknown };
+  if (typeof p.messageId !== 'string' || typeof p.notBefore !== 'string') return null;
+  const at = Date.parse(p.notBefore);
+  if (Number.isNaN(at)) return null;
+  return { jobId: `${p.messageId}@${at}`, delayMs: Math.max(0, at - nowMs) };
+}
+
 export const deliveryHandlers = (s: {
   readonly intake: Intake;
   readonly dispatch: Dispatch;
@@ -223,6 +288,10 @@ export const deliveryHandlers = (s: {
   readonly announcements?: Announcements;
   /** I7 slice 7 fix (R47): the author's notice of an auto-cancelled announcement (appended last when given). */
   readonly announcementNotices?: AnnouncementNotices;
+  /** I7 slice 8 fix (R54): the timed dispatch of held messages (appended last when given). */
+  readonly timedDispatch?: Dispatch;
+  /** I7 slice 8 fix (R57): the property zone consumer of the quiet-hours holds (appended last when given). */
+  readonly zones?: Zones;
 }): EventHandler[] => [
   new NoticeRequestedHandler(BOOKINGS_NOTIFICATION_REQUESTED_V1, s.intake),
   new NoticeRequestedHandler(RECEIVABLES_NOTIFICATION_REQUESTED_V1, s.intake),
@@ -233,4 +302,6 @@ export const deliveryHandlers = (s: {
   ...(s.reminders ? [new DuesReminderDueHandler(s.reminders)] : []),
   ...(s.announcements ? [new AnnouncementSendRequestedHandler(s.announcements)] : []),
   ...(s.announcementNotices ? [new AnnouncementAutoCancelledHandler(s.announcementNotices)] : []),
+  ...(s.timedDispatch ? [new MessageRescheduledHandler(s.timedDispatch)] : []),
+  ...(s.zones ? [new PropertyZoneHandler(s.zones)] : []),
 ];
