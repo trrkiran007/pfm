@@ -94,7 +94,13 @@ describe('ORG-01 / ORG-02 tenants', () => {
       brandColour: '#112233',
       supportEmail: 's@example.test',
       legalAddress: address,
-      settings: { invitationExpiryDays: 3, mfaRequiredForStaff: true },
+      // A15 (R68): the settings carry the invitation issuance limits too; they persist like the others.
+      settings: {
+        invitationExpiryDays: 3,
+        mfaRequiredForStaff: true,
+        invitationIssuesPerUserPerHour: 5,
+        invitationIssuesPerTenantPerHour: 50,
+      },
       version: 2,
     };
     expect(await in_(t.id, (tx) => tx.tenants.update(next, 1), { userId: ACTOR })).toBe(true);
@@ -422,5 +428,21 @@ describe('ADR-0006 tenancy writes audit and outbox in the same transaction', () 
       'SELECT count(*)::int AS n FROM tenancy.outbox_event WHERE aggregate_id = $1',
     ])
       expect((await db.superPool.query(q, [p.id])).rows[0].n).toBe(1);
+  });
+});
+
+describe('R68 settings stored before R68 read with the defaults', () => {
+  it('R68: a tenant row whose settings lack the issuance limits reads them as 20 per user and 100 per tenant', async () => {
+    const t = await seedTenant('Tenant Old Settings');
+    await db.superPool.query(`UPDATE tenancy.tenant SET settings = $2 WHERE id = $1`, [
+      t.id,
+      JSON.stringify({ invitationExpiryDays: 4, mfaRequiredForStaff: false }),
+    ]);
+    expect((await in_(t.id, (tx) => tx.tenants.get(t.id)))?.settings).toEqual({
+      invitationExpiryDays: 4,
+      mfaRequiredForStaff: false,
+      invitationIssuesPerUserPerHour: 20,
+      invitationIssuesPerTenantPerHour: 100,
+    });
   });
 });

@@ -69,7 +69,8 @@ describe('R34 (M5) POST /tenant/invitations/{invitationId}/share contract', () =
     const share = V1_ROUTES[at + 1]!;
     expect(share.operationId).toBe('shareInvitation');
     expect(share).toMatchObject({ method: 'post', path: '/tenant/invitations/{invitationId}/share', auth: true });
-    expect(share.errors).toEqual([400, 403, 404, 409]);
+    // A15 (R68): a fresh link counts against the hourly issuance limits, so 429 RATE_LIMITED is documented too.
+    expect(share.errors).toEqual([400, 403, 404, 409, 429]);
     expect(share.body?.safeParse({ version: 1 }).success).toBe(true);
     expect(share.body?.safeParse({ version: 0 }).success).toBe(false);
     expect(share.body?.safeParse({ version: 1, token: 'x' }).success).toBe(false);
