@@ -246,14 +246,16 @@ describe('BR-COM-05 / COM-09 the quiet-hours step of the policy (last, after eve
       }),
     );
     expect(d.map(outcome)).toEqual(['allowed', 'allowed', 'allowed']);
-    const receipt = decideChannels(
+    // A15 (R56, BR-COM-05): payment confirmations are a fixed floor, so an empty stored list no longer holds a receipt (it was
+    // held here before the fix pass); an empty list still holds every notice the floor does not name.
+    const announcement = decideChannels(
       pass({
-        type: 'payment_received',
-        templateKey: 'receivables.receipt.issued',
+        type: 'announcement',
+        templateKey: 'communications.announcement',
         quietHours: quiet({ bypass: { notificationTypes: [], templateKeys: [] } }),
       }),
     );
-    expect(receipt.map(outcome)).toEqual([
+    expect(announcement.map(outcome)).toEqual([
       'allowed',
       `held:${WINDOW_END.toISOString()}`,
       `held:${WINDOW_END.toISOString()}`,

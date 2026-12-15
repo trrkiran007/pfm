@@ -230,6 +230,7 @@ describe('COM-09 / BR-COM-05 quiet hours and the stored bypass list (OQ-325)', (
         type: 'payment_received',
         templateKey: 'receivables.receipt.issued',
         property: { enabledChannels: ['in_app', 'email', 'whatsapp'], notificationTypes: ['payment_received'] },
+        preferences: [{ type: 'payment_received', channel: 'whatsapp', enabled: true }],
         quietHours: { bypass: empty, window: { start: '00:00', end: '23:59', timeZone: 'Asia/Kolkata' } },
       }),
     );

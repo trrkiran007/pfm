@@ -34,23 +34,36 @@ export const isNotificationType = (value: unknown): value is NotificationType =>
 
 /**
  * OQ-325 (BR-COM-05, COM-09): which notices are sent during quiet hours, stored as data rather than code: payment confirmations
- * (every `payment_received` notice: receipts and the paid-meanwhile notice) and the OTP (a template key with no type).
- * Everything else is held. The quiet-hours step itself is slice 8.
+ * (every `payment_received` notice: receipts and the paid-meanwhile notice), the OTP and (R53, OQ-448) the staff-initiated
+ * invitation, both template keys with no type. Everything else is held.
  */
 export interface QuietHoursBypass {
   readonly notificationTypes: readonly NotificationType[];
   readonly templateKeys: readonly string[];
 }
 
+/** The stored platform rows (migrations 0143 and 0145); the parity test keeps the two equal. */
 export const DEFAULT_QUIET_HOURS_BYPASS: QuietHoursBypass = {
+  notificationTypes: ['payment_received'],
+  templateKeys: ['identity.otp', 'identity.invitation'],
+};
+
+/**
+ * R56 (BR-COM-05, section 7 of the BRD): the exemptions the rule itself names, payment confirmations and the OTP, are a fixed
+ * floor: a stored list that lost its rows (or was never read) can only add to it, never take it away.
+ */
+export const QUIET_HOURS_BYPASS_FLOOR: QuietHoursBypass = {
   notificationTypes: ['payment_received'],
   templateKeys: ['identity.otp'],
 };
+
+const listed = (bypass: QuietHoursBypass, type: NotificationType | null, templateKey: string): boolean =>
+  (type !== null && bypass.notificationTypes.includes(type)) || bypass.templateKeys.includes(templateKey);
 
 export function bypassesQuietHours(
   bypass: QuietHoursBypass,
   type: NotificationType | null,
   templateKey: string,
 ): boolean {
-  return (type !== null && bypass.notificationTypes.includes(type)) || bypass.templateKeys.includes(templateKey);
+  return listed(QUIET_HOURS_BYPASS_FLOOR, type, templateKey) || listed(bypass, type, templateKey);
 }

@@ -78,6 +78,10 @@ export function validateQuietHours(input: {
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
+/**
+ * R56 n3: a memo of one formatter per zone. It holds no time and no outcome, only the zone's formatter, so every answer is still
+ * a pure function of the instant, the window and the zone (deterministic; nothing read from the clock or the environment).
+ */
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatterFor(zone: string): Intl.DateTimeFormat {
@@ -134,6 +138,10 @@ function wallInstantAfter(date: string, minuteOfDay: number, zone: string, after
 /**
  * COM-09: when `now` falls inside the window (start inclusive, end exclusive, in the property's wall clock), the instant the window
  * ends; otherwise null. An invalid zone throws a RangeError (the application checks the zone first).
+ *
+ * R56 n3: the RangeError is kept rather than a Result. The zone is not user input here: every caller has already validated it
+ * (`isValidTimeZone`, the 422 PROPERTY_TIMEZONE_INVALID of the settings PUT, OQ-453 at intake, fan-out and dispatch), so the
+ * throw marks a defect in a caller, not a business outcome; a Result would put an unreachable branch in every caller.
  */
 export function quietWindowEnd(now: Date, window: QuietWindow): Date | null {
   const start = parseQuietTime(window.start);
