@@ -129,6 +129,20 @@ export async function acceptInvite(
   };
 }
 
+/**
+ * FIXTURE (R68): suites that create many staff users in one tenant within the hour (fixtures, not the limit under test) raise the
+ * tenant's stored invitation issuance limits to their bounds, as an administrator would through PATCH /tenant. The limit itself is
+ * tested in identity-i7-exit.int.test.ts with the defaults.
+ */
+export async function raiseInvitationLimits(h: Harness, t: Pick<TenantWorld, 'admin'>): Promise<void> {
+  const tenant = await h.get('/tenant', t.admin.accessToken);
+  const res = await h.patch('/tenant', t.admin.accessToken, {
+    version: tenant.body.version,
+    settings: { invitationIssuesPerUserPerHour: 1000, invitationIssuesPerTenantPerHour: 10000 },
+  });
+  if (res.status !== 200) throw new Error(`raise invitation limits: ${res.status} ${JSON.stringify(res.body)}`);
+}
+
 /** Invite (as `inviterToken`) and accept: a brand-new user with the role in the given properties. */
 export async function createStaff(
   h: Harness,

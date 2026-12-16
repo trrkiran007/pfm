@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServices, type Built } from '../src/composition/build';
 import { createApp } from '../src/create-app';
 import { startHarness, type Harness } from './support/harness';
-import { buildWorld, uniqueEmail, type World } from './support/world';
+import { buildWorld, raiseInvitationLimits, uniqueEmail, type World } from './support/world';
 
 /**
  * I7 slice 9 (OQ-396, R34, R37): the staff invitation list exposes each invitation's `version` (what a share request sends)
@@ -39,6 +39,9 @@ const quietLogger = () =>
 beforeAll(async () => {
   h = await startHarness({ env: { AUTH_JWT_PRIVATE_KEY: PEM } });
   w = await buildWorld(h);
+  // FIXTURE (R68): this suite creates many staff in one tenant within the hour; the limit is not under test here.
+  await raiseInvitationLimits(h, w.alpha);
+  await raiseInvitationLimits(h, w.beta);
   built = await buildServices({
     env: loadEnv({
       NODE_ENV: 'test',
