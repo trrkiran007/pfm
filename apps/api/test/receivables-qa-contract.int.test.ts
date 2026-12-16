@@ -1,14 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import {
-  auditRows,
-  buildWorld,
-  createProperty,
-  createStaff,
-  raiseInvitationLimits,
-  type TenantWorld,
-  type World,
-} from './support/world';
+import { type TenantWorld, type World, auditRows, buildWorld, createProperty, createStaff } from './support/world';
 
 /**
  * Independent contract-tester suite, I4 slice 1 over HTTP (RWA-01, BIL-04, ADM-04, OQ-67, OQ-73, BR-ACC-01, NFR-08,
@@ -24,9 +16,6 @@ let b: TenantWorld;
 beforeAll(async () => {
   h = await startHarness();
   w = await buildWorld(h);
-  // FIXTURE (R68): this suite creates many staff in one tenant within the hour; the limit is not under test here.
-  await raiseInvitationLimits(h, w.alpha);
-  await raiseInvitationLimits(h, w.beta);
   a = w.alpha;
   b = w.beta;
 }, 300_000);

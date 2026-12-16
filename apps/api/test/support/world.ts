@@ -129,20 +129,6 @@ export async function acceptInvite(
   };
 }
 
-/**
- * FIXTURE (R68): suites that create many staff users in one tenant within the hour (fixtures, not the limit under test) raise the
- * tenant's stored invitation issuance limits to their bounds, as an administrator would through PATCH /tenant. The limit itself is
- * tested in identity-i7-exit.int.test.ts with the defaults.
- */
-export async function raiseInvitationLimits(h: Harness, t: Pick<TenantWorld, 'admin'>): Promise<void> {
-  const tenant = await h.get('/tenant', t.admin.accessToken);
-  const res = await h.patch('/tenant', t.admin.accessToken, {
-    version: tenant.body.version,
-    settings: { invitationIssuesPerUserPerHour: 1000, invitationIssuesPerTenantPerHour: 10000 },
-  });
-  if (res.status !== 200) throw new Error(`raise invitation limits: ${res.status} ${JSON.stringify(res.body)}`);
-}
-
 /** Invite (as `inviterToken`) and accept: a brand-new user with the role in the given properties. */
 export async function createStaff(
   h: Harness,
@@ -223,7 +209,25 @@ export async function buildTenant(
 }
 
 /** Platform admin + two tenants (Alpha, Beta) fully populated, for isolation suites. */
-export async function buildWorld(h: Harness): Promise<World> {
+/**
+ * FIXTURE (R68): the suites create many staff users per tenant within an hour; the invitation issuance limit (20 per user, 100 per
+ * tenant by default) is not what they test. buildWorld stores the limits at their bounds in both tenants' settings, directly in the
+ * row (no version bump, no audit row, so nothing else a suite asserts moves). The limit itself is tested with the defaults
+ * (identity-i7-exit.int.test.ts passes `invitationLimits: 'defaults'`).
+ */
+async function raiseInvitationLimits(h: Harness, tenantId: string): Promise<void> {
+  await h.db.superPool.query(
+    `UPDATE tenancy.tenant
+        SET settings = settings || '{"invitationIssuesPerUserPerHour": 1000, "invitationIssuesPerTenantPerHour": 10000}'::jsonb
+      WHERE id = $1`,
+    [tenantId],
+  );
+}
+
+export async function buildWorld(
+  h: Harness,
+  opts: { readonly invitationLimits?: 'raised' | 'defaults' } = {},
+): Promise<World> {
   const pa = await seedPlatformAdmin(h);
   const t = await login(h, pa.email);
   const platformToken = await switchTo(h, t.accessToken, { scope: 'platform' });
@@ -236,12 +240,15 @@ export async function buildWorld(h: Harness): Promise<World> {
     refreshToken: t.refreshToken,
     sessionId: t.sessionId,
   };
-  return {
+  const world: World = {
     platform,
     platformToken,
     alpha: await buildTenant(h, platformToken, 'Alpha Estates'),
     beta: await buildTenant(h, platformToken, 'Beta Estates'),
   };
+  if (opts.invitationLimits !== 'defaults')
+    for (const t of [world.alpha, world.beta]) await raiseInvitationLimits(h, t.tenantId);
+  return world;
 }
 
 /** Access tokens expire in 15 minutes of (injected) clock time; fixtures sign in again when a test needs a fresh one. */

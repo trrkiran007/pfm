@@ -20,7 +20,8 @@ const mobile = () => `+910${String(Date.now() % 10_000_000).padStart(7, '0')}${S
 
 beforeAll(async () => {
   h = await startHarness();
-  w = await buildWorld(h);
+  // The R68 limits under test: the tenants keep the default settings (20 per user, 100 per tenant).
+  w = await buildWorld(h, { invitationLimits: 'defaults' });
 }, 600_000);
 afterAll(async () => {
   h?.clock.reset();
