@@ -33,6 +33,10 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Callbacks that arrive before their message is known are matched later or alerted after a grace period, and purged after 30 days (unmatched) or 90 days (processed) (NFR-13, OQ-381).
 - Ops alert when a tenant's notices wait on the preference backfill for more than 30 minutes (OQ-371).
 
+### Added (I7 exit reviews)
+- Staff invitations are limited to 20 per user and 100 per tenant per hour (configurable tenant settings); over the limit the API answers 429 `RATE_LIMITED`, and an alert fires (IAM-03, NFR-07, NFR-13, OQ-468).
+- CI fails when a released database migration is modified, deleted or renamed (`pnpm migrations:check`).
+
 ### Added (I7 slice 9: communications web and journeys)
 - Residents get a notification bell and centre, per-type and per-channel preferences with WhatsApp consent, and an announcements view (COM-01, COM-04, COM-05, COM-06, COM-08).
 - Staff screens for communication settings, templates, the dues reminder schedule, announcements with an audience builder and server counts, the delivery log with status history, the unit communication log and tenant usage (COM-03, COM-07, COM-09, COM-15, PRP-07).
@@ -65,6 +69,12 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Members without an email are invited in person: staff issue a fresh link shown once, and the action is audited (MEM-05, OQ-396).
 - A member invited by email can also sign in with their recorded mobile (OQ-398).
 - Receipt emails attach the receipt version they are about, or carry the link only (RCT-01, OQ-394).
+
+### Changed (I7 exit reviews)
+- Only the author, or a user who may update announcements, can send or schedule an announcement (COM-04, BR-ACC-01).
+- Invitation links are read only from the part after `#`; the older `?token=` form is no longer accepted, and the token is cleared from the address bar (IAM-03).
+- Responses that carry a sign-in token or an invitation token are no longer cacheable (IAM-01, IAM-03, NFR-07).
+- The worker refuses to start outside development and test without its system database connection (NFR-08).
 
 ### Changed (I7 slice 9)
 - `UnitDetail.communications` is deprecated and always empty; use the unit communication log endpoint (PRP-07, OQ-462).
