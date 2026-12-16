@@ -2,6 +2,7 @@ import { createPropSquareClient } from '@propsquare/contracts/client';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEV_PASSWORD, seedDemo, type DemoSeed } from '../scripts/seed-core';
+import { communicationsPipeline } from './support/e2e-communications';
 import { drainInvoiceNotices, drainRunPosts } from './support/e2e-worker';
 import { MIN_CLIENT_VERSION, startHarness, type Harness } from './support/harness';
 import { expectLedgerAndNumbering } from './support/receivables-s2';
@@ -211,16 +212,13 @@ describe('E2E-02 monthly maintenance cycle: Green Meadows', () => {
   });
 
   it('E2E-02 notify: each bill-to member of the 200 invoices receives one invoice issued notice, and no other', async () => {
-    const port = h.built.services.notifications as unknown as {
-      deliveries(q?: {
-        tenantId?: string;
-      }): Array<{ templateKey: string; propertyId: string | null; recipientMemberId: string | null }>;
-    };
-    const issued = port
-      .deliveries({ tenantId: seed.tenantId })
-      .filter((d) => d.templateKey === 'receivables.invoice.issued' && d.propertyId === seed.greenId);
-    expect(issued).toHaveLength(200);
-    expect(new Set(issued.map((d) => d.recipientMemberId)).size).toBe(200);
+    // R25 M1 (A15): the requests go through the real Communications intake and dispatch (fake providers); per billed member,
+    // one email sent and one in-app item with a rendered title.
+    const pipeline = communicationsPipeline(h);
+    await pipeline.run(seed.tenantId);
+    const per = await pipeline.perMember(seed.tenantId, seed.greenId, 'receivables.invoice.issued');
+    expect(per).toHaveLength(200);
+    expect(per.filter((m) => m.emailsSent !== 1 || m.inApp !== 1 || m.inAppTitled !== 1)).toEqual([]);
   });
 
   it('E2E-02 re-run: the same period again creates 0 invoices (BR-BIL-01)', async () => {
@@ -255,14 +253,12 @@ describe('E2E-02 membership run: Meadows Club', () => {
     expect(items).toHaveLength(150);
     for (const item of items as Array<{ totalMinor: number }>) expect(BigInt(item.totalMinor)).toBe(membershipTotal());
     await expectLedgerAndNumbering(h, [seed.clubId], 'E2E-02 Meadows Club');
-    const port = h.built.services.notifications as unknown as {
-      deliveries(q?: {
-        tenantId?: string;
-      }): Array<{ templateKey: string; propertyId: string | null; recipientMemberId: string | null }>;
-    };
-    const issued = port
-      .deliveries({ tenantId: seed.tenantId })
-      .filter((d) => d.templateKey === 'receivables.invoice.issued' && d.propertyId === seed.clubId);
-    expect(issued).toHaveLength(150);
+    // R25 M1 (A15) and R22: the membership accounts have no unit; each of the 150 members gets one email sent and one titled
+    // in-app item through the real Communications pipeline ({{account.label}} is the member number).
+    const pipeline = communicationsPipeline(h);
+    await pipeline.run(seed.tenantId);
+    const per = await pipeline.perMember(seed.tenantId, seed.clubId, 'receivables.invoice.issued');
+    expect(per).toHaveLength(150);
+    expect(per.filter((m) => m.emailsSent !== 1 || m.inApp !== 1 || m.inAppTitled !== 1)).toEqual([]);
   });
 });

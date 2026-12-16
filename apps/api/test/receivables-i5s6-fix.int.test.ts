@@ -13,10 +13,12 @@ import {
   PgReceiptTokenRenderReader,
   ReceiptTokenVault,
 } from '@propsquare/infrastructure-receivables';
-import { createLogger, FakeNotificationPort, startInMemoryTelemetry, type CapturedSpan } from '@propsquare/platform';
+import type { NotificationRequest } from '@propsquare/application-kernel';
+import { createLogger, startInMemoryTelemetry, type CapturedSpan } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { drainMemberInvitations } from './support/consumers';
 import { uowOf } from './support/e2e-worker';
+import { recordingRequests } from './support/notice-requests';
 import { startHarness, type Harness } from './support/harness';
 import { todayIst } from './support/receivables-invariants';
 import { expectDocumented } from './support/receivables-qa-s3';
@@ -357,7 +359,8 @@ describe('RCT-08 / OQ-159 / OQ-160 the public verification over HTTP and Postgre
     const linesBefore = logLines.length;
     try {
       expect((await verify({ token })).status).toBe(200);
-      expect((await verify({ token: `${token.slice(0, 43)}B` })).status).toBe(404);
+      // A15 (R50, OQ-431): the tampered last character always differs from the original (a token ending in B was not tampered).
+      expect((await verify({ token: `${token.slice(0, 43)}${token.endsWith('B') ? 'C' : 'B'}` })).status).toBe(404);
     } finally {
       (process.stdout as unknown as { write: unknown }).write = ow;
       (process.stderr as unknown as { write: unknown }).write = ew;
@@ -534,7 +537,9 @@ describe('B7 / RCT-04 / API-07 template images over HTTP: refusals, the upload k
 });
 
 describe('B8 / B9 delivery and process output', () => {
-  it('B8 / OQ-108: a plan with no channel the port carries records skipped_no_channel over PostgreSQL; a replay is a duplicate', async () => {
+  // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): the plan's channels are no longer filtered by the notifier; it writes one request
+  // with no channel and records `sent`; Communications intake skips a channel the plan does not enable (worker pipeline suite).
+  it('B8 / OQ-108 / OQ-342: a plan with only WhatsApp still gets one notice request over PostgreSQL (intake decides the channel); a replay is a duplicate', async () => {
     await consumerFor('+919800000991', 'F-8', 'Fix Six Resident');
     const { receiptId } = await paidCash('F-8', 33_000);
     await renderAll();
@@ -543,22 +548,18 @@ describe('B8 / B9 delivery and process output', () => {
       `SELECT id, tenant_id, property_id, payload FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = $2`,
       [receiptId, RECEIPT_RENDERED],
     );
-    const port = new FakeNotificationPort();
-    const notifier = new ReceivablesNotifier({
-      uow: uowOf(h),
-      notifications: port,
-      channels: { enabled: async () => ['whatsapp'] },
-    });
+    const requests: NotificationRequest[] = [];
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(uowOf(h), (r) => requests.push(r)) });
     const input = { eventId: e!.id, tenantId: e!.tenant_id, propertyId: e!.property_id, payload: e!.payload as never };
-    expect(await notifier.handleReceiptRendered(input)).toBe('skipped_no_channel');
+    expect(await notifier.handleReceiptRendered(input)).toBe('sent');
     expect(await notifier.handleReceiptRendered(input)).toBe('duplicate');
-    expect(port.deliveries()).toEqual([]);
+    expect(requests.map((r) => [r.templateKey, r.channel ?? null])).toEqual([['receivables.receipt.issued', null]]);
     const [doc] = await sql<{ outcome: string; v: number }>(
       h,
       `SELECT delivery_outcome AS outcome, delivered_receipt_version AS v FROM receivables.receipt_document WHERE receipt_id = $1`,
       [receiptId],
     );
-    expect(doc).toEqual({ outcome: 'skipped_no_channel', v: 1 });
+    expect(doc).toEqual({ outcome: 'sent', v: 1 });
   });
 
   it('B9 / CLAUDE.md section 10: rendering, notifying and verifying print no token, name, number or object key to the process output or the logs', async () => {
@@ -587,12 +588,7 @@ describe('B8 / B9 delivery and process output', () => {
         `SELECT id, tenant_id, property_id, payload FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = $2`,
         [receiptId, RECEIPT_RENDERED],
       );
-      const port = new FakeNotificationPort();
-      await new ReceivablesNotifier({
-        uow: uowOf(h),
-        notifications: port,
-        channels: { enabled: async () => ['in_app', 'email'] },
-      }).handleReceiptRendered({
+      await new ReceivablesNotifier({ uow: uowOf(h) }).handleReceiptRendered({
         eventId: e!.id,
         tenantId: e!.tenant_id,
         propertyId: e!.property_id,

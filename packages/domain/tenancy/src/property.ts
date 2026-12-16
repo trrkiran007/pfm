@@ -156,6 +156,9 @@ export function updateSettings(p: Property, patch: Readonly<Partial<TemplateSett
   for (const k of Object.keys(patch)) if (!allowed.has(k)) issues.add(`settings.${k}`, 'is not a known setting');
   if (patch.modules !== undefined || patch.terminology !== undefined)
     issues.add('settings', 'use the modules and terminology endpoints');
+  // R14 m9 (OQ-340, COM-08): the notification types a property offers are driven by its template and plan, never by a client.
+  if (patch.notificationTypes !== undefined)
+    issues.add('settings.notificationTypes', 'is driven by the property template and cannot be changed');
   return issues.result<Property>({ ...p, settings: { ...p.settings, ...patch }, version: p.version + 1 });
 }
 

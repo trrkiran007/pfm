@@ -18,8 +18,9 @@ describe('BKG-12 / OQ-220 the deposit release flag', () => {
     expect(flags['bkg.attendance']).toBe(true);
   });
 
+  // A15 (owner rule R1, OQ-340): later flags are appended after this one, so it is no longer required to be the last key.
   it('Q-12: the flag is appended after the I5 flags; every earlier key keeps its place', () => {
-    expect(FeatureFlagKeys.indexOf('bkg.deposit_release')).toBe(FeatureFlagKeys.length - 1);
-    expect(FeatureFlagKeys.indexOf('rct.duplicate_reprint')).toBe(FeatureFlagKeys.length - 2);
+    expect(FeatureFlagKeys.indexOf('bkg.deposit_release')).toBe(12);
+    expect(FeatureFlagKeys.indexOf('rct.duplicate_reprint')).toBe(11);
   });
 });

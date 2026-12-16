@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseLocalDate } from '@propsquare/shared-kernel';
 import {
   approvalsSatisfied,
+  approverRolesFor,
   canDecideApproval,
   planOfflinePayment,
   requireReason,
@@ -201,5 +202,19 @@ describe('review m2: money in the approval plan is bigint paise (BR-MNY-01)', ()
 
   it('BR-MNY-01: the largest accepted amount is 2^53-1 paise', () => {
     expect(plan({ amountMinor: 2n ** 53n - 1n }).ok).toBe(true);
+  });
+});
+
+describe('OQ-393 (R35) the staff a payment awaiting confirmation is told about', () => {
+  it('OQ-393: back-dated → property manager or tenant admin; cash limit → accountant; both → each (BR-PAY-06, BR-PAY-07)', () => {
+    expect(approverRolesFor(['backdate'])).toEqual(['PROPERTY_MANAGER', 'TENANT_ADMIN']);
+    expect(approverRolesFor(['cash_limit'])).toEqual(['ACCOUNTANT']);
+    expect(approverRolesFor(['cash_limit', 'backdate'])).toEqual(['ACCOUNTANT', 'PROPERTY_MANAGER', 'TENANT_ADMIN']);
+    expect(approverRolesFor([])).toEqual([]);
+  });
+  it('OQ-393: every role named may decide that approval (the same table canDecideApproval reads)', () => {
+    for (const kind of ['backdate', 'cash_limit', 'reversal'] as const)
+      for (const role of approverRolesFor([kind]))
+        expect(canDecideApproval(kind, { role, userId: 'u2' }, { recordedBy: 'u1' }).ok).toBe(true);
   });
 });

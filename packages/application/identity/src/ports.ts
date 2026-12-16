@@ -112,11 +112,23 @@ export interface RoleAssignmentRepository {
 
 export interface InvitationRepository {
   /** M6: `sourceEventId` is the residency request this invitation answers (unique when set). */
-  insert(inv: Invitation, tokenHash: string, sourceEventId?: string): Promise<void>;
+  insert(inv: Invitation, tokenHash: string, sourceEventId?: string, memberMobile?: string | null): Promise<void>;
+  /** OQ-398 (R36): the member mobile kept with an email invitation (attached to the accepting user); null otherwise. */
+  memberMobileOf(id: string): Promise<string | null>;
+  /** R39 (data minimisation): forgets the kept member mobile once the invitation is accepted or revoked. */
+  clearMemberMobile(id: string): Promise<void>;
   /** M6: the invitation created for a request event, with its send marker (null until delivered). */
   findBySourceEvent(eventId: string): Promise<{ invitation: Invitation; sentAt: Date | null } | null>;
   /** M6: records the delivery; a retry sends only invitations without this marker. */
   markSent(id: string, at: Date): Promise<void>;
+  /** R34: nothing was sent; staff share it in person (never `sent`). */
+  markAwaitingInPerson(id: string, at: Date): Promise<void>;
+  /** R34: the delivery state of an invitation (null: sent, or not recorded). */
+  deliveryOf(id: string): Promise<'awaiting_in_person' | 'shared_in_person' | null>;
+  /** OQ-396 (I7 slice 9): the recorded delivery states of these invitations in one read (absent: sent, or not recorded). */
+  deliveriesOf(ids: readonly string[]): Promise<ReadonlyMap<string, 'awaiting_in_person' | 'shared_in_person'>>;
+  /** R34: a fresh token replaces the invitation's token (the previous one stops resolving); the delivery becomes shared. */
+  replaceToken(invitationId: string, tokenHash: string, at: Date): Promise<boolean>;
   get(id: string): Promise<Invitation | null>;
   /** Global hash lookup → tenant (ADR-0004 narrow lookup for an unauthenticated entry point). */
   resolveToken(tokenHash: string): Promise<{ invitationId: string; tenantId: string } | null>;
@@ -135,6 +147,8 @@ export interface IdentityTx {
   readonly devices: DeviceRepository;
   readonly assignments: RoleAssignmentRepository;
   readonly invitations: InvitationRepository;
+  /** R68: invitation issuances counted against the hourly limits. */
+  readonly issuances: InvitationIssuanceRepository;
   /** Inbox of identity's consumers (ADR-0006): one row per (consumer, event). */
   readonly inbox: IdentityInboxRepository;
   readonly audit: AuditRecorder;
@@ -193,19 +207,97 @@ export interface TotpService {
   open(sealed: Uint8Array): string;
 }
 
+/**
+ * I7 slice 5 (OQ-331, OQ-343, additive): the issuance a secret belongs to. Its id is the source id of Communications'
+ * SecretMessageCommand (unique per issuance: a resend is a new issuance).
+ */
+export interface OtpIssuance {
+  readonly challengeId: string;
+  readonly expiresAt: Date;
+}
+
 export interface OtpSender {
-  send(to: Identifier, code: string, purpose: OtpPurpose): Promise<void>;
+  send(to: Identifier, code: string, purpose: OtpPurpose, issuance?: OtpIssuance): Promise<void>;
 }
 
 export interface InvitationSender {
-  send(input: { to: Identifier; token: string; tenantName: string; role: TenantRole; expiresAt: Date }): Promise<void>;
+  send(input: {
+    to: Identifier;
+    token: string;
+    tenantName: string;
+    role: TenantRole;
+    expiresAt: Date;
+    /** I7 slice 5 (OQ-343, additive): the invitation's id (the issuance), its tenant and its one property, if one. */
+    invitationId?: string;
+    tenantId?: string;
+    propertyId?: string | null;
+  }): Promise<void | InvitationDelivery>;
+}
+
+/**
+ * R34 (M5): how an invitation reached its invitee. `awaiting_in_person`: nothing was sent (a mobile without any channel before
+ * Q-08 / LG-03); staff share it in person through the share action, which issues a fresh token. No answer means delivered.
+ */
+export interface InvitationDelivery {
+  readonly delivery: 'awaiting_in_person';
+}
+
+/**
+ * I7 slice 5 (OQ-331, OQ-343, ADR-0005 addendum A, ADR-0018 m9): identity's structural port of Communications' published
+ * SecretMessageCommand, bound in the composition roots (no application imports another). Called after identity's commit, one hop.
+ */
+export interface SecretMessageSenderRequest {
+  readonly tenantId: string | null;
+  readonly propertyId: string | null;
+  readonly sourceId: string;
+  readonly purpose: 'otp' | 'invitation';
+  readonly channel: 'email';
+  readonly to: string;
+  readonly secret: string;
+  readonly expiresAt: string;
+  readonly role?: string | null;
+  /** R32 nit (additive): the tenant's name identity already read; Communications reads tenancy only without it. */
+  readonly tenantName?: string | null;
+}
+
+export interface SecretMessageSender {
+  send(
+    request: SecretMessageSenderRequest,
+  ): Promise<{ readonly status: 'sent' | 'duplicate'; readonly messageId: string | null }>;
 }
 
 // ---- Port to the tenancy context (bound to its public.ts in the composition root) ----
 
+/** The tenant settings identity reads through Tenancy's published query (each with its stored value or its default). */
+export interface TenantSettingsView {
+  readonly invitationExpiryDays: number;
+  readonly mfaRequiredForStaff: boolean;
+  /** R68 (S-M1): invitation links one staff user may issue in an hour (default 20). */
+  readonly invitationIssuesPerUserPerHour: number;
+  /** R68 (S-M1): invitation links the tenant may issue in an hour (default 100). */
+  readonly invitationIssuesPerTenantPerHour: number;
+}
+
+/**
+ * R68 (I7 exit, S-M1): the record of invitation issuances, counted against the hourly limits under the tenant's RLS. Append-only.
+ */
+export interface InvitationIssuanceRepository {
+  /** A transaction-scoped lock on the tenant's issuances: parallel issuing requests are admitted one after another. */
+  lockTenant(): Promise<void>;
+  /** Issuances (created or shared) since `since` by this user and in the tenant, and refusals in the tenant since then. */
+  countSince(userId: string, since: Date): Promise<{ byUser: number; byTenant: number; refused: number }>;
+  record(row: {
+    readonly id: string;
+    readonly invitationId: string | null;
+    readonly issuedBy: string | null;
+    readonly kind: 'created' | 'shared' | 'refused';
+    readonly at: Date;
+  }): Promise<void>;
+}
+
 export interface TenancyLookup {
   staffUserLimit(tenantId: string): Promise<number | null>;
-  tenantSettings(tenantId: string): Promise<{ invitationExpiryDays: number; mfaRequiredForStaff: boolean } | null>;
+  tenantSettings(tenantId: string): Promise<TenantSettingsView | null>;
   tenantName(tenantId: string): Promise<string | null>;
   /** Existing property ids of the tenant (filters requested ids). */
   existingPropertyIds(tenantId: string, ids: readonly string[]): Promise<string[]>;
@@ -235,6 +327,16 @@ export interface IdentityDeps {
    * tolerated: the acceptance stands and the link is retried by the consumer side.
    */
   readonly consumerLinker?: ConsumerLinker;
+  /**
+   * R32 M2: where the email OTP is sent after the commit, without the response waiting on the provider. Absent: a bounded
+   * executor of 8 concurrent sends and 500 waiting, its errors counted on `monitor` when bound.
+   */
+  readonly background?: { submit(task: () => Promise<void>): void };
+  /** R68 (NFR-13): the issuance metric and the limit alert (ids and codes only). Absent: neither is emitted. */
+  readonly monitor?: {
+    count(metric: string, attrs: Readonly<Record<string, string>>): void;
+    alert(name: string, attrs: Readonly<Record<string, string>>): void;
+  };
 }
 
 export interface ConsumerLinker {

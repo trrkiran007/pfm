@@ -364,6 +364,50 @@ export const PaymentReversedPayloadSchema = z
   .strict();
 export type PaymentReversedPayload = z.infer<typeof PaymentReversedPayloadSchema>;
 
+/**
+ * I7 slice 5 (OQ-332, BR-PAY-06, BR-PAY-07; additive): an offline payment was recorded `pending_confirmation` and waits for staff
+ * to confirm it. Written in the transaction that records the payment. Ids, the mode, digit-string paise, the payment date and the
+ * approvals it needs; never a reference, a bank, a name or a number. Strict.
+ */
+export const PAYMENT_CONFIRMATION_REQUESTED_V1 = 'receivables.payment.confirmation-requested.v1';
+
+export const PaymentConfirmationRequestedPayloadSchema = z
+  .object({
+    paymentId: UuidSchema,
+    accountId: UuidSchema,
+    mode: z.enum(['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft', 'online']),
+    amountMinor: Digits,
+    paymentDate: LocalDate,
+    approvals: z
+      .array(z.enum(['cash_limit', 'backdate']))
+      .min(1)
+      .max(2),
+  })
+  .strict();
+export type PaymentConfirmationRequestedPayload = z.infer<typeof PaymentConfirmationRequestedPayloadSchema>;
+
+/**
+ * I7 slice 5 (OQ-332, PAY-07; additive): a reversal of a payment was requested and waits for a decision. Written in the
+ * transaction that stores the request. Ids and digit-string paise only; never the reason (free text). Strict.
+ */
+export const PAYMENT_REVERSAL_REQUESTED_V1 = 'receivables.payment.reversal-requested.v1';
+
+export const PaymentReversalRequestedPayloadSchema = z
+  .object({
+    paymentId: UuidSchema,
+    requestId: UuidSchema,
+    accountId: UuidSchema,
+    amountMinor: Digits,
+  })
+  .strict();
+export type PaymentReversalRequestedPayload = z.infer<typeof PaymentReversalRequestedPayloadSchema>;
+
+/** I7 slice 5: the staff payment events (ADR-0006), registered apart from the committed lists. */
+export const STAFF_PAYMENT_EVENT_SCHEMAS = {
+  [PAYMENT_CONFIRMATION_REQUESTED_V1]: PaymentConfirmationRequestedPayloadSchema,
+  [PAYMENT_REVERSAL_REQUESTED_V1]: PaymentReversalRequestedPayloadSchema,
+} as const;
+
 /** I5 slice 5: the reversal events (ADR-0006), registered apart from the committed lists. */
 export const REVERSAL_EVENT_SCHEMAS = {
   [PAYMENT_REVERSED_V1]: PaymentReversedPayloadSchema,

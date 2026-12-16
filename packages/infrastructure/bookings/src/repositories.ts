@@ -115,6 +115,19 @@ export class DrizzleAmenityRepository implements AmenityRepository {
     return r ? toAmenity(r) : null;
   }
 
+  /** R25 m1: the amenities of the given ids in one read, no lock. */
+  async getMany(ids: readonly string[]): Promise<Amenity[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(s.amenity)
+      .where(
+        and(inArray(s.amenity.id, unique), eq(s.amenity.propertyId, this.propertyId), isNull(s.amenity.deletedAt)),
+      );
+    return rows.map(toAmenity);
+  }
+
   async list(
     filter: { statuses?: readonly AmenityStatus[]; ids?: readonly string[] },
     page: PageRequest,
@@ -660,6 +673,16 @@ export class DrizzleBookingRepository implements BookingRepository {
       .where(and(eq(s.booking.id, id), eq(s.booking.propertyId, this.propertyId)));
     const [r] = opts.forUpdate ? await q.for('update') : await q;
     return r ? toBooking(r) : null;
+  }
+
+  /** R25 m1: the bookings of the given ids in one read, no lock. */
+  async getMany(ids: readonly string[]): Promise<Booking[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const rows = await this.select()
+      .from(s.booking)
+      .where(and(inArray(s.booking.id, unique), eq(s.booking.propertyId, this.propertyId)));
+    return rows.map(toBooking);
   }
 
   async update(b: Booking, expectedVersion: number, at: Date): Promise<boolean> {

@@ -3,6 +3,7 @@ import type {
   AuditRecorder,
   EventOutbox,
   IdempotencyLedger,
+  NotificationRequestWriter,
   Page,
   PageRequest,
   RequestMeta,
@@ -390,6 +391,8 @@ export interface TermsDigest {
 
 export interface AmenityRepository {
   get(id: string, opts?: { forUpdate?: boolean }): Promise<Amenity | null>;
+  /** R25 m1: the amenities of the given ids in one read, no row lock (unknown ids are absent; any order). */
+  getMany(ids: readonly string[]): Promise<Amenity[]>;
   /**
    * Amenities of the property ordered by name, optionally by status and by a set of ids (m16: the amenities under a
    * structure node); keyset paginated. An empty `ids` list is an empty page.
@@ -448,6 +451,8 @@ export interface BookingRepository {
   insert(b: Booking): Promise<void>;
   /** One booking; `forUpdate` takes the row lock for a lifecycle write (slice 4: the race between two writers). */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<Booking | null>;
+  /** R25 m1: the bookings of the given ids in one read, no row lock (unknown ids are absent; any order). */
+  getMany(ids: readonly string[]): Promise<Booking[]>;
   /**
    * Optimistic update of a lifecycle write: the stored version must be `expectedVersion` (false otherwise). Stamps the
    * timestamp of the transition that changed the row (decided, cancelled, checked-in, completed, no-show) with `at`.
@@ -548,6 +553,8 @@ export interface BookingsTx {
   readonly deposits?: BookingDepositRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
+  /** I7 slice 3 (OQ-342): notice requests, written to this context's outbox in this transaction. */
+  readonly notifications: NotificationRequestWriter;
 }
 
 /**

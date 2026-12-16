@@ -818,19 +818,17 @@ describe('BKG-10 / BKG-12 the "deposit released" notice from credited.v1 (origin
               seen: async (c: string, id: string) => inbox.has(`${c}:${id}`),
               record: async (c: string, id: string) => void inbox.add(`${c}:${id}`),
             },
+            // I7 slice 3 (OQ-342): notices are requested through the unit of work.
+            notifications: { request: async (m: Record<string, unknown>) => void sent.push(m) },
           } as unknown as BookingsTx),
       },
       ids: { next: () => 'x' },
       clock: { now: () => NOW },
-      notifications: {
-        send: async (m: Record<string, unknown>) => {
-          sent.push(m);
-          return { status: 'sent', deliveryId: 'd' };
-        },
-      },
     } as never);
     return { d, inbox, sent };
   }
+  /** The booking's deposit (the fixture's depositMinor), the held amount when no decision row exists (R23 / OQ-370). */
+  const DEPOSIT_HELD = '500000';
   const credited = (
     origin: 'deposit_release' | 'booking_refund',
     eventId = '0195f3a0-0000-7000-8000-0000000008ee',
@@ -862,7 +860,15 @@ describe('BKG-10 / BKG-12 the "deposit released" notice from credited.v1 (origin
         propertyId: P,
         recipient: { memberId: MEMBER },
         templateKey: 'booking.deposit_released',
-        data: { bookingId: BOOKING, requestedMinor: '350000', creditedMinor: '350000', appliedMinor: '0' },
+        // A15 (R23 / OQ-370): with no decision row, held comes from the booking deposit and deducted = held - credited.
+        data: {
+          bookingId: BOOKING,
+          requestedMinor: '350000',
+          creditedMinor: '350000',
+          appliedMinor: '0',
+          heldMinor: DEPOSIT_HELD,
+          deductedMinor: (BigInt(DEPOSIT_HELD) - 350000n).toString(),
+        },
         idempotencyKey: e.eventId,
       },
     ]);
@@ -943,7 +949,8 @@ describe('BKG-10 / BKG-12 the "deposit released" notice from credited.v1 (origin
         propertyId: P,
         recipient: { memberId: MEMBER },
         templateKey: 'booking.deposit_forfeited',
-        data: { bookingId: BOOKING, heldMinor: '500000', deductedMinor: '500000' },
+        // A15 (R23 / OQ-370): the forfeiture names what was released too (held - deducted, '0' when fully forfeited).
+        data: { bookingId: BOOKING, heldMinor: '500000', deductedMinor: '500000', creditedMinor: '0' },
         idempotencyKey: e.eventId,
       },
     ]);

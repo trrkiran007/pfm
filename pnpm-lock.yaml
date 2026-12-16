@@ -56,6 +56,9 @@ importers:
       '@propsquare/application-bookings':
         specifier: workspace:*
         version: link:../../packages/application/bookings
+      '@propsquare/application-communications':
+        specifier: workspace:*
+        version: link:../../packages/application/communications
       '@propsquare/application-identity':
         specifier: workspace:*
         version: link:../../packages/application/identity
@@ -83,6 +86,9 @@ importers:
       '@propsquare/infrastructure-bookings':
         specifier: workspace:*
         version: link:../../packages/infrastructure/bookings
+      '@propsquare/infrastructure-communications':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/communications
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity
@@ -126,6 +132,9 @@ importers:
       '@propsquare/domain-bookings':
         specifier: workspace:*
         version: link:../../packages/domain/bookings
+      '@propsquare/domain-communications':
+        specifier: workspace:*
+        version: link:../../packages/domain/communications
       '@propsquare/domain-identity':
         specifier: workspace:*
         version: link:../../packages/domain/identity
@@ -211,6 +220,9 @@ importers:
       '@propsquare/application-bookings':
         specifier: workspace:*
         version: link:../../packages/application/bookings
+      '@propsquare/application-communications':
+        specifier: workspace:*
+        version: link:../../packages/application/communications
       '@propsquare/application-identity':
         specifier: workspace:*
         version: link:../../packages/application/identity
@@ -238,6 +250,9 @@ importers:
       '@propsquare/infrastructure-bookings':
         specifier: workspace:*
         version: link:../../packages/infrastructure/bookings
+      '@propsquare/infrastructure-communications':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/communications
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity
@@ -321,6 +336,28 @@ importers:
       '@propsquare/domain-bookings':
         specifier: workspace:*
         version: link:../../domain/bookings
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/application/communications:
+    dependencies:
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@propsquare/domain-communications':
+        specifier: workspace:*
+        version: link:../../domain/communications
       '@propsquare/shared-kernel':
         specifier: workspace:*
         version: link:../../domain/shared-kernel
@@ -517,6 +554,25 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/domain/communications:
+    dependencies:
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@vitest/coverage-v8':
+        specifier: ^3.2.0
+        version: 3.2.7(supports-color@10.2.2)(vitest@3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1))
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/domain/identity:
     dependencies:
       '@propsquare/shared-kernel':
@@ -694,6 +750,55 @@ importers:
       '@propsquare/config':
         specifier: workspace:*
         version: link:../../config
+      '@testcontainers/postgresql':
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      '@types/pg':
+        specifier: ^8.15.0
+        version: 8.23.1
+      testcontainers:
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/infrastructure/communications:
+    dependencies:
+      '@propsquare/application-communications':
+        specifier: workspace:*
+        version: link:../../application/communications
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../application/kernel
+      '@propsquare/domain-communications':
+        specifier: workspace:*
+        version: link:../../domain/communications
+      '@propsquare/infrastructure-audit':
+        specifier: workspace:*
+        version: link:../audit
+      '@propsquare/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+      drizzle-orm:
+        specifier: ^0.44.0
+        version: 0.44.7(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
+      pg:
+        specifier: ^8.16.0
+        version: 8.23.1
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@propsquare/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
       '@testcontainers/postgresql':
         specifier: ^11.0.0
         version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)

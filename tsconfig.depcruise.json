@@ -35,7 +35,11 @@
       "@propsquare/application-receivables": ["packages/application/receivables/src/index.ts"],
       "@propsquare/application-receivables/public": ["packages/application/receivables/src/public.ts"],
       "@propsquare/application-receivables/system-entry": ["packages/application/receivables/src/system-entry.ts"],
-      "@propsquare/infrastructure-receivables": ["packages/infrastructure/receivables/src/index.ts"]
+      "@propsquare/infrastructure-receivables": ["packages/infrastructure/receivables/src/index.ts"],
+      "@propsquare/domain-communications": ["packages/domain/communications/src/index.ts"],
+      "@propsquare/application-communications": ["packages/application/communications/src/index.ts"],
+      "@propsquare/application-communications/public": ["packages/application/communications/src/public.ts"],
+      "@propsquare/infrastructure-communications": ["packages/infrastructure/communications/src/index.ts"]
     }
   },
   "include": ["apps/*/src/**/*", "packages/**/src/**/*"]

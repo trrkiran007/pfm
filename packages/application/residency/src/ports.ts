@@ -134,6 +134,8 @@ export interface MemberRepository {
   /** Members of the tenant linked to a user (consumer own profile, BR-ACC-02). */
   /** The user's members in the tenant, oldest first by created_at, id (callers rely on this order, m12). */
   byUserInTenant(userId: string): Promise<Member[]>;
+  /** R27 (OQ-374): the members of these users in one property (any status), oldest first by created_at, id, in one read. */
+  byUsersInProperty(userIds: readonly string[], propertyId: string): Promise<Member[]>;
   /** The member created from a consumer invitation, if any. */
   byInvitation(invitationId: string): Promise<Member | null>;
   list(filter: MemberFilter, page: PageRequest): Promise<Page<Member>>;
@@ -141,6 +143,8 @@ export interface MemberRepository {
   contactIndex(): Promise<{ readonly mobiles: string[]; readonly emails: string[]; readonly memberNos: string[] }>;
   /** Members of the tenant, all properties (ORG-06). */
   countForTenant(): Promise<number>;
+  /** R15 / OQ-360: the tenant's members that are not archived, ascending by id after `afterId` (keyset), at most `limit`. */
+  pageForTenant(afterId: string | null, limit: number): Promise<Member[]>;
   /** Plan-limit serialisation: transaction-scoped advisory lock per tenant. */
   lockTenantForLimits(): Promise<void>;
   /** Next free member number of the property (MEM-04); called under the property's lock. */
@@ -183,8 +187,26 @@ export interface OccupancyRepository {
 }
 
 /** Everything one residency transaction can touch (its own schema only). */
+/**
+ * I7 slice 7 fix (R50 m3, OQ-429): one keyset page of an announcement audience, as ids. `day` is the property day an occupancy
+ * must be active on (start on or before it, end after it). Archived members never; another property's rows never.
+ */
+export type MemberAudienceRead =
+  | { readonly kind: 'property' }
+  | { readonly kind: 'units'; readonly unitIds: readonly string[]; readonly day: string }
+  | { readonly kind: 'occupancy_types'; readonly occupancyTypes: readonly string[]; readonly day: string };
+
+/** R50 m3 (OQ-429): the audience reads in SQL, ids only (no name, contact or other PII column is read). */
+export interface MemberAudienceRepository {
+  /** At most `limit` distinct member ids greater than `after`, ascending (`id > $after ORDER BY id LIMIT $limit`). */
+  memberIds(read: MemberAudienceRead, after: string | null, limit: number): Promise<string[]>;
+  /** Of these ids, the property's members that are not archived, ascending. */
+  activeIds(ids: readonly string[]): Promise<string[]>;
+}
+
 export interface ResidencyTx {
   readonly members: MemberRepository;
+  readonly audience: MemberAudienceRepository;
   readonly occupancies: OccupancyRepository;
   readonly joinCodes: JoinCodeRepository;
   readonly joinRequests: JoinRequestRepository;

@@ -1,0 +1,136 @@
+story_id,epic,title,wave,wedges,context,priority,size_points_or_TI,dependencies,adr,brd_rule_touched,source_gaps
+VX-TPL-01,CAP-01,"Property settings read from the property's own copy (hasUnits, defaultChargeHeads) and typed settings PATCH",W0 (OQ only),all,tenancy,P0,0 TI (MVP defect fix inside ORG-03 if the owner rules it a defect),OQC-01 owner ruling,VX-01,"none (BRD §5 ""every setting stays editable afterwards""; ORG-03)",A:H2
+VX-TPL-02,CAP-01,Template registry as data with an availability flag (retire the MvpTemplateCodes gate and the release CHECK),W1,1a;2;3;4;5;1b;MOB,tenancy,P0,0.15 TI,BRD revision;VX-TPL-01,VX-02,none,A:H1;HOSL-G01;HED-G01
+VX-TPL-03,CAP-01,"Unit-kind registry with capability flags (billable, container, draw_eligible, is_parking) incl. bed; plan limits count billable units",W1,1a;2;3;5;1b,"property-registry (+receivables run, tenancy plan limits)",P0,0.25 TI,VX-TPL-02,VX-02,BR-BIL-02 (container units are not run exceptions);BR-PRK-01 (draw_eligible keeps parking behaviour),A:H7;A:H24;HED-G02
+VX-TPL-04,CAP-01,"Occupancy-kind registry (can_be_primary, exclusive_per_unit) with a second exclusion; bookings treat kinds as opaque codes",W1,1a;2;3;5;1b,residency (+bookings),P0,0.2 TI,VX-TPL-02,VX-02,none,A:H3;HED-G03
+VX-TPL-05,CAP-01,"Node-kind registry, department and functional-class codes, parent-unit cycle and depth guard, structure depth as a setting",W1,1a;2;3;MOB,property-registry,P1,0.1 TI,OQC-02,VX-02,none,A:H6;CLN-G14;HOSL-G02;HOSL-G28
+VX-TPL-06,CAP-01,Terminology keys and role labels for new verticals,W1,1a;2;3;4;5;MOB,tenancy,P0,0.1 TI,VX-TPL-02,VX-02,none,A:H21;SCH-G18;HED-G15
+VX-TPL-07,CAP-01,"ADULT_HOUSING_PG_COLIVING template, seed property and E2E-V01",W1,1a,tenancy (+seed),P0,0.1 TI,VX-TPL-03;VX-TPL-04;VX-TAX-02;VX-DEP-01,VX-02,none,HED-G01;HED-G02
+VX-TPL-08,CAP-01,"INSTITUTIONAL_HOUSING template (staff quarters, medical-college and nursing hostels, guest house)",W1,2,tenancy (+seed),P0,0.1 TI,VX-TPL-07;VX-RCV-06;VX-BKG-02,VX-02,none,HOSL-G01;HED-G01
+VX-TPL-09,CAP-01,MOB_CHAMBER_PACK configuration pack on COMMERCIAL_BUILDING,W1,MOB,tenancy,P1,0.05 TI,R1 COMMERCIAL_BUILDING template;VX-BKG-01;VX-BKG-04;3+ operators confirm willingness to pay,VX-02,none,CLN-G14
+VX-TPL-10,CAP-01,HOSPITAL_CAMPUS_ESTATE template and seed,W3a,3,tenancy (+seed),P0,0.1 TI,VX-TPL-08;VX-RAT-01;VX-LSE-01;signed design partner,VX-02,none,HOSL-G01
+VX-TPL-11,CAP-01,SCHOOL_DAY and BOARDING_SCHOOL templates and seed,W3b,4,tenancy (+seed),P0,0.1 TI,VX-CAL-02;VX-PYR-03;VX-CNS-02;VX-INT-02 (sale gated on W4),VX-02,none,SCH-G18
+VX-TPL-12,CAP-01,UNIVERSITY_CAMPUS_ESTATE and COACHING_CENTRE templates and seed,W4,5,tenancy (+seed),P0,0.1 TI,VX-ALC-04;VX-INT-02;VX-CAL-01,VX-02,none,HED-G01
+VX-TPL-13,CAP-01,"STUDENT_HOSTEL_MINORS template (wedge 1b), provisioning refused until consent capability and counsel sign-off",W2,1b,tenancy,P0,0.05 TI,VX-CNS-02;VX-PPL-03;VX-PPL-05;counsel sign-off,VX-02;VX-04,new BR-CHD-01..05,HED-G21;SCH-G10
+VX-TPL-14,CAP-01,Architecture lint bans template and vocabulary code literals outside provisioning,W1,all,platform (packages/config),P0,0.05 TI,VX-TPL-02,VX-02,none (non-negotiable 12),A:H1;A:H3;A:H7
+VX-RCV-01,CAP-10,Collection routes per property with a route-scoped collecting entity,W1,2;3;4;5;R1V,receivables,P0,0.4 TI,BRD revision (BR-RWA-01/03 amendment),VX-06,BR-RWA-01;BR-RWA-02;BR-RWA-03,A:H15;HOSL-G06
+VX-RCV-02,CAP-10,"Billable account keyed by (party, route) with entity-safe balances and advance",W1,all,receivables,P0,0.5 TI,VX-RCV-01,VX-05,BR-MNY-04;BR-BIL-05,A:H5
+VX-RCV-03,CAP-10,"Billing profile on the billable account (sealed recipient legal name, GSTIN, state)",W1,2;3;MOB;1a,receivables,P0,0.2 TI,VX-RCV-02,VX-05,none,CLN-G03;CLN-G07
+VX-RCV-04,CAP-10,"Billing-schedule dimension: default schedule per property, re-keyed plan uniqueness and no-overlap",W1,4;5;3;1a,receivables,P0,0.5 TI,VX-RCV-02;owner ruling superseding OQ-63 and re-scoping OQ-72,VX-07,BR-BIL-01 (kept);BR-BIL-02 (amended),A:H11;A:H12;SCH-G01
+VX-RCV-05,CAP-10,"Numbering financial year from the issue or posting day, independent of the billing period",W1,4;5;all,receivables,P0,0.15 TI,VX-RCV-04;CA confirmation,VX-08,BR-MNY-05;BR-MNY-06,A:H13;SCH-G07
+VX-RCV-06,CAP-10,"Multiple collecting entities per property by route (plan and charge-head routing, per-entity series and gateway)",W1,2;3;4;5;R1V,receivables,P0,0.4 TI,VX-RCV-01;VX-RCV-02;VX-RCV-04,VX-06,BR-RWA-01;BR-RWA-03;BR-MNY-05;BR-PAY-01,HOSL-G06;A:H15
+VX-RCV-07,CAP-10,Consolidated party statement across routes and schedules,W1,2;3;4,receivables,P1,0.15 TI,VX-RCV-06,VX-05,BR-MNY-04,HOSL-G06
+VX-TAX-01,CAP-09,"Tax treatment per charge head and line (taxable, exempt, nil, non-GST) with a CA-confirmation flag",W1,1a;2;3;4;5;MOB,receivables,P0,0.25 TI,VX-RCV-03;LG-05 CA opinion,VX-11,BR-MNY-02,A:H14;CLN-G03
+VX-TAX-02,CAP-09,"Document kinds: tax invoice, bill of supply, invoice-cum-bill of supply",W1,1a;2;3;4;5,receivables,P0,0.3 TI,VX-TAX-01,VX-11,BR-MNY-05;BR-RWA-02,CLN-G03;A:H14
+VX-TAX-03,CAP-09,IGST and place of supply from the billing profile,W1,3;MOB;2,receivables,P0,0.2 TI,VX-RCV-03;VX-TAX-01,VX-11,BR-MNY-02,CLN-G03
+VX-TAX-04,CAP-09,Student-accommodation exemption test (entry 12A) with an early-exit supplementary document,W1,1a;2;5,receivables,P0,0.25 TI,VX-TAX-02;VX-ADJ-01;CA opinion,VX-11,BR-MNY-02;BR-MNY-03,R1-F12 (review finding; no matrix gap)
+VX-TAX-05,CAP-09,TDS as a settlement instrument with TDS receivable and certificate tracking,W1,3;MOB;2,receivables,P0,0.3 TI,VX-RCV-02,VX-11,BR-MNY-04;BR-PAY-04;BR-PAY-08,CLN-G05;HOSL-G07
+VX-TAX-06,CAP-09,Annual rent statement for residents' HRA claims,W1,1a;2,receivables,P1,0.1 TI,VX-TAX-02,VX-11,none,R1-F14 (review finding)
+VX-TAX-07,CAP-09,Annual fee certificate (tuition component) and no-dues certificate,W3b,4;5,receivables,P0,0.15 TI,VX-CAL-02;VX-PYR-01,VX-11,none,SCH-G12
+VX-ADJ-01,CAP-07,Credit notes against posted invoices with approval and a gapless series (BIL-16),W1,all,receivables,P0,0.4 TI,VX-RCV-02,VX-10,BR-MNY-03;BR-MNY-04;BR-MNY-05;BR-BIL-08,SCH-G11
+VX-ADJ-02,CAP-07,"Late-fee variants with grace, cap and waiver approval (BIL-15)",W1,4;1a;2;3,receivables,P0,0.3 TI,VX-ADJ-01,VX-10,BR-BIL-06;BR-MNY-02,SCH-G08
+VX-ADJ-03,CAP-07,Concession and scholarship rules with approval and a register (BIL-17),W1,4;5;1a,receivables,P0,0.4 TI,VX-ADJ-01;VX-TAX-01,VX-10,BR-MNY-02;BR-BIL-02,SCH-G06;HED-G10
+VX-ADJ-04,CAP-07,Write-off with approval and separation of duties,W1,all,receivables,P1,0.15 TI,VX-ADJ-01,VX-10,BR-MNY-03;BR-MNY-04,SCH-G11
+VX-DEP-01,CAP-08,Security and caution deposit as an account-level liability,W1,1a;2;3;MOB;4;5,receivables,P0,0.35 TI,VX-RCV-02,VX-10,BR-MNY-04;BR-PAY-08;BR-BIL-05,HED-G12;CLN-G06;SCH-G13
+VX-DEP-02,CAP-08,Check-out inspection with a coded checklist and deposit deductions,W1,1a;2;5,receivables (+registry query),P0,0.3 TI,VX-DEP-01,VX-10,BR-MNY-03;BR-MNY-04,HED-G13
+VX-DEP-03,CAP-08,"Refund aggregate with reservation, maker-checker and a gapless refund series",W1,1a;2;3;4;5,receivables,P0,0.4 TI,VX-DEP-01;payout-truth ruling (D13),VX-10,BR-MNY-03;BR-MNY-04;BR-MNY-05;new BR-PAY-10,HED-G11
+VX-DEP-04,CAP-08,Gateway refund to source inside the gateway window (PAY-13 extended),W1,1a;4;5;2,receivables,P0,0.25 TI,VX-DEP-03,VX-10,BR-PAY-01;BR-PAY-02;new BR-PAY-10,HED-G11;SCH-G13
+VX-DEP-05,CAP-08,Customer-executed bank refund recording with payee controls and batch hash,W1,1a;2;4;5,receivables,P0,0.45 TI,VX-DEP-03,VX-10,new BR-PAY-10;BR-PAY-09,HED-G11
+VX-DEP-06,CAP-08,"Refund-policy calculators as configuration (notice periods, UGC variants, State coaching rules) with SLA timers",W1,1a;5;4,receivables,P1,0.2 TI,VX-DEP-03,VX-10,BR-MNY-02,HED-G11
+VX-BKG-01,CAP-12,Recurring booking series (BKG-15) with a per-occurrence conflict report,W1,MOB;3;5,bookings,P0,0.35 TI,none,VX-14,BR-BKG-01;BR-BKG-02;BR-BKG-04;BR-BKG-08,CLN-G01;HOSL-G09;HED-G18
+VX-BKG-02,CAP-12,"Nightly-stay time model (check-in and check-out times, per-night pricing)",W1,2;3;5,bookings,P0,0.35 TI,none,VX-14,BR-BKG-01;BR-BKG-03;BR-BKG-07,HOSL-G08;HED-G17
+VX-BKG-03,CAP-12,Inventory mode per space (occupiable or bookable) guarded across contexts,W1,2;3;1a,property-registry (+bookings and residency queries),P0,0.2 TI,VX-BKG-02;VX-TPL-03,VX-14,BR-BKG-01,R2-F12 (review finding)
+VX-BKG-04,CAP-12,"Composite booking, all or nothing (chamber plus equipment)",W1,MOB;3,bookings,P1,0.3 TI,none,VX-14,BR-BKG-01;BR-BKG-02;BR-BKG-05,CLN-G04
+VX-BKG-05,CAP-12,Non-member and department bookers with rate groups,W1,5;3;4;2,bookings,P1,0.25 TI,VX-TPL-04,VX-14,BR-BKG-04;BR-BKG-06,A:H19;A:H20;HED-G19
+VX-BKG-06,CAP-12,Consumer bill-to-account booking option with credit terms,W1,MOB;3,bookings (+receivables),P1,0.15 TI,none,VX-14,BR-BKG-03;BR-BKG-06,CLN-G02
+VX-BKG-07,CAP-12,Capacity and slot-length limits as settings,W1,3;5;MOB,bookings,P2,0.1 TI,none,VX-14,BR-BKG-02,A:H18;HOSL-G29;CLN-G13
+VX-BKG-08,CAP-12,Multi-step booking approval chain,W1,5;3,bookings,P2,0.15 TI,none,VX-14,none,HED-G20
+VX-BKG-09,CAP-12,Lobby today board with per-doctor opt-in,W1,MOB,bookings,P2,0.1 TI,VX-BKG-01,VX-14,none,CLN-G12
+VX-BKG-10,CAP-12,Cohort-based booking eligibility,W3b,4;5,bookings (+receivables cohort query),P2,0.1 TI,VX-CAL-04,VX-14,BR-BKG-04,SCH-G09
+VX-IAM-01,CAP-14,Custom roles from the permission catalogue (IAM-11),W1 (gated: signed wedge-3 design partner),3;5;4,identity,P0,0.4 TI,signed wedge-3 design partner (D8 as amended),VX-17,BR-ACC-01,A:H17;HOSL-G12;HED-G15
+VX-IAM-02,CAP-14,Role scope by structure-node subtree,W1 (gated: signed wedge-3 design partner),3;5;2,identity,P1,0.3 TI,VX-IAM-01,VX-17,BR-ACC-01,HOSL-G12;HED-G15
+VX-IAM-03,CAP-14,Staff SSO scoped to the asserting tenant (IAM-10),W1 (gated: signed wedge-3 design partner),3;5,identity,P1,0.35 TI,VX-IAM-01,VX-17,BR-ACC-01,HOSL-G13
+VX-IAM-04,CAP-14,"SCIM provisioning and deprovisioning with hashed, scoped tokens",W1 (gated: signed wedge-3 design partner),3;5,identity,P2,0.25 TI,VX-IAM-03,VX-17,BR-ACC-01,HOSL-G13
+VX-IAM-05,CAP-14,"Time-boxed vendor grants, MFA for multi-tenant users, platform suspend",W1 (gated: signed wedge-3 design partner),3,identity,P1,0.2 TI,VX-IAM-01,VX-17,BR-ACC-01,HOSL-G12
+VX-PPL-01,CAP-02,Dependent member without own contact details,W2,1b;4;5,residency,P0,0.3 TI,VX-TPL-04,VX-03,none,A:H4;SCH-G03
+VX-PPL-02,CAP-02,"Person relationships with visibility flags, created only by the institution",W2,1a;1b;4;5;2,residency,P0,0.4 TI,VX-TPL-04,VX-03,BR-ACC-02 (amended),HED-G03;SCH-G03
+VX-PPL-03,CAP-02,Custody restriction with immediate session revocation,W2,1b;4,residency (+identity session check),P0,0.2 TI,VX-PPL-02,VX-03,BR-ACC-01;BR-ACC-02,SCH-G03
+VX-PPL-04,CAP-02,"Member attributes (sealed birth date, minor flag, coded gender, opaque external reference); no Aadhaar number at rest",W2,1a;1b;4;5;2,residency,P0,0.25 TI,none,VX-03,none,HED-G04
+VX-PPL-05,CAP-02,Majority transition on the 18th birthday,W2,1b;4;5,residency (+worker),P0,0.2 TI,VX-PPL-04;VX-CNS-01,VX-03;VX-04,BR-ACC-02 (amended);new BR-CHD-04,SCH-G03;HED-G21
+VX-PPL-06,CAP-02,Organisation as member with authorised persons,W2,3;MOB;2,residency,P0,0.2 TI,none,VX-03,BR-ACC-02,CLN-G07
+VX-PPL-07,CAP-02,Professional credential with expiry reminder,W2,MOB;3,residency,P2,0.1 TI,none,VX-03,none,CLN-G08
+VX-PPL-08,CAP-02,Crypto-shredding subjects for dependents and for names on financial documents,W2,1b;4;5;1a,"residency (+audit, receivables)",P0,0.2 TI,VX-PPL-01,VX-03,"none (ADM-08, ADR-0014)",SCH-G10
+VX-CNS-01,CAP-03,Append-only consent ledger per subject and purpose,W2,1a;1b;4;5;2;3,residency,P0,0.35 TI,VX-PPL-02,VX-04,none (NFR-10),CLN-G18;HED-G21;SCH-G10;HOSL-G30
+VX-CNS-02,CAP-03,Verifiable parental consent before processing a minor,W2,1b;4;5,residency,P0,0.25 TI,VX-CNS-01;VX-PPL-01;counsel (LG-04),VX-04,new BR-CHD-01,SCH-G10;HED-G21
+VX-CNS-03,CAP-03,Send-time consent enforcement; no tracking or promotion to children,W2,1b;4;5;1a,communications,P0,0.3 TI,VX-CNS-01,VX-04,BR-COM-01;BR-COM-05;new BR-CHD-03,SCH-G10
+VX-CNS-04,CAP-03,Retention policy per data class with a per-tenant sweeper,W2,all,platform (+each context),P0,0.3 TI,VX-CNS-01,VX-04,BR-ACC-04,R3-F07 (review finding)
+VX-CNS-05,CAP-03,Purpose-bound support sessions and controlled exports of child and guardian data,W2,1b;4;5,tenancy (+audit),P1,0.15 TI,VX-PPL-01,VX-04,BR-ACC-01,R3-F01 (review finding)
+VX-CNS-06,CAP-03,Privacy notice acknowledgement and adult consent at onboarding,W2,1a;2,residency,P0,0.1 TI,VX-CNS-01,VX-04,none,CLN-G18
+VX-PYR-01,CAP-04,"Payer separate from beneficiary, with the guardian as an optional payer",W2,1a;4;5;1b,receivables (+residency query),P0,0.3 TI,VX-RCV-02;VX-PPL-02,VX-05,BR-ACC-02 (amended);BR-MNY-04,SCH-G04;HED-G03;A:H5
+VX-PYR-02,CAP-04,Split payers by charge head or percentage,W2,4;5,receivables,P0,0.3 TI,VX-PYR-01,VX-05,BR-MNY-02;BR-MNY-04;BR-ACC-02,SCH-G04
+VX-PYR-03,CAP-04,"Grouped gateway order for a family payment (N payments, N receipts)",W2,4;1b;5,receivables,P0,0.4 TI,VX-PYR-01;owner amendment of OQ-102,VX-09,BR-PAY-01;BR-PAY-02;BR-PAY-08;BR-MNY-05,SCH-G05
+VX-PYR-04,CAP-04,Sponsor accounts with cohort claims and earmarked allocation,W2,4;5,receivables (+integrations service account),P1,0.35 TI,VX-PYR-01;VX-INT-01 for the online sponsor path,VX-05,BR-PAY-04;BR-MNY-04,SCH-G14;HED-G09
+VX-PYR-05,CAP-04,Verified versus declared payer label and hardened payment links,W2,4;1a;5,receivables,P0,0.1 TI,VX-PYR-01,VX-05,BR-PAY-08,R3-F10 (review finding)
+VX-PYR-06,CAP-04,Department internal charge-back without GST or gateway,W2,5,receivables,P2,0.15 TI,VX-RCV-01;VX-TAX-01,VX-05,BR-MNY-04,HED-G19
+VX-PYR-07,CAP-04,Auto-debit mandates and fee-finance partner lump-sum settlement (PAY-14),W3b,4;5,receivables,P2,0.3 TI,VX-PYR-04,VX-05,BR-PAY-01;BR-PAY-02,SCH-G25
+VX-RAT-01,CAP-06,Revenue share and minimum guarantee with turnover declarations,W3a,3;R1V,receivables,P0,0.45 TI,VX-RCV-06;VX-ADJ-01,VX-12,BR-BIL-01;BR-MNY-02,HOSL-G03
+VX-RAT-02,CAP-06,Metered utilities from imported readings (BIL-18),W3a,3;2;MOB;1a,receivables,P1,0.35 TI,VX-RCV-04,VX-12,BR-BIL-01;BR-MNY-02,CLN-G09;HOSL-G04;HED-G14
+VX-RAT-03,CAP-06,"Attribute-based plan lines (room type, route slab, per bed or seat)",W3a,4;5;1a,receivables,P1,0.25 TI,VX-TPL-03,VX-07,BR-BIL-02;BR-BIL-03,SCH-G17;A:H10
+VX-RAT-04,CAP-06,Mess rebate rules,W3a,5;1a;2,receivables,P2,0.15 TI,VX-RAT-03;VX-ADJ-01,VX-07,BR-MNY-02,HED-G14
+VX-LSE-01,CAP-11,Lease and licence agreement lifecycle in a new leasing context,W3a,3;R1V;1a,leasing,P0,0.5 TI,none,VX-12,none,HOSL-G05;HED-G26
+VX-LSE-02,CAP-11,Escalation schedule published to Receivables as effective-dated plan changes,W3a,3;R1V,leasing (+receivables consumer),P0,0.4 TI,VX-LSE-01;VX-RCV-04,VX-12,BR-BIL-01;BR-BIL-03,HOSL-G05
+VX-LSE-03,CAP-11,Agreement-linked deposit requirement,W3a,3;R1V,leasing (+receivables),P1,0.2 TI,VX-LSE-01;VX-DEP-01,VX-12,BR-MNY-04,HOSL-G05;CLN-G06
+VX-LSE-04,CAP-11,"Expiry, renewal and escalation alerts",W3a,3;R1V,leasing (+communications),P0,0.2 TI,VX-LSE-01,VX-12,BR-COM-01;BR-COM-02,HOSL-G05
+VX-LSE-05,CAP-11,Deposit-cap guardrail per State (counsel-gated),W3a,1a;R1V,leasing,P2,0.1 TI,VX-LSE-03;counsel opinion,VX-12,none,R1-F14 (review finding)
+VX-CAL-01,CAP-05,Stored billing calendars: named terms per academic year,W3b,4;5;1a,receivables,P0,0.45 TI,VX-RCV-04;VX-RCV-05,VX-07;VX-08,BR-MNY-05;BR-MNY-06;BR-BIL-06,HED-G06;SCH-G07
+VX-CAL-02,CAP-05,Instalment schedules with basis-point shares,W3b,4;5,receivables,P0,0.45 TI,VX-CAL-01,VX-07,BR-BIL-01;BR-BIL-06;BR-MNY-02,SCH-G02;HED-G07
+VX-CAL-03,CAP-05,"Concurrent fee schedules per account, enabled only after the contract migration",W3b,4;5;3,receivables,P0,0.3 TI,VX-RCV-04 contract step,VX-07,BR-BIL-01;BR-BIL-02 (amended),SCH-G01;A:H11
+VX-CAL-04,CAP-05,Cohort assignment targets,W3b,4;5,receivables,P1,0.3 TI,VX-CAL-01;VX-PPL-04,VX-07,BR-BIL-02 (amended),HED-G08;SCH-G23
+VX-CAL-05,CAP-05,Joiner and leaver policy per charge head,W3b,4;5,receivables,P1,0.2 TI,VX-CAL-02,VX-07,BR-BIL-07,SCH-G16
+VX-CAL-06,CAP-05,Fee-schedule view for payers across schedules,W3b,4;5,receivables,P1,0.15 TI,VX-CAL-03;VX-PYR-01,VX-07,BR-ACC-02 (amended),SCH-G02
+VX-ALC-01,CAP-13,"Allotment rounds with applications, ranked preferences and coded eligibility pools",W4,5;2,allocation,P0,0.4 TI,VX-TPL-03;VX-PPL-04,VX-13,none,HED-G05;HOSL-G10
+VX-ALC-02,CAP-13,Reproducible merit or seeded-random ordering,W4,5;2,allocation (pure library),P0,0.35 TI,VX-ALC-01,VX-13,new BR-ALC-01 (BR-PRK-06 pattern),HED-G05;A:H9
+VX-ALC-03,CAP-13,Roommate groups,W4,5,allocation,P2,0.2 TI,VX-ALC-02,VX-13,none,HED-G05
+VX-ALC-04,CAP-13,"Offers with accept, lapse and conflict, and waitlist promotion",W4,5;2,allocation (+residency command),P0,0.4 TI,VX-ALC-02,VX-13,new BR-ALC-02,HED-G05
+VX-ALC-05,CAP-13,Immutable confirmed round; later changes are individual actions,W4,5;2,allocation,P0,0.1 TI,VX-ALC-04,VX-13,new BR-ALC-01,HED-G05
+VX-ALC-06,CAP-13,Quarters eligibility and waitlist order,W4,2;3,allocation,P1,0.2 TI,VX-ALC-01,VX-13,none,HOSL-G10
+VX-INT-01,CAP-15,"Service accounts with hashed, scoped tokens (ADM-09)",W4,4;5;3,identity (+integrations),P0,0.35 TI,BRD revision pulling ADM-09 forward,VX-16,BR-ACC-01,HOSL-G24
+VX-INT-02,CAP-15,Roster and cohort sync by opaque external reference,W4,4;5,integrations (+residency command),P0,0.5 TI,VX-INT-01;VX-PPL-04;VX-CAL-04,VX-16,none,SCH-G19;HED-G23
+VX-INT-03,CAP-15,Integration event contract and signed outbound webhooks,W4,4;5;3,integrations,P0,0.6 TI,VX-INT-01,VX-16,none (non-negotiable 11),HOSL-G24;SCH-G19
+VX-INT-04,CAP-15,PII allowlist lint on integration and event schemas,W4,all,contracts (CI),P0,0.15 TI,none,VX-16,new BR-SCP-01,R3-F04 (review finding)
+VX-INT-05,CAP-15,Payroll-deduction recovery export,W4,2;3,integrations (+receivables query),P1,0.2 TI,VX-RCV-06,VX-16,none,HOSL-G11
+VX-INT-06,CAP-15,Tally and Zoho Books export with head-wise ledgers (RPT-11),W4,4;3;2;1a,receivables (export),P1,0.35 TI,VX-TAX-02,VX-16,BR-MNY-04,SCH-G20;HOSL-G11
+VX-INT-07,CAP-15,No-dues query for partner systems,W4,4;5,integrations,P1,0.15 TI,VX-INT-01,VX-16,none,SCH-G19
+VX-INT-08,CAP-15,HIS adapter with opaque tokens and coded events only,W5,3,integrations,P2,0.25 TI,VX-INT-03;VX-VIS-02;VX-MNT-09,VX-16,new BR-SCP-01,HOSL-G24;HOSL-G20;HOSL-G21
+VX-CMP-01,CAP-16a,Permit and certificate register,W5,3;4;2;MOB,compliance,P0,0.4 TI,D5 funding;signed wedge-3 design partner,VX-15,none,CLN-G10;HOSL-G17;SCH-G15
+VX-CMP-02,CAP-16a,Expiry reminders on the simulated clock,W5,3;4;2,compliance (+communications),P0,0.2 TI,VX-CMP-01,VX-15,BR-COM-01;BR-COM-02,CLN-G10;SCH-G15
+VX-CMP-03,CAP-16a,Renewal workflow with evidence,W5,3;4,compliance,P1,0.2 TI,VX-CMP-01,VX-15,none,CLN-G10
+VX-CMP-04,CAP-16a,"Inspection checklists, rounds and drills",W5,3;4,compliance,P1,0.25 TI,VX-CMP-01,VX-15,none,HOSL-G17
+VX-CMP-05,CAP-16a,Bio-medical waste log,W5,3,compliance,P1,0.3 TI,VX-CMP-01,VX-15,none,HOSL-G19
+VX-CMP-06,CAP-16a,"Resident undertakings register (anti-ragging, police verification flag)",W5,5;1a;2,compliance,P1,0.15 TI,VX-CMP-01,VX-15,none,HED-G25
+VX-CMP-07,CAP-16a,Evidence export pack,W5,3;4,compliance,P2,0.1 TI,VX-CMP-01,VX-15,none,HOSL-G17
+VX-MNT-01,CAP-16b,Facility helpdesk tickets with SLA and escalation,W5,3;2;5;1a,maintenance,P0,1.0 TI,D5 funding;IFM partner,VX-15,none,HOSL-G14
+VX-MNT-02,CAP-16b,QR on room or asset to raise a ticket,W5,3;2;1a,maintenance,P1,0.3 TI,VX-MNT-01,VX-15,none,HOSL-G14
+VX-MNT-03,CAP-16b,"Technician assignment, including vendor technicians",W5,3,maintenance (+identity grants),P0,0.6 TI,VX-MNT-01;VX-IAM-05,VX-15;VX-17,BR-ACC-01,HOSL-G14;HOSL-G16
+VX-MNT-04,CAP-16b,Asset register with a biomedical profile,W5,3,maintenance,P0,1.0 TI,VX-MNT-01,VX-15,none,HOSL-G15;CLN-G11
+VX-MNT-05,CAP-16b,Preventive maintenance schedules,W5,3;2,maintenance,P0,1.0 TI,VX-MNT-04,VX-15,none,HOSL-G15;CLN-G11
+VX-MNT-06,CAP-16b,Breakdown and uptime history,W5,3,maintenance,P1,0.5 TI,VX-MNT-04,VX-15,none,HOSL-G15
+VX-MNT-07,CAP-16b,"Vendor directory, AMC contracts and work permits",W5,3;2,maintenance,P1,1.5 TI,VX-MNT-03,VX-15,none,HOSL-G16;CLN-G16
+VX-MNT-08,CAP-16b,Rechargeable damage raised to Receivables as a draft,W5,1a;2;5,maintenance (+receivables consumer),P1,0.3 TI,VX-MNT-01,VX-15,BR-MNY-03,HED-G13
+VX-MNT-09,CAP-16b,Housekeeping turnaround from coded HIS events,W5,3,maintenance,P2,0.5 TI,VX-MNT-01;VX-INT-08,VX-15;VX-16,new BR-SCP-01,HOSL-G20
+VX-MNT-10,CAP-16b,Building-system meter and alarm ingestion,W5,3,maintenance,P2,0.8 TI,VX-MNT-04,VX-15;VX-16,none,HOSL-G18
+VX-VIS-01,CAP-16c,Visitor passes with host by reference and short retention,W5,4;3;2;MOB,visitors,P0,0.4 TI,D5 funding,VX-15,none,CLN-G15
+VX-VIS-02,CAP-16c,Attendant passes limited by an opaque admission token,W5,3,visitors,P0,0.4 TI,VX-VIS-01;VX-INT-08,VX-15;VX-16,new BR-SCP-01,HOSL-G21
+VX-VIS-03,CAP-16c,Child pickup authorisation,W5,4,visitors (+residency query),P0,0.35 TI,VX-VIS-01;VX-PPL-03,VX-15,new BR-CHD-02,SCH-G22
+VX-VIS-04,CAP-16c,"Hostel gate pass, leave and night roll-call",W5,1a;1b;5,visitors,P1,0.35 TI,VX-VIS-01,VX-15,none,HED-G16
+VX-VIS-05,CAP-16c,Pay-and-park operator revenue import as a turnover declaration,W5,3,receivables (via VX-RAT-01),P2,0.15 TI,VX-RAT-01,VX-12,none,HOSL-G22
+VX-PRT-01,CAP-17,Group or region layer between tenant and property,W6,3;4;5;1a,tenancy (+reporting),P1,0.5 TI,none,VX-18,BR-ACC-01,HOSL-G23
+VX-PRT-02,CAP-17,Cohort audiences for announcements,W6,4;5,communications,P1,0.25 TI,VX-CAL-04,VX-02,BR-COM-01;BR-COM-05;new BR-CHD-03,SCH-G09
+VX-PRT-03,CAP-17,"Regional-language templates and UI (COM-14, NFR-15)",W6,4;3;1a,communications (+web),P1,0.4 TI,none,none,BR-COM-01,SCH-G21;HOSL-G26
+VX-PRT-04,CAP-17,Occupancy and accreditation reports,W6,5;3;1a;2,reporting,P2,0.3 TI,none,VX-18,none,HED-G24
+VX-PRT-05,CAP-17,Fee-regulation profiles and reports per State,W6,4,reporting (+receivables validation),P1,0.3 TI,VX-CAL-02,none,none,SCH-G24
+VX-SCL-01,CAP-18,"30,000-person scale seed and k6 profile",W6,5,platform (perf),P0,0.8 TI,staging metrics (PI-13),VX-18,BR-BIL-01;BR-MNY-05,HED-G22
+VX-SCL-02,CAP-18,"Run snapshot paging, RLS plan capture, per-route series parallelism",W6,5;4,receivables (+platform),P0,0.6 TI,VX-SCL-01;VX-RCV-06,VX-18,BR-MNY-05,HED-G22
+VX-SCL-03,CAP-18,99.9% availability without a fixed maintenance window,W6,3;5,infra,P0,0.8 TI,R2 99.9% measured for one quarter;on-call rotation,VX-18,none (NFR-04),HOSL-G25
+VX-SCL-04,CAP-18,Plan-limit meters for students and billable accounts,W6,4;5,tenancy,P1,0.2 TI,Q-02 pricing decision;VX-TPL-03,VX-18,none,A:H24
+VX-SCL-05,CAP-18,Self-serve small-tenant onboarding wizard,W6,1a;MOB,tenancy,P2,0.5 TI,ORG-09 (R1);D15 commercial floor,VX-18,none,CLN-G20

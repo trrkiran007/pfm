@@ -27,6 +27,27 @@ export interface ExhaustedDelivery {
   readonly error: string;
 }
 
+/** R25 M4: an error that defers the delivery (intake's NoticeDeferred carries `deferred: true`); it is not a failure. */
+export function isDeferral(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { deferred?: unknown }).deferred === true;
+}
+
+/**
+ * R25 M4: every consumer that failed in this attempt deferred (the tenant's preference backfill is pending). The queue waits and
+ * delivers again; the attempt is not one of the consumers' budget and nothing is dead-lettered.
+ */
+export class DeliveryDeferred extends Error {
+  readonly deferred = true;
+
+  constructor(
+    readonly eventId: string,
+    readonly consumers: readonly string[],
+  ) {
+    super(`event ${eventId} is deferred for ${consumers.join(', ')}`);
+    this.name = 'DeliveryDeferred';
+  }
+}
+
 export interface DispatchOutcome {
   readonly handled: readonly string[];
   readonly unrouted: boolean;
@@ -57,7 +78,9 @@ export class EventDispatcher {
    * Slice 7 prep: one queue attempt of an event, with the retry budget of each consumer. A consumer that is past its budget
    * is not called again. A consumer that fails before its budget is spent makes the attempt fail (the queue retries it, and
    * the other consumers are deduplicated by their inboxes); a consumer that fails on its last attempt is reported through
-   * `onExhausted` and no longer holds the job back, so the other consumers are untouched by its exhaustion.
+   * `onExhausted` and no longer holds the job back, so the other consumers are untouched by its exhaustion. R25 M4: a consumer
+   * that defers is never exhausted; when deferrals are the only failures the attempt fails with `DeliveryDeferred` (the queue
+   * waits without counting it), otherwise the attempt is retried as a failure.
    */
   async deliver(
     event: EventEnvelope,
@@ -65,6 +88,7 @@ export class EventDispatcher {
     onExhausted: (exhausted: ExhaustedDelivery) => Promise<void>,
   ): Promise<void> {
     const retrying: string[] = [];
+    const deferred: string[] = [];
     for (const h of this.byType.get(event.type) ?? []) {
       const budget = h.attempts ?? DEFAULT_EVENT_ATTEMPTS;
       if (attempt > budget) continue;
@@ -72,11 +96,14 @@ export class EventDispatcher {
         await h.handle(event);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (attempt < budget) retrying.push(h.consumer);
+        if (isDeferral(error)) deferred.push(h.consumer);
+        else if (attempt < budget) retrying.push(h.consumer);
         else await onExhausted({ event, consumer: h.consumer, attempts: attempt, error: message.slice(0, 500) });
       }
     }
-    if (retrying.length > 0) throw new Error(`event ${event.id} is retried for ${retrying.join(', ')}`);
+    if (retrying.length > 0)
+      throw new Error(`event ${event.id} is retried for ${[...retrying, ...deferred].join(', ')}`);
+    if (deferred.length > 0) throw new DeliveryDeferred(event.id, deferred);
   }
 
   /** The attempts of the job of an event: the largest retry budget among its consumers (BullMQ job attempts). */

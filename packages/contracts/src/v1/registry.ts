@@ -200,7 +200,12 @@ export const UnitDetailSchema = UnitSchema.extend({
   invoices: z.array(UnitInvoiceSchema),
   payments: z.array(z.record(z.unknown())),
   bookings: z.array(z.record(z.unknown())),
-  communications: z.array(z.record(z.unknown())),
+  /** R63 / OQ-462 (fix pass): retired; always empty for one release. Use the unit communication log. */
+  communications: z.array(z.record(z.unknown())).openapi({
+    deprecated: true,
+    description:
+      'Deprecated (R63, OQ-462): always empty, kept for one release. The unit communication log is GET /properties/{propertyId}/messages?unitId={unitId} (listPropertyMessages).',
+  }),
 }).openapi('UnitDetail');
 
 export const ListUnitsQuery = ListParamsSchema.omit({ include: true }).extend({

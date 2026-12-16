@@ -82,6 +82,22 @@ export const invitationToken = identity.table('invitation_token', {
   tenantId: uuid('tenant_id').notNull(),
 });
 
+/** R68 (migration 0147): one row per invitation issuance (created, shared) or refusal, counted against the hourly limits. */
+export const invitationIssuance = identity.table('invitation_issuance', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  invitationId: uuid('invitation_id'),
+  issuedBy: uuid('issued_by'),
+  kind: text('kind').notNull(),
+  issuedAt: ts('issued_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull().default(1),
+});
+
 export const roleAssignment = identity.table('role_assignment', {
   id: uuid('id').primaryKey(),
   tenantId: uuid('tenant_id').notNull(),
@@ -113,4 +129,8 @@ export const invitation = identity.table('invitation', {
   sourceEventId: uuid('source_event_id'),
   /** M6: set once the invitation has been delivered (migration 0021). */
   sentAt: ts('sent_at'),
+  /** R34: `awaiting_in_person` (nothing sent) or `shared_in_person` (a fresh token shared by staff); migration 0128. */
+  deliveryStatus: text('delivery_status'),
+  /** OQ-398 (R36): the member mobile kept with an email invitation, attached to the accepting user; migration 0133. */
+  memberMobile: text('member_mobile'),
 });

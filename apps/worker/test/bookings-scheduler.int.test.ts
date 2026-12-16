@@ -1,6 +1,5 @@
 import { BookingEvents } from '@propsquare/application-bookings';
 import {
-  FakeNotificationPort,
   processScheduledJob,
   redisConnectionFromUrl,
   SystemTenantDirectory,
@@ -18,7 +17,14 @@ import { bookingsScheduledJobs } from '../src/composition/bookings-jobs';
 import { startWorkerScheduler } from '../src/scheduler/composition';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import { workerDeps } from './support/deps';
-import { outboxCount, outboxEnvelopes, seedBooking, seedReminder, seedTenant } from './support/bookings';
+import {
+  noticeRequests,
+  outboxCount,
+  outboxEnvelopes,
+  seedBooking,
+  seedReminder,
+  seedTenant,
+} from './support/bookings';
 
 /**
  * BKG-10 and BKG-04 scheduled jobs of the worker on a simulated clock (ADR-0006): the real BullMQ scheduler, the real
@@ -128,13 +134,13 @@ describe('BKG-10 reminders on a simulated clock (worker scheduler)', () => {
       clock.advanceMs(22 * HOUR);
       await s.tick();
       await until(async () => (await outboxCount(db, tenant, REMINDER_EVENT)) >= 2);
-      const notifications = new FakeNotificationPort(ids);
-      const dispatcher = buildDispatcher({ ...workerDeps(db, kek), notifications });
+      // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): "delivered" is read as the notice request the notifier wrote to its outbox.
+      const dispatcher = buildDispatcher(workerDeps(db, kek));
       for (const e of await outboxEnvelopes(db, tenant, REMINDER_EVENT)) {
         await dispatcher.dispatch(e);
         await dispatcher.dispatch(e);
       }
-      expect(notifications.deliveries({ tenantId: tenant })).toHaveLength(2);
+      expect(await noticeRequests(db, tenant)).toHaveLength(2);
     } finally {
       await s.stop();
     }
@@ -287,11 +293,10 @@ describe('@isolation NFR-08 worker scheduled jobs', () => {
     const active = await seedTenant(db);
     const suspended = await seedTenant(db, 'suspended');
     const added: string[] = [];
-    const queue: ScheduleQueue = {
-      add: async (_name, payload) => {
-        if (payload.tenantId !== undefined) added.push(payload.tenantId);
-      },
+    const add: ScheduleQueue['add'] = async (_name, payload) => {
+      if (payload.tenantId !== undefined) added.push(payload.tenantId);
     };
+    const queue: ScheduleQueue = { add, addReplacingFailed: add };
     await processScheduledJob(
       { name: 'bookings.reminder-dispatch', slot: start.toISOString() },
       {

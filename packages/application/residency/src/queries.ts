@@ -164,6 +164,43 @@ export function createResidencyQueries(
       });
     },
 
+    async memberIdsForUsers({ tenantId, propertyId, userIds }) {
+      const unique = [...new Set(userIds)];
+      if (unique.length === 0) return new Map<string, string>();
+      return uow.run({ tenantId, propertyId: null, tenantWide: true }, async (tx) => {
+        // R27 (OQ-374): one read; per user the memberIdForUser choice (m12): not archived, active first, then the oldest.
+        const rows = (await tx.members.byUsersInProperty(unique, propertyId)).filter(
+          (m) => m.propertyId === propertyId && m.status !== 'archived' && m.userId !== null,
+        );
+        const out = new Map<string, string>();
+        for (const userId of unique) {
+          const mine = rows
+            .filter((m) => m.userId === userId)
+            .sort((x, y) => Number(y.status === 'active') - Number(x.status === 'active'));
+          if (mine[0]) out.set(userId, mine[0].id);
+        }
+        return out;
+      });
+    },
+
+    async membersForPreferenceBackfill({ tenantId, after, limit }) {
+      const size = Math.min(500, Math.max(1, Math.trunc(limit)));
+      return uow.run({ tenantId, propertyId: null, tenantWide: true }, async (tx) => {
+        const page = await tx.members.pageForTenant(after, size);
+        const items = page.map((m) => ({
+          memberId: m.id,
+          propertyId: m.propertyId,
+          notificationPrefs: {
+            email: m.notificationPrefs.email,
+            sms: m.notificationPrefs.sms,
+            push: m.notificationPrefs.push,
+          },
+          version: m.version,
+        }));
+        return { items, next: items.length === size ? (items.at(-1)?.memberId ?? null) : null };
+      });
+    },
+
     async invitationTargetOfMember({ tenantId, propertyId, memberId }) {
       return uow.run({ tenantId, propertyId }, async (tx) => {
         const m = await tx.members.get(memberId);

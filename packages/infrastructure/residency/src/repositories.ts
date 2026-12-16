@@ -109,6 +109,22 @@ export class DrizzleMemberRepository implements MemberRepository {
     return rows.map(toMember);
   }
 
+  async byUsersInProperty(userIds: readonly string[], propertyId: string): Promise<Member[]> {
+    if (userIds.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(s.member)
+      .where(
+        and(
+          inArray(s.member.userId, [...userIds]),
+          eq(s.member.propertyId, propertyId),
+          eq(s.member.tenantId, this.tenantId),
+        ),
+      )
+      .orderBy(asc(s.member.createdAt), asc(s.member.id));
+    return rows.map(toMember);
+  }
+
   async byInvitation(invitationId: string): Promise<Member | null> {
     const [r] = await this.db.select().from(s.member).where(eq(s.member.invitationId, invitationId));
     return r ? toMember(r) : null;
@@ -174,6 +190,26 @@ export class DrizzleMemberRepository implements MemberRepository {
       .from(s.member)
       .where(eq(s.member.tenantId, this.tenantId));
     return r?.n ?? 0;
+  }
+
+  /**
+   * R15 / OQ-360: one keyset page of the tenant's members that are not archived, ascending by id. The explicit tenant predicate
+   * matters as for countForTenant: callers run it tenant-wide.
+   */
+  async pageForTenant(afterId: string | null, limit: number): Promise<Member[]> {
+    const rows = await this.db
+      .select()
+      .from(s.member)
+      .where(
+        and(
+          eq(s.member.tenantId, this.tenantId),
+          ne(s.member.status, 'archived'),
+          afterId === null ? undefined : gt(s.member.id, afterId),
+        ),
+      )
+      .orderBy(asc(s.member.id))
+      .limit(limit);
+    return rows.map(toMember);
   }
 
   /** Plan-limit serialisation (ORG-06): one advisory lock per tenant, held until the transaction ends. */

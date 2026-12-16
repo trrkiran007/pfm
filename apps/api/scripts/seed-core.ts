@@ -13,6 +13,7 @@ import { newUser, type User } from '@propsquare/domain-identity';
 import type { StructureLevel } from '@propsquare/domain-property-registry';
 import type { FakeInvitationSender, FakeOtpSender } from '@propsquare/infrastructure-identity';
 import { Argon2PasswordHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
+import { seedPlatformTemplates } from '@propsquare/infrastructure-communications';
 import { SystemClock, UuidV7Generator, type Pool } from '@propsquare/platform';
 import type { Actor, TenantRole } from '@propsquare/shared-kernel';
 import type { AppServices } from '../src/composition/tokens';
@@ -192,6 +193,10 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
     await identityUow.run({ tenantId: null }, (tx) => tx.users.insert(created));
   }
   await ctx.migrate('INSERT INTO identity.platform_admin (user_id) VALUES ($1) ON CONFLICT DO NOTHING', [admin.id]);
+
+  // I7 slice 1 (COM-05, COM-15): the platform default templates of every catalogue key and channel (synthetic English) and the
+  // WhatsApp mappings on the fake provider, some not approved (OQ-334). Idempotent.
+  await seedPlatformTemplates(pool, { ids, clock });
 
   const signIn = async (email: string): Promise<Actor> => {
     const t = must(await s.auth.loginWithPassword({ email, password: DEV_PASSWORD, device }, meta), `sign in ${email}`);
@@ -596,6 +601,45 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
       'tennis blackout',
     );
   }
+
+  // 6. Communications (I7 slice 2, I7.md Seed; COM-08, OQ-330): Green Meadows enables in-app, email and WhatsApp; Meadows
+  // Club in-app and email only. The demo resident of A-101 grants WhatsApp consent (source seed) and turns WhatsApp on for
+  // booking confirmations. Idempotent: a property already set and a resident already consenting are left as they are.
+  for (const [property, channels] of [
+    [green, ['in_app', 'email', 'whatsapp']],
+    [club, ['in_app', 'email']],
+  ] as const) {
+    const current = must(await s.communications.channelSettings.get(ta, property, meta), 'communication settings');
+    if (current.version === 0)
+      must(
+        await s.communications.channelSettings.put(ta, property, { version: 0, enabledChannels: [...channels] }, meta),
+        'set communication settings',
+      );
+  }
+  const residentSwitch = must(
+    await s.auth.switchContext(await signIn(residentEmail), { tenantId, propertyId: green }, meta),
+    'resident context',
+  );
+  const resident = await s.identityQueries.resolveActor(residentSwitch.accessToken);
+  if (!resident) throw new Error('resolve resident');
+  const prefs = must(await s.communications.preferences.get(resident, meta), 'resident preferences');
+  if (prefs.recipient.kind !== 'member') throw new Error('the demo resident has no member in Green Meadows');
+  // R14 m6: the seed-only instance records the consent with source seed; the API use case has no source parameter.
+  const seedPreferences = s.communications.seedPreferences;
+  if (!seedPreferences) throw new Error('the seed preferences instance is bound in development and test only');
+  if (!prefs.whatsappConsent.granted)
+    must(
+      await seedPreferences.put(
+        resident,
+        {
+          version: prefs.version,
+          changes: [{ type: 'booking_confirmed', channel: 'whatsapp', enabled: true }],
+          whatsappConsent: 'grant',
+        },
+        meta,
+      ),
+      'resident consent',
+    );
 
   return { tenantId, greenId: green, clubId: club };
 }

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemo, type DemoSeed } from '../scripts/seed-core';
 import { drainMemberInvitations } from './support/consumers';
+import { expectNoticeDelivered } from './support/e2e-notices';
 import { receiptWorker, type ReceiptWorker } from './support/e2e-receipts';
 import { startHarness, type Harness } from './support/harness';
 import { LINE, postInvoice, sql, unitBody } from './support/receivables-s2';
@@ -14,7 +15,7 @@ import {
   type Credentials,
   type Journey,
 } from './support/browser-journey';
-import { acceptInviteRaw, login } from './support/world';
+import { acceptInviteRaw, login, switchTo } from './support/world';
 
 /**
  * E2E-03, E2E-04 and E2E-05 in the browser (I5 slice 8; BRD section 12). The E2E-02 harness: a throwaway PostgreSQL, the
@@ -334,6 +335,22 @@ describe('E2E-03 browser: online payment through the fake hosted checkout', () =
       await j.waitIdle(page);
       await j.waitForText(page, receipt!.number);
       await axe(page, `${width.label} my payments`);
+      // I7 slice 9 (I7.md Journeys, A15 add-only): the receipt notice went through the real pipeline: queued, sent by the fake
+      // email provider, and visible in the resident's in-app centre (the screen shows its rendered title).
+      const residentToken = await switchTo(h, (await login(h, j.resident.email, j.resident.password)).accessToken, {
+        tenantId: seed.tenantId,
+        propertyId: G,
+      });
+      await expectNoticeDelivered(h, {
+        tenantId: seed.tenantId,
+        memberId: j.resident.memberId,
+        templateKey: 'receivables.receipt.issued',
+        dataKey: 'receiptId',
+        id: receipt!.id,
+        token: residentToken,
+        page: { j, page },
+      });
+      await axe(page, `${width.label} notification centre`);
       await page.close();
 
       // B3: the staff receipt detail opens the same PDF through its own signed link.

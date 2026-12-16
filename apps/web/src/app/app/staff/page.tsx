@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Card, Field, Notice, Select } from '../../../components/ui';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { api, errorText } from '../../../lib/api';
+import { canShareInvitations, invitationDeliveryKey } from '../../../lib/communications';
 import { t } from '../../../lib/i18n';
 import { useSession } from '../../../lib/session';
 
@@ -16,6 +18,10 @@ export default function StaffPage() {
   const { contexts, me } = useSession();
   const [users, setUsers] = useState<Users>([]);
   const [invites, setInvites] = useState<Invitations>([]);
+  // OQ-396: the pending list is paged (cursor); "Show more" reads the next page, so every pending invitation can be reached.
+  const [inviteCursor, setInviteCursor] = useState<string | null>(null);
+  // R64 m5 (OQ-356): each reload of the list is a new generation; a "Show more" answer of an earlier one is ignored.
+  const inviteGeneration = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [form, setForm] = useState({ email: '', role: 'FRONT_DESK' as (typeof ROLES)[number], propertyId: '' });
@@ -24,15 +30,32 @@ export default function StaffPage() {
     id ? (ctx?.properties.find((p) => p.id === id)?.name ?? id.slice(0, 8)) : t('context.allProperties');
 
   const load = useCallback(async () => {
+    const generation = ++inviteGeneration.current;
     const [u, i] = await Promise.all([
       api.GET('/api/v1/tenant/users'),
       api.GET('/api/v1/tenant/invitations', { params: { query: { status: 'pending' } } }),
     ]);
+    if (generation !== inviteGeneration.current) return;
     if (u.data) setUsers(u.data.items);
-    if (i.data) setInvites(i.data.items);
+    if (i.data) {
+      setInvites(i.data.items);
+      setInviteCursor(i.data.pageInfo.nextCursor ?? null);
+    }
     if (u.error) setError(errorText(u.error, t('common.error')));
   }, []);
   useEffect(() => void load(), [load]);
+
+  async function moreInvites() {
+    if (!inviteCursor) return;
+    const generation = inviteGeneration.current;
+    const { data, error: err } = await api.GET('/api/v1/tenant/invitations', {
+      params: { query: { status: 'pending', cursor: inviteCursor } },
+    });
+    if (generation !== inviteGeneration.current) return;
+    if (!data) return setError(errorText(err, t('common.error')));
+    setInvites((prev) => [...prev, ...data.items]);
+    setInviteCursor(data.pageInfo.nextCursor ?? null);
+  }
 
   async function invite(e: FormEvent) {
     e.preventDefault();
@@ -134,13 +157,34 @@ export default function StaffPage() {
               <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span>
                   {i.target} · {t(`role.${i.role}`)}
+                  {/* OQ-396 (R34, R61): the delivery state the server reports: awaiting or shared in person, else sent. */}
+                  <span className="block text-xs text-slate-600 dark:text-slate-400">
+                    {t(invitationDeliveryKey(i.delivery))}
+                  </span>
                 </span>
-                <Button variant="secondary" onClick={() => void revoke(i.id)}>
-                  {t('staff.revoke')}
-                </Button>
+                <span className="flex flex-wrap gap-2">
+                  {i.delivery && canShareInvitations(me?.grants.map((g) => g.role) ?? []) && (
+                    <Link
+                      className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium underline dark:border-slate-700"
+                      href={`/app/staff/invitations/${i.id}/share`}
+                    >
+                      {t('comms.share.open')}
+                    </Link>
+                  )}
+                  <Button variant="secondary" onClick={() => void revoke(i.id)}>
+                    {t('staff.revoke')}
+                  </Button>
+                </span>
               </li>
             ))}
           </ul>
+        )}
+        {inviteCursor && (
+          <div className="mt-2">
+            <Button variant="secondary" onClick={() => void moreInvites()}>
+              {t('comms.more')}
+            </Button>
+          </div>
         )}
       </Card>
     </div>

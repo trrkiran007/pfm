@@ -1,4 +1,4 @@
-import type { NotificationChannel, NotificationPort, NotificationRequest } from '@propsquare/application-kernel';
+import type { NotificationRequest } from '@propsquare/application-kernel';
 import type { Clock } from '@propsquare/shared-kernel';
 import type { BillingParties, ReceivablesUnitOfWork } from './ports';
 import { INVOICE_POSTED, PAYMENT_SUCCEEDED, RECEIPT_RENDERED, RECEIPT_REPRINT_RENDERED } from './events';
@@ -36,9 +36,6 @@ export const RECEIPT_TEMPLATE_KEYS = {
   provisional: 'receivables.receipt.provisional',
   cancelled: 'receivables.receipt.cancelled',
 } as const;
-
-/** The channels the notification port carries (OQ-12); a plan channel outside them (WhatsApp until I7) is not used. */
-const PORT_CHANNELS: readonly NotificationChannel[] = ['in_app', 'email', 'sms', 'push'];
 
 export interface ReceiptRenderedInput {
   readonly eventId: string;
@@ -91,7 +88,6 @@ export class ReceivablesNotifier {
   constructor(
     private readonly d: {
       readonly uow: ReceivablesUnitOfWork;
-      readonly notifications: NotificationPort;
       /**
        * I5 slice 4 fix (OQ-145): the primary billing contact of a unit account (residency's published query) and the instant it
        * is asked for. The worker's composition root always binds both; the invoice notice does not use them, so its older
@@ -99,11 +95,6 @@ export class ReceivablesNotifier {
        */
       readonly contacts?: Pick<BillingParties, 'primaryOccupants'>;
       readonly clock?: Clock;
-      /**
-       * I5 slice 6 (RCT-05, OQ-108): the channels the tenant's plan enables (tenancy's published query). Without it no channel is
-       * enabled, so a receipt notice is recorded `skipped_no_channel` (the receipt stays under /me).
-       */
-      readonly channels?: { enabled(tenantId: string): Promise<readonly string[]> };
     },
   ) {}
 
@@ -120,7 +111,7 @@ export class ReceivablesNotifier {
         await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
         return 'opening';
       }
-      await this.d.notifications.send({
+      await tx.notifications.request({
         tenantId: input.tenantId,
         propertyId: input.propertyId,
         recipient: { memberId: invoice.billToMemberId },
@@ -188,7 +179,7 @@ export class ReceivablesNotifier {
       });
     return this.d.uow.run(scope, async (tx) => {
       if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
-      for (const send of sends) await this.d.notifications.send(send);
+      for (const send of sends) await tx.notifications.request(send);
       await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
       if (!relevant) return 'not_paid_meanwhile';
       return sends.length > 0 ? 'sent' : 'no_recipient';
@@ -203,10 +194,6 @@ export class ReceivablesNotifier {
    */
   async handleReceiptRendered(input: ReceiptRenderedInput): Promise<ReceivablesNotifyOutcome> {
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
-    const enabled = this.d.channels ? await this.d.channels.enabled(input.tenantId) : [];
-    const channels = PORT_CHANNELS.filter((c) => enabled.includes(c)).sort(
-      (a, b) => enabled.indexOf(a) - enabled.indexOf(b),
-    );
     return this.d.uow.run(scope, async (tx) => {
       if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
       const doc = await tx.receiptDocuments.get(input.payload.receiptId);
@@ -220,22 +207,20 @@ export class ReceivablesNotifier {
         return record(null, 'stale');
       const payer = doc.facts.payerMemberId;
       if (!payer) return record('no_recipient', 'no_recipient');
-      if (channels.length === 0) return record('skipped_no_channel', 'skipped_no_channel');
-      for (const channel of channels)
-        await this.d.notifications.send({
-          tenantId: input.tenantId,
-          propertyId: input.propertyId,
-          recipient: { memberId: payer },
-          templateKey: RECEIPT_TEMPLATE_KEYS[input.payload.state],
-          channel,
-          data: {
-            receiptId: input.payload.receiptId,
-            state: input.payload.state,
-            receiptVersion: input.payload.receiptVersion,
-          },
-          // C3: one key per channel, so an adapter that dedupes on the key alone still sends every channel once.
-          idempotencyKey: `${input.eventId}:${channel}`,
-        });
+      // I7 slice 3 (OQ-342, ADR-0018 architect M4): one request with no channel; Communications decides each channel (plan,
+      // property, preferences, consent, contacts) and dedupes per channel (BR-COM-02), so the C3 per-channel keys are gone.
+      await tx.notifications.request({
+        tenantId: input.tenantId,
+        propertyId: input.propertyId,
+        recipient: { memberId: payer },
+        templateKey: RECEIPT_TEMPLATE_KEYS[input.payload.state],
+        data: {
+          receiptId: input.payload.receiptId,
+          state: input.payload.state,
+          receiptVersion: input.payload.receiptVersion,
+        },
+        idempotencyKey: input.eventId,
+      });
       return record('sent', 'sent');
     });
   }
@@ -246,11 +231,6 @@ export class ReceivablesNotifier {
    */
   async handleReprintRendered(input: ReceiptReprintRenderedInput): Promise<ReceivablesNotifyOutcome> {
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
-    const enabled =
-      input.payload.kind === 'resend' && this.d.channels ? await this.d.channels.enabled(input.tenantId) : [];
-    const channels = PORT_CHANNELS.filter((c) => enabled.includes(c)).sort(
-      (a, b) => enabled.indexOf(a) - enabled.indexOf(b),
-    );
     return this.d.uow.run(scope, async (tx) => {
       if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
       const done = async (outcome: ReceiptDeliveryOutcome | null, answer: ReceivablesNotifyOutcome) => {
@@ -265,17 +245,15 @@ export class ReceivablesNotifier {
       const doc = await tx.receiptDocuments.get(copy.receiptId);
       const payer = doc?.facts.payerMemberId ?? null;
       if (!payer) return done('no_recipient', 'no_recipient');
-      if (channels.length === 0) return done('skipped_no_channel', 'skipped_no_channel');
-      for (const channel of channels)
-        await this.d.notifications.send({
-          tenantId: input.tenantId,
-          propertyId: input.propertyId,
-          recipient: { memberId: payer },
-          templateKey: RECEIPT_DUPLICATE_TEMPLATE,
-          channel,
-          data: { receiptId: copy.receiptId, reprintId: copy.id },
-          idempotencyKey: `${input.eventId}:${channel}`,
-        });
+      // I7 slice 3 (OQ-342, ADR-0018 architect M4): one request, every channel the policy allows.
+      await tx.notifications.request({
+        tenantId: input.tenantId,
+        propertyId: input.propertyId,
+        recipient: { memberId: payer },
+        templateKey: RECEIPT_DUPLICATE_TEMPLATE,
+        data: { receiptId: copy.receiptId, reprintId: copy.id },
+        idempotencyKey: input.eventId,
+      });
       return done('sent', 'sent');
     });
   }

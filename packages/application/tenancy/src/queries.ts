@@ -12,6 +12,20 @@ export function createTenancyQueries(uow: TenancyUnitOfWork): TenancyQueries {
         return plan ? [...plan.enabledChannels] : [];
       });
     },
+    async getPropertyMessagingFacts(tenantId, propertyIds) {
+      if (propertyIds.length === 0) return [];
+      return uow.run({ tenantId }, async (tx) => {
+        const page = await tx.properties.list({ ids: propertyIds }, { limit: 500 });
+        return page.items.map((p) => ({
+          id: p.id,
+          name: p.name,
+          status: p.status,
+          timezone: p.timezone,
+          notificationTypes: [...(p.settings?.notificationTypes ?? [])],
+          terminology: { ...(p.terminology as Readonly<Record<string, string>>) },
+        }));
+      });
+    },
     async getPlanLimits(tenantId) {
       return uow.run({ tenantId }, async (tx) => {
         const t = await tx.tenants.get(tenantId);

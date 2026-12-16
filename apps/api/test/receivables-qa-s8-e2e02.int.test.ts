@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEV_PASSWORD, seedDemo, type DemoSeed } from '../scripts/seed-core';
+import { communicationsPipeline } from './support/e2e-communications';
 import { drainInvoiceNotices, drainRunPosts } from './support/e2e-worker';
 import { DEVICE, startHarness, type Harness } from './support/harness';
 import { todayIst } from './support/receivables-invariants';
@@ -205,16 +206,12 @@ describe('E2E-02 amounts (BR-MNY-02): independent of the server', () => {
   });
 
   it('E2E-02 notify: one invoice-issued notice per billed member (200), none duplicated by the re-runs', async () => {
-    const port = h.built.services.notifications as unknown as {
-      deliveries(q?: {
-        tenantId?: string;
-      }): Array<{ templateKey: string; propertyId: string | null; recipientMemberId: string | null }>;
-    };
-    const issued = port
-      .deliveries({ tenantId: seed.tenantId })
-      .filter((d) => d.templateKey === 'receivables.invoice.issued' && d.propertyId === green);
-    expect(issued).toHaveLength(200);
-    expect(new Set(issued.map((d) => d.recipientMemberId)).size).toBe(200);
+    // R25 M1 (A15): through the real Communications intake and dispatch; per billed member one email sent and one titled in-app item.
+    const pipeline = sharedPipeline();
+    await pipeline.run(seed.tenantId);
+    const per = await pipeline.perMember(seed.tenantId, green, 'receivables.invoice.issued');
+    expect(per).toHaveLength(200);
+    expect(per.filter((m) => m.emailsSent !== 1 || m.inApp !== 1 || m.inAppTitled !== 1)).toEqual([]);
   });
 });
 
@@ -241,5 +238,45 @@ describe('E2E-02 membership run: Meadows Club', () => {
     expect(
       await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [club]),
     ).toEqual([{ n: '150' }]);
+  });
+});
+
+/** R25 M1: one Communications pipeline for the journey (its fake email provider sees every send of the file). */
+let pipelineOfJourney: ReturnType<typeof communicationsPipeline> | undefined;
+const sharedPipeline = () => (pipelineOfJourney ??= communicationsPipeline(h));
+
+describe('E2E-02 notify through Communications (I7 slice 3, COM-01, BR-COM-01, BR-COM-02)', () => {
+  it('E2E-02 / COM-01 / BR-COM-02: the 200 invoice-issued requests reach each billed member once: 200 emails sent and 200 in-app items, none duplicated by the re-runs', async () => {
+    // The pipeline the notify test above already ran (one fake provider per journey, so its sends are all counted here).
+    const pipeline = sharedPipeline();
+    await pipeline.run(seed.tenantId);
+    await pipeline.run(seed.tenantId); // a second relay pass (redelivery) adds nothing
+    const msgs = await sql<{ id: string; recipient_id: string; channel: string; status: string }>(
+      h,
+      `SELECT id::text, recipient_id::text, channel, status FROM communications.message
+        WHERE tenant_id = $1 AND property_id = $2 AND template_key = 'receivables.invoice.issued'`,
+      [seed.tenantId, green],
+    );
+    expect(msgs.filter((m) => m.channel === 'email' && m.status === 'sent')).toHaveLength(200);
+    expect(new Set(msgs.map((m) => m.recipient_id)).size).toBe(200);
+    const items = await sql<{ n: string }>(
+      h,
+      `SELECT count(DISTINCT recipient_id)::text AS n FROM communications.in_app_item
+        WHERE tenant_id = $1 AND property_id = $2 AND template_key = 'receivables.invoice.issued'`,
+      [seed.tenantId, green],
+    );
+    expect(items).toEqual([{ n: '200' }]);
+    // The provider received exactly one email per member, each carrying our message id as its reference.
+    const greenIds = new Set(msgs.map((m) => m.id));
+    const toGreen = pipeline.email.sent.filter((s) => greenIds.has(s.clientReference));
+    expect(toGreen).toHaveLength(200);
+    expect(new Set(toGreen.map((s) => s.clientReference)).size).toBe(200);
+    // COM-07: no address or name is stored on a message row.
+    const raw = await sql<{ j: string }>(
+      h,
+      `SELECT row_to_json(m)::text AS j FROM communications.message m WHERE tenant_id = $1 AND property_id = $2 LIMIT 5`,
+      [seed.tenantId, green],
+    );
+    expect(raw.map((r) => r.j).join('\n')).not.toMatch(/@example\.test|Demo Owner/);
   });
 });

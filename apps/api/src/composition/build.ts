@@ -2,13 +2,65 @@ import { createHash } from 'node:crypto';
 // Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
 import { AuditService } from '@propsquare/application-audit';
 import {
+  AnnouncementService,
+  type AnnouncementAttachmentStorage,
+  createAnnouncementTitleQuery,
+  MyAnnouncementService,
+  ChannelSettingsService,
+  NotificationRuleService,
+  DeliveryLogService,
+  InAppCentreService,
+  type NoticeDisplayQuery,
+  PreferenceService,
+  MessagingWebhookService,
+  QUIET_HOURS_FLAG,
+  RecordedWhatsAppConsent,
+  TemplateService,
+  UsageService,
+  WhatsAppTemplateAdminService,
+  type CommunicationsMonitor,
+  type EmailChannel,
+  SecretMessageService,
+  type SnsSubscriptionConfirmer,
+} from '@propsquare/application-communications';
+import {
+  CachingSnsCertificateSource,
+  FakeEmailChannel,
+  FakeWhatsAppChannel,
+  FakeWhatsAppTemplateDirectory,
+  HttpsSnsCertificateSource,
+  messagingWebhookConfig,
+  PgCallbackScopeResolver,
+  PgCommunicationsOpsSettings,
+  PinnedSnsSubscriptionConfirmer,
+  ProviderWebhookReader,
+  type SnsCertificateSource,
+  NotConfiguredEmailChannel,
+  NotConfiguredWhatsAppChannel,
+  NotConfiguredWhatsAppTemplateDirectory,
+  PgCommunicationsAnnouncementUnitOfWork,
+  PgCommunicationsDeliveryUnitOfWork,
+  PgCommunicationsReminderUnitOfWork,
+  PgCommunicationsSettingsUnitOfWork,
+  PgCommunicationsUnitOfWork,
+  PLATFORM_WHATSAPP_MAPPINGS,
+  HmacDestinationHasher,
+  resolveDestinationHmacKey,
+  messagingChannels,
+  PgSecretMessageUnitOfWork,
+} from '@propsquare/infrastructure-communications';
+import {
   AccessService,
   AuthService,
   createIdentityQueries,
   createStaffNameQueries,
+  createUserContactQueries,
   type IdentityDeps,
   type InvitationSender,
   type OtpSender,
+  type RandomSource,
+  SecretMessageInvitationSender,
+  SecretMessageOtpSender,
   type TenancyLookup,
 } from '@propsquare/application-identity';
 import { createTenancyQueries, TenancyService, type UploadSigner } from '@propsquare/application-tenancy';
@@ -26,7 +78,6 @@ import {
 import { PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
 import {
   createPool,
-  FakeNotificationPort,
   FakeUploadSigner,
   InMemoryRateLimiter,
   LoggingAlertSink,
@@ -36,13 +87,13 @@ import {
   type Env,
   type Logger,
   type Pool,
-  type RateLimiter,
+  type PeekableRateLimiter,
 } from '@propsquare/platform';
-import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Clock, LocalDate } from '@propsquare/shared-kernel';
 import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
 import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
 import {
+  createResidencyAudienceQueries,
   createResidencyQueries,
   RegistrationService,
   ResidencyService,
@@ -66,6 +117,7 @@ import {
   type BookingStanding,
   type Deadline,
   type BookingsDeps,
+  createBookingNoticeDisplayQueries,
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 // I6 slice 1 (OQ-208, ADR-0005): Bookings reaches Receivables' booking charge only through receivables' public.ts.
@@ -111,6 +163,8 @@ import {
   DEFAULT_SIGNED_LINK_SECONDS,
   type ReceivablesDeps,
   type ReceivablesObjectStore,
+  createNoticeDisplayQueries,
+  createAnnouncementAudienceQueries,
 } from '@propsquare/application-receivables';
 import {
   deriveFingerprintKey,
@@ -152,9 +206,7 @@ export interface BuildOptions {
   readonly receivablesObjects?: ReceivablesObjectStore;
   readonly pool?: Pool;
   /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
-  readonly rateLimiter?: RateLimiter;
-  /** OQ-12: tests may inject a recording notification port; production binds the fake until I7. */
-  readonly notifications?: NotificationPort;
+  readonly rateLimiter?: PeekableRateLimiter;
   /**
    * I5 slice 4 (OQ-101; fix m14): tests may inject the gateway; otherwise PAYMENT_GATEWAY chooses it (the fake by default in
    * development and test; razorpay elsewhere, fake refused there).
@@ -162,6 +214,14 @@ export interface BuildOptions {
   readonly paymentGateway?: PaymentGateway;
   /** I5 slice 4 (NFR-13): tests may inject a recording monitor. */
   readonly gatewayMonitor?: GatewayMonitor;
+  /** I7 slice 4 (ADR-0018): tests inject a synthetic SNS certificate source; otherwise HTTPS on the pinned host, cached by URL. */
+  readonly snsCertificates?: SnsCertificateSource;
+  /** I7 slice 4 (ADR-0018): tests inject a recording confirmer; otherwise HTTPS on the pinned host only. */
+  readonly snsSubscriptions?: SnsSubscriptionConfirmer;
+  /** I7 slice 4 (NFR-13): tests may inject a recording communications monitor. */
+  readonly communicationsMonitor?: CommunicationsMonitor;
+  /** I7 slice 5 (OQ-331): tests may inject synthetic OTP codes and tokens (a CSPRNG otherwise). */
+  readonly identityRandom?: RandomSource;
 }
 
 export interface Built {
@@ -178,6 +238,16 @@ export interface Built {
   readonly fakeCheckout?: FakeCheckoutPort;
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
+  /**
+   * I7 slice 1 (COM-05, COM-15, ADR-0018): the fake email and WhatsApp channels and the fake template directory, bound in
+   * development and test only (tests read what would have been sent); absent elsewhere, where the not-configured adapters fail
+   * closed until the provider adapters of slice 3.
+   */
+  readonly messaging?: {
+    readonly email: FakeEmailChannel;
+    readonly whatsapp: FakeWhatsAppChannel;
+    readonly whatsappDirectory: FakeWhatsAppTemplateDirectory;
+  };
 }
 
 const isLocal = (env: Env) => env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
@@ -200,8 +270,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     });
   const ids = new UuidV7Generator();
   const clock = opts.clock ?? new SystemClock();
-  // OQ-12: the notification port is bound here; the fake records deliveries until the I7 channels exist.
-  const notifications = opts.notifications ?? new FakeNotificationPort(ids);
   const kek = parseKek(secret(env, 'AUDIT_KEK', env.AUDIT_KEK, DEV_KEK));
   const auditDeps = { kek, ids, clock };
 
@@ -223,20 +291,113 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           throw new Error('AUTH_JWT_PRIVATE_KEY must be configured outside development/test');
         })();
 
-  // OQ-19 / LG-03: real SMS and email adapters arrive before launch; until then codes only reach the
-  // developer console locally and are dropped (with a warning) elsewhere.
+  // I7 slice 1 (COM-05, COM-08, COM-15, ADR-0018): templates. The channels are the fakes in development and test, and fail
+  // closed elsewhere until the provider adapters (slice 3). WhatsApp consent (OQ-330) is the recorded consent (slice 2).
+  const messaging = isLocal(env)
+    ? {
+        email: new FakeEmailChannel(),
+        whatsapp: new FakeWhatsAppChannel(),
+        whatsappDirectory: new FakeWhatsAppTemplateDirectory(
+          PLATFORM_WHATSAPP_MAPPINGS.map((m) => ({
+            name: m.providerTemplateName,
+            language: m.language,
+            status: m.approvalStatus,
+          })),
+        ),
+      }
+    : undefined;
+
+  // I7 slice 5 (OQ-331, OQ-343, ADR-0005 addendum A, ADR-0018 "Secrets"): identity's email OTP and email invitation go through
+  // Communications' SecretMessageCommand after identity's commit (one hop). Its email channel is the configured provider when
+  // MESSAGING_EMAIL_PROVIDER names one (ses or smtp), the fake in development and test, and fails closed otherwise
+  // (channel_not_configured: counted, never sent). The destination HMAC key is derived from the OTP pepper under its own label, so no
+  // stored value can be compared with an OTP hash. A mobile OTP stays on the SMS fake until LG-03; a mobile invitation is never
+  // sent by WhatsApp (Q-08): staff share it in person.
+  const otpPepper = secret(env, 'AUTH_OTP_PEPPER', env.AUTH_OTP_PEPPER, DEV_PEPPER);
+  // The provider adapter is built at the first send, so the API's start-up checks stay those of the webhook settings (R29 m5,
+  // OQ-333); a provider named without its sending settings fails closed per send (channel_not_configured, counted; development and test only, OQ-389), never at random.
+  let providerEmail: EmailChannel | null = null;
+  const buildProviderEmail = (): EmailChannel =>
+    messagingChannels({
+      nodeEnv: env.NODE_ENV,
+      emailProvider: env.MESSAGING_EMAIL_PROVIDER,
+      whatsappProvider: 'none',
+      concurrency: env.MESSAGING_PROVIDER_CONCURRENCY,
+      ses: {
+        region: env.SES_REGION,
+        from: env.SES_FROM_ADDRESS,
+        configurationSet: env.SES_CONFIGURATION_SET,
+        accessKeyId: env.SES_ACCESS_KEY_ID,
+        secretAccessKey: env.SES_SECRET_ACCESS_KEY,
+      },
+      smtp: {
+        host: env.SMTP_HOST,
+        port: env.SMTP_PORT,
+        secure: env.SMTP_SECURE,
+        username: env.SMTP_USERNAME,
+        credential: env.SMTP_CREDENTIAL,
+        from: env.SMTP_FROM_ADDRESS,
+        heloName: env.SMTP_HELO_NAME,
+      },
+    }).email;
+  // OQ-389 (R32): the lazy build (a provider without settings fails closed per send) is for development and test only; elsewhere
+  // the provider is built at start-up below (after the webhook checks) and a missing setting refuses to start.
+  const configuredEmail = (): EmailChannel => {
+    if (providerEmail) return providerEmail;
+    try {
+      providerEmail = buildProviderEmail();
+    } catch {
+      providerEmail = new NotConfiguredEmailChannel();
+    }
+    return providerEmail;
+  };
+  // R32 m7: the dedicated destination HMAC key outside development and test (its version stored with each row); development and
+  // test derive version 1 from the OTP pepper under the label infrastructure-communications defines.
+  const destinationKey = resolveDestinationHmacKey({
+    key: env.COMMUNICATIONS_DESTINATION_HMAC_KEY,
+    keyVersion: env.COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION,
+    pepper: otpPepper,
+    nodeEnv: env.NODE_ENV,
+  });
+  const secretEmail: EmailChannel =
+    env.MESSAGING_EMAIL_PROVIDER === 'ses' || env.MESSAGING_EMAIL_PROVIDER === 'smtp'
+      ? { send: (m) => configuredEmail().send(m) }
+      : (messaging?.email ?? new NotConfiguredEmailChannel());
+  const secretMonitor: CommunicationsMonitor =
+    opts.communicationsMonitor ??
+    new LoggingGatewayMonitor(
+      opts.logger ?? { info: () => undefined, error: () => undefined },
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    );
+  const secretMessages = new SecretMessageService({
+    uow: new PgSecretMessageUnitOfWork(pool, { hmacKeyVersion: destinationKey.version }),
+    ids,
+    clock,
+    email: secretEmail,
+    hasher: new HmacDestinationHasher(destinationKey.key),
+    monitor: secretMonitor,
+    webBaseUrl: env.WEB_BASE_URL,
+    tenantNames: { tenantName: async (t) => (await tenancyQueries.getTenantBrief(t))?.legalName ?? null },
+  });
+  // OQ-19 / LG-03: the SMS adapter arrives before launch; until then a mobile code only reaches the developer console locally
+  // and is dropped (with a warning) elsewhere.
+  const smsOtp = new FakeOtpSender((m) => {
+    if (isLocal(env)) opts.logger?.warn({ devOnly: true, purpose: m.purpose, code: m.code }, 'DEV OTP (not sent)');
+    else opts.logger?.warn({ purpose: m.purpose }, 'OTP delivery adapter not configured');
+  });
+  const inPersonInvitation = new FakeInvitationSender((m) => {
+    if (isLocal(env))
+      opts.logger?.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
+    else opts.logger?.warn({ role: m.role }, 'Invitation to be shared in person (no channel for a mobile number)');
+  });
   const otpSender =
-    opts.otpSender ??
-    new FakeOtpSender((m) => {
-      if (isLocal(env)) opts.logger?.warn({ devOnly: true, purpose: m.purpose, code: m.code }, 'DEV OTP (not sent)');
-      else opts.logger?.warn({ purpose: m.purpose }, 'OTP delivery adapter not configured');
-    });
+    opts.otpSender ?? new SecretMessageOtpSender({ secrets: secretMessages, sms: smsOtp, monitor: secretMonitor });
   const invitationSender =
     opts.invitationSender ??
-    new FakeInvitationSender((m) => {
-      if (isLocal(env))
-        opts.logger?.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
-      else opts.logger?.warn({ role: m.role }, 'Invitation delivery adapter not configured');
+    new SecretMessageInvitationSender({
+      secrets: secretMessages,
+      inPerson: inPersonInvitation,
+      monitor: secretMonitor,
     });
 
   const tenancyLookup: TenancyLookup = {
@@ -259,14 +420,16 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     ids,
     clock,
     passwords: new Argon2PasswordHasher(),
-    hasher: new HmacSecretHasher(secret(env, 'AUTH_OTP_PEPPER', env.AUTH_OTP_PEPPER, DEV_PEPPER)),
-    random: new CryptoRandomSource(),
+    hasher: new HmacSecretHasher(otpPepper),
+    random: opts.identityRandom ?? new CryptoRandomSource(),
     tokens,
     totp: new RfcTotpService(Buffer.from(secret(env, 'MFA_SECRET_KEY', env.MFA_SECRET_KEY, DEV_MFA_KEY), 'base64')),
     otpSender,
     invitationSender,
     tenancy: tenancyLookup,
     consumerLinker: { linkInvitedMember: (i) => residency.linkInvitedMember(i) },
+    // R68 (NFR-13): the invitation issuance metric and limit alert go to the same ops sink as the secret-message counter.
+    monitor: secretMonitor,
   };
   const auth = new AuthService(identityDeps);
   const access = new AccessService(identityDeps, auth);
@@ -682,6 +845,189 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
+  const userContacts = createUserContactQueries(identityUow);
+  // I7 slice 2 (COM-06, COM-08, BR-COM-06, OQ-330): preferences, WhatsApp consent, property channels and metering. The consent
+  // port is rebound from NoRecordedConsent to the recorded consent (R13 / OQ-355 exit), here and in the worker.
+  const communicationsSettingsDeps = {
+    uow: new PgCommunicationsSettingsUnitOfWork({ pool, ...auditDeps }),
+    denials,
+    ids,
+    clock,
+    properties: { facts: (t: string, p: readonly string[]) => tenancyQueries.getPropertyMessagingFacts(t, p) },
+    modules: { isEnabled: (t: string, p: string) => tenancyQueries.isModuleEnabled(t, p, 'communications') },
+    plans: {
+      enabledChannels: (t: string) => tenancyQueries.getEnabledChannels(t),
+      monthlyNotificationLimit: async (t: string) =>
+        (await tenancyQueries.getPlanLimits(t))?.monthlyNotifications ?? null,
+    },
+    members: {
+      memberIdForUser: (i: { tenantId: string; propertyId: string; userId: string }) =>
+        residencyQueries.memberIdForUser(i),
+      // R27 (OQ-374): the consent check reads the members of all users in one batched residency read.
+      memberIdsForUsers: (i: { tenantId: string; propertyId: string; userIds: readonly string[] }) =>
+        residencyQueries.memberIdsForUsers(i),
+    },
+    monitor: new LoggingGatewayMonitor(
+      monitorLogger,
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    ),
+    // I7 slice 8 (COM-09, Q-12): the P1 flag com.quiet_hours, through Tenancy's published flag query.
+    quietHoursFlag: {
+      isOn: async (t: string) => (await tenancyQueries.getFlags(t))[QUIET_HOURS_FLAG] === true,
+    },
+  };
+  // R28 M4: one limiter that can also be looked at without counting (Redis in production, in memory otherwise).
+  const communicationsLimiter: PeekableRateLimiter = opts.rateLimiter ?? new InMemoryRateLimiter();
+  const communicationsDeps = {
+    uow: new PgCommunicationsUnitOfWork({ pool, ...auditDeps }),
+    denials,
+    ids,
+    clock,
+    properties: { facts: (t: string, p: readonly string[]) => tenancyQueries.getPropertyMessagingFacts(t, p) },
+    modules: { isEnabled: (t: string, p: string) => tenancyQueries.isModuleEnabled(t, p, 'communications') },
+    contacts: userContacts,
+    consent: new RecordedWhatsAppConsent(communicationsSettingsDeps),
+    email: messaging?.email ?? new NotConfiguredEmailChannel(),
+    whatsapp: messaging?.whatsapp ?? new NotConfiguredWhatsAppChannel(),
+    whatsappDirectory: messaging?.whatsappDirectory ?? new NotConfiguredWhatsAppTemplateDirectory(),
+    limiter: communicationsLimiter,
+  };
+  // I7 slice 3 (COM-01 merge values): what a notice shows, read when it is rendered through each context's published query.
+  const receivableNotices = createNoticeDisplayQueries(receivablesDeps.uow);
+  const bookingNotices = createBookingNoticeDisplayQueries(bookingsUow);
+  const noticeDisplay: NoticeDisplayQuery = {
+    invoices: (t, p, i) => receivableNotices.invoices(t, p, i),
+    receipts: (t, p, i) => receivableNotices.receipts(t, p, i),
+    payments: (t, p, i) => receivableNotices.payments(t, p, i),
+    bookings: (t, p, i) => bookingNotices.bookings(t, p, i),
+    unitCodes: async (t, p, unitIds) =>
+      new Map((await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => [u.id, u.code] as const)),
+    tenantName: async (t) => (await tenancyQueries.getTenantBrief(t))?.legalName ?? null,
+  };
+  // I7 slice 7 (COM-04): the announcements' unit of work (its title is a fact of the notice rendered on read).
+  const announcementUow = new PgCommunicationsAnnouncementUnitOfWork({ pool, ...auditDeps });
+  const deliveryReadDeps = {
+    uow: new PgCommunicationsDeliveryUnitOfWork({ pool, ...auditDeps }),
+    denials,
+    clock,
+    modules: communicationsSettingsDeps.modules,
+    properties: communicationsSettingsDeps.properties,
+    members: {
+      getMembers: (t: string, p: string, ids2: readonly string[]) => residencyQueries.getMembers(t, p, ids2),
+      memberIdForUser: (i: { tenantId: string; propertyId: string; userId: string }) =>
+        residencyQueries.memberIdForUser(i),
+    },
+    staffNames,
+    display: noticeDisplay,
+    webBaseUrl: env.WEB_BASE_URL,
+    announcementTitles: createAnnouncementTitleQuery(announcementUow),
+  };
+  // I7 slice 4 (COM-07, COM-15, ADR-0018, OQ-333): the provider status webhooks. A provider's webhook is served when its settings
+  // are present; outside development and test a provider chosen for sending without them refuses to start.
+  const webhookSettings = messagingWebhookConfig({
+    nodeEnv: env.NODE_ENV,
+    emailProvider: env.MESSAGING_EMAIL_PROVIDER,
+    whatsappProvider: env.MESSAGING_WHATSAPP_PROVIDER,
+    tlsRejectUnauthorized: env.NODE_TLS_REJECT_UNAUTHORIZED,
+    touchbaze: {
+      secret: env.TOUCHBAZE_WEBHOOK_SECRET,
+      previousSecret: env.TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS,
+      header: env.TOUCHBAZE_WEBHOOK_SIGNATURE_HEADER,
+      algorithm: env.TOUCHBAZE_WEBHOOK_SIGNATURE_ALGORITHM,
+    },
+    ses: {
+      region: env.SES_SNS_REGION,
+      sesRegion: env.SES_REGION,
+      topicArn: env.SES_SNS_TOPIC_ARN,
+      maxAgeSeconds: env.SES_SNS_MAX_AGE_SECONDS,
+      trustAnchorsPem: env.SES_SNS_TRUST_ANCHORS_PEM,
+      acceptSignatureV1: env.SES_SNS_ACCEPT_SIGNATURE_V1,
+      openClickTracking: env.SES_OPEN_CLICK_TRACKING,
+    },
+  });
+  // OQ-389 (R32): outside development and test the email OTP channel is decided at start-up: `none` needs the explicit
+  // MESSAGING_EMAIL_OTP_DISABLED=true (sign-in by email then fails closed), and ses or smtp is built now (a missing setting refuses
+  // to start, naming the setting only).
+  if (!isLocal(env)) {
+    if (env.MESSAGING_EMAIL_PROVIDER === 'none' && !env.MESSAGING_EMAIL_OTP_DISABLED)
+      throw new Error(
+        'MESSAGING_EMAIL_PROVIDER=none disables the email OTP: set MESSAGING_EMAIL_OTP_DISABLED=true to start without it (OQ-389)',
+      );
+    if (env.MESSAGING_EMAIL_PROVIDER === 'ses' || env.MESSAGING_EMAIL_PROVIDER === 'smtp')
+      providerEmail = buildProviderEmail();
+  }
+  const snsRegion = webhookSettings.ses?.region ?? 'us-east-1';
+  const webhooks = new MessagingWebhookService({
+    uow: new PgCommunicationsDeliveryUnitOfWork({ pool, ...auditDeps }),
+    ids,
+    clock,
+    reader: new ProviderWebhookReader({
+      touchbaze: webhookSettings.touchbaze,
+      ses: webhookSettings.ses,
+      certificates: opts.snsCertificates ?? new CachingSnsCertificateSource(new HttpsSnsCertificateSource(snsRegion)),
+      clock,
+    }),
+    scopes: new PgCallbackScopeResolver(pool),
+    subscriptions: opts.snsSubscriptions ?? new PinnedSnsSubscriptionConfirmer(snsRegion),
+    limiter: communicationsLimiter,
+    monitor: opts.communicationsMonitor ?? communicationsSettingsDeps.monitor,
+    settings: new PgCommunicationsOpsSettings(pool),
+  });
+  // I7 slice 7 (COM-04, OQ-327, OQ-336, OQ-326): announcements. The audience is resolved through the published queries of
+  // property-registry, residency and receivables (ADR-0018 m9); the quota through the BR-COM-06 meter; files through the shared
+  // signed-upload store (UUID keys; the leading bytes read for the magic-byte check).
+  const usage = new UsageService(communicationsSettingsDeps);
+  const announcementDeps = {
+    uow: announcementUow,
+    denials,
+    ids,
+    clock,
+    properties: communicationsSettingsDeps.properties,
+    modules: communicationsSettingsDeps.modules,
+    plans: communicationsSettingsDeps.plans,
+    directory: {
+      getMembers: (t: string, p: string, list: readonly string[]) => residencyQueries.getMembers(t, p, list),
+    },
+    quota: usage,
+    storage: announcementStorage(uploads),
+    memberOfUser: communicationsSettingsDeps.members,
+    audience: {
+      units: { getUnitFacts: (t: string, p: string) => registryQueries.getUnitFacts(t, p, null) },
+      members: createResidencyAudienceQueries(residencyUow, residencyProperties),
+      defaulters: createAnnouncementAudienceQueries(receivablesDeps.uow),
+      // R48: the bill-to member of a unit account is its primary occupant on the day, through Residency (batched).
+      occupants: {
+        getPrimaryOccupants: (t: string, p: string, unitIds: readonly string[], asOf: Date) =>
+          residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      },
+    },
+  };
+  const communications = {
+    templates: new TemplateService(communicationsDeps),
+    whatsappTemplates: new WhatsAppTemplateAdminService(communicationsDeps),
+    preferences: new PreferenceService(communicationsSettingsDeps),
+    ...(isLocal(env)
+      ? { seedPreferences: new PreferenceService(communicationsSettingsDeps, { consentSource: 'seed' }) }
+      : {}),
+    channelSettings: new ChannelSettingsService(communicationsSettingsDeps),
+    usage,
+    // I7 slice 3 (COM-01, COM-07): the in-app centre and the delivery log (read side; intake and dispatch run in the worker).
+    inApp: new InAppCentreService(deliveryReadDeps),
+    deliveryLog: new DeliveryLogService(deliveryReadDeps),
+    webhooks,
+    // I7 slice 6 (COM-03): the dues reminder schedule (the scheduler itself runs in the worker).
+    notificationRules: new NotificationRuleService({
+      uow: new PgCommunicationsReminderUnitOfWork({ pool, ...auditDeps }),
+      denials,
+      ids,
+      clock,
+      properties: communicationsSettingsDeps.properties,
+      modules: communicationsSettingsDeps.modules,
+    }),
+    announcements: new AnnouncementService(announcementDeps),
+    myAnnouncements: new MyAnnouncementService(announcementDeps),
+  };
+
   return {
     services: {
       tenancy,
@@ -706,7 +1052,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       receivables,
       // I6 slice 1 (OQ-208): Receivables' published booking-charge query as Bookings sees it (integration tests read it).
       bookingCharges,
-      notifications,
+      communications,
     },
     pool,
     paymentGateway,
@@ -716,6 +1062,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       : {}),
     otpSender,
     invitationSender,
+    ...(messaging ? { messaging } : {}),
   };
 }
 
@@ -740,5 +1087,27 @@ function fakeCheckoutOf(gateway: FakePaymentGateway): FakeCheckoutPort {
         eventId: delivery.eventId,
       };
     },
+  };
+}
+
+/**
+ * OQ-326 / API-07: the announcement files go through the shared signed-upload store (the platform signer, or the local and test
+ * fake). The confirm step reads the stored object's type and size and its leading bytes, then copies it from its pending key to
+ * its final key and removes the pending object (R50 M1, OQ-422); a signer without those operations refuses to start rather than
+ * accept unchecked files.
+ */
+function announcementStorage(uploads: object): AnnouncementAttachmentStorage {
+  const u = uploads as Partial<AnnouncementAttachmentStorage>;
+  if (!u.presignUpload || !u.presignDownload || !u.inspectObject || !u.readPrefix)
+    throw new Error('the upload signer cannot inspect stored objects (announcement attachments, OQ-326)');
+  if (!u.copyObject || !u.deleteObject)
+    throw new Error('the upload signer cannot copy or delete stored objects (announcement attachments, OQ-422)');
+  return {
+    presignUpload: (input) => u.presignUpload!.call(uploads, input),
+    presignDownload: (key, seconds) => u.presignDownload!.call(uploads, key, seconds),
+    inspectObject: (key) => u.inspectObject!.call(uploads, key),
+    readPrefix: (key, bytes) => u.readPrefix!.call(uploads, key, bytes),
+    copyObject: (from, to) => u.copyObject!.call(uploads, from, to),
+    deleteObject: (key) => u.deleteObject!.call(uploads, key),
   };
 }

@@ -1,7 +1,8 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   InviteBody,
+  ShareInvitationBody,
   ListParamsSchema,
   LogoUploadBody,
   PatchTenantBody,
@@ -12,7 +13,7 @@ import {
 import type { Actor } from '@propsquare/shared-kernel';
 import { SERVICES, type AppServices } from '../composition/tokens';
 import { CurrentActor, Meta } from '../http/decorators';
-import { parse, unwrap } from '../http/result';
+import { NO_STORE, parse, unwrap } from '../http/result';
 import { pageInfo, parseList, shape } from '../http/shape';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
 import { planView, tenantView } from './views';
@@ -91,7 +92,20 @@ export class TenantController {
     return { items: r.items, pageInfo: pageInfo(r.nextCursor) };
   }
 
+  /** R64 m4 (I7 slice 9 fix pass): one invitation for the share screen (staff:read; outside scope is 404, logged). */
+  @Get('invitations/:invitationId')
+  async invitation(
+    @CurrentActor() actor: Actor,
+    @Param('invitationId', ParseUuidV7Pipe) id: string,
+    @Query() q: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReadParamsSchema, q);
+    return shape({ ...unwrap(await this.s.access.getInvitation(actor, id, meta)) }, parseList(p.fields));
+  }
+
   @Post('invitations')
+  @Header('Cache-Control', NO_STORE)
   async invite(@CurrentActor() actor: Actor, @Body() body: unknown, @Meta() meta: RequestMeta) {
     return unwrap(await this.s.access.invite(actor, parse(InviteBody, body), meta));
   }
@@ -104,5 +118,18 @@ export class TenantController {
     @Meta() meta: RequestMeta,
   ) {
     return unwrap(await this.s.access.revoke(actor, id, meta));
+  }
+
+  /** R34 (M5): a fresh token for a pending mobile invitation, shared in person (returned once). */
+  @Post('invitations/:invitationId/share')
+  @Header('Cache-Control', NO_STORE)
+  @HttpCode(200)
+  async share(
+    @CurrentActor() actor: Actor,
+    @Param('invitationId', ParseUuidV7Pipe) id: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    return unwrap(await this.s.access.shareInvitation(actor, id, parse(ShareInvitationBody, body), meta));
   }
 }

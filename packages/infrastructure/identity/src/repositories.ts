@@ -3,6 +3,7 @@ import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
   Device,
   DeviceRepository,
+  InvitationIssuanceRepository,
   InvitationRepository,
   OtpRepository,
   PlatformAdminRepository,
@@ -23,7 +24,7 @@ import type {
   User,
 } from '@propsquare/domain-identity';
 import type { TenantRole } from '@propsquare/shared-kernel';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -400,7 +401,7 @@ const toInvitation = (r: typeof s.invitation.$inferSelect): Invitation => ({
 
 export class DrizzleInvitationRepository implements InvitationRepository {
   constructor(private readonly db: Db) {}
-  async insert(inv: Invitation, tokenHash: string, sourceEventId?: string) {
+  async insert(inv: Invitation, tokenHash: string, sourceEventId?: string, memberMobile?: string | null) {
     await this.db.insert(s.invitation).values({
       id: inv.id,
       tenantId: inv.tenantId,
@@ -413,6 +414,7 @@ export class DrizzleInvitationRepository implements InvitationRepository {
       invitedBy: inv.invitedBy,
       version: inv.version,
       sourceEventId: sourceEventId ?? null,
+      memberMobile: memberMobile ?? null,
     });
     await this.db.insert(s.invitationToken).values({ tokenHash, invitationId: inv.id, tenantId: inv.tenantId });
   }
@@ -420,8 +422,73 @@ export class DrizzleInvitationRepository implements InvitationRepository {
     const [r] = await this.db.select().from(s.invitation).where(eq(s.invitation.sourceEventId, eventId));
     return r ? { invitation: toInvitation(r), sentAt: r.sentAt } : null;
   }
+  /** OQ-398 (R36): read under the caller's tenant RLS (another tenant's invitation reads null). */
+  async memberMobileOf(id: string): Promise<string | null> {
+    const [r] = await this.db
+      .select({ m: s.invitation.memberMobile })
+      .from(s.invitation)
+      .where(eq(s.invitation.id, id));
+    return r?.m ?? null;
+  }
+  /** R39: under the caller's tenant RLS (another tenant's invitation is untouched). */
+  async clearMemberMobile(id: string) {
+    await this.db.update(s.invitation).set({ memberMobile: null }).where(eq(s.invitation.id, id));
+  }
   async markSent(id: string, at: Date) {
     await this.db.update(s.invitation).set({ sentAt: at }).where(eq(s.invitation.id, id));
+  }
+  /** R34: nothing was sent; it waits for an in-person share (never on a sent invitation). */
+  async markAwaitingInPerson(id: string, at: Date) {
+    await this.db
+      .update(s.invitation)
+      .set({ deliveryStatus: 'awaiting_in_person', updatedAt: at })
+      .where(and(eq(s.invitation.id, id), isNull(s.invitation.sentAt), isNull(s.invitation.deliveryStatus)));
+  }
+  async deliveryOf(id: string): Promise<'awaiting_in_person' | 'shared_in_person' | null> {
+    const [r] = await this.db
+      .select({ d: s.invitation.deliveryStatus })
+      .from(s.invitation)
+      .where(eq(s.invitation.id, id));
+    return r?.d === 'awaiting_in_person' || r?.d === 'shared_in_person' ? r.d : null;
+  }
+  /**
+   * OQ-396: one read for a page of invitations. Arch n3 (fix pass): an explicit tenant predicate on top of RLS (another tenant's
+   * ids, or no tenant context, read nothing).
+   */
+  async deliveriesOf(ids: readonly string[]) {
+    const out = new Map<string, 'awaiting_in_person' | 'shared_in_person'>();
+    if (ids.length === 0) return out;
+    const rows = await this.db
+      .select({ id: s.invitation.id, d: s.invitation.deliveryStatus })
+      .from(s.invitation)
+      .where(
+        and(
+          sql`${s.invitation.tenantId} = platform.current_tenant_id()`,
+          inArray(s.invitation.id, [...ids]),
+          isNotNull(s.invitation.deliveryStatus),
+        ),
+      );
+    for (const r of rows) if (r.d === 'awaiting_in_person' || r.d === 'shared_in_person') out.set(r.id, r.d);
+    return out;
+  }
+  /**
+   * R34: a fresh token hash replaces the invitation's (the old one stops resolving). The invitation must be visible under the
+   * caller's tenant RLS and awaiting or already shared in person; false otherwise (another tenant's id changes nothing).
+   */
+  async replaceToken(invitationId: string, tokenHash: string, at: Date) {
+    const marked = await this.db
+      .update(s.invitation)
+      .set({ deliveryStatus: 'shared_in_person', updatedAt: at })
+      .where(and(eq(s.invitation.id, invitationId), isNotNull(s.invitation.deliveryStatus)))
+      .returning({ tenantId: s.invitation.tenantId });
+    const tenantId = marked[0]?.tenantId;
+    if (!tenantId) return false;
+    const res = await this.db
+      .update(s.invitationToken)
+      .set({ tokenHash })
+      .where(and(eq(s.invitationToken.invitationId, invitationId), eq(s.invitationToken.tenantId, tenantId)))
+      .returning({ id: s.invitationToken.invitationId });
+    return res.length === 1;
   }
   async get(id: string) {
     const [r] = await this.db.select().from(s.invitation).where(eq(s.invitation.id, id));
@@ -489,4 +556,50 @@ export class DrizzleInvitationRepository implements InvitationRepository {
 /** API-08: the id lists page on one uuid. */
 function decodeIdCursor(c: string | undefined): string | null {
   return c ? (checkedCursor([Buffer.from(c, 'base64url').toString('utf8')], ['uuid'])?.[0] ?? null) : null;
+}
+
+/**
+ * R68 (I7 exit, S-M1; migration 0147): invitation issuances under the tenant's RLS. The lock serialises the issuing transactions of
+ * one tenant so the count each admits is exact; the explicit tenant predicate restates what RLS already enforces.
+ */
+export class DrizzleInvitationIssuanceRepository implements InvitationIssuanceRepository {
+  constructor(private readonly db: Db) {}
+
+  async lockTenant() {
+    await this.db.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended('invitation-issuance:' || platform.current_tenant_id()::text, 0))`,
+    );
+  }
+
+  async countSince(userId: string, since: Date) {
+    const t = s.invitationIssuance;
+    const [r] = await this.db
+      .select({
+        byUser: sql<number>`count(*) FILTER (WHERE ${t.kind} <> 'refused' AND ${t.issuedBy} = ${userId})::int`,
+        byTenant: sql<number>`count(*) FILTER (WHERE ${t.kind} <> 'refused')::int`,
+        refused: sql<number>`count(*) FILTER (WHERE ${t.kind} = 'refused')::int`,
+      })
+      .from(t)
+      .where(and(sql`${t.tenantId} = platform.current_tenant_id()`, gte(t.issuedAt, since)));
+    return { byUser: r?.byUser ?? 0, byTenant: r?.byTenant ?? 0, refused: r?.refused ?? 0 };
+  }
+
+  async record(row: {
+    readonly id: string;
+    readonly invitationId: string | null;
+    readonly issuedBy: string | null;
+    readonly kind: 'created' | 'shared' | 'refused';
+    readonly at: Date;
+  }) {
+    await this.db.insert(s.invitationIssuance).values({
+      id: row.id,
+      tenantId: sql`platform.current_tenant_id()` as unknown as string,
+      invitationId: row.invitationId,
+      issuedBy: row.issuedBy,
+      kind: row.kind,
+      issuedAt: row.at,
+      createdBy: row.issuedBy,
+      updatedBy: row.issuedBy,
+    });
+  }
 }

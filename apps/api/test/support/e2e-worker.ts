@@ -88,7 +88,9 @@ export async function drainInvoiceNotices(h: Harness, propertyId: string): Promi
       WHERE type = $1 AND property_id = $2 ORDER BY occurred_at, id`,
     [INVOICE_POSTED, propertyId],
   );
-  const notifier = new ReceivablesNotifier({ uow: uowOf(h), notifications: h.built.services.notifications });
+  // I7 slice 3 (OQ-342): the notifier writes a notice request to the receivables outbox; R25 M1: the journeys then run the
+  // Communications pipeline (e2e-communications.ts) and read what it decided (the notification port bridge is gone).
+  const notifier = new ReceivablesNotifier({ uow: uowOf(h) });
   for (const r of rows) {
     if (noticeDelivered.has(r.id)) continue;
     noticeDelivered.add(r.id);

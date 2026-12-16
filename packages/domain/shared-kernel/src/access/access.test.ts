@@ -80,6 +80,12 @@ const BRD_MATRIX: Record<string, [string, string, string, string, string, string
   // I6 slice 8 fix (BKG-12, OQ-299, owner ruling R34 2026-12-04): only the tenant admin and the property manager deduct from or
   // forfeit a booking deposit; front desk (booking:update) releases in full only.
   'booking.deposit_deduction': ['U', 'U', '', '', '', ''],
+  // I7 slice 1 fix (COM-05, OQ-351, owner ruling R9 2026-12-10): notification templates. Appended (additive).
+  notification_template: ['RU', 'RU', 'R', 'R', 'R', ''],
+  // I7 slice 3 fix (COM-07, OQ-368, owner ruling R24 2026-12-12): the delivery log. Appended (additive).
+  notification_message: ['R', 'R', 'R', 'R', 'R', ''],
+  // I7 slice 6 fix (COM-03, OQ-408, owner ruling R43 2026-12-14): the dues reminder schedule. Appended (additive).
+  notification_rule: ['RU', 'RU', 'RU', '', '', ''],
 };
 const COLUMNS: TenantRole[] = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'];
 const ACTIONS: Action[] = ['create', 'read', 'update', 'delete', 'approve', 'request'];

@@ -17,7 +17,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
-    "test:int": "vitest run --config vitest.int.config.mjs"
+    "test:int": "vitest run --config vitest.int.config.mjs",
+    "test:isolation": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @isolation"
   },
   "dependencies": {
     "@propsquare/shared-kernel": "workspace:*",

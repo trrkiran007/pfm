@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@propsquare/application-bookings": "workspace:*",
+    "@propsquare/application-communications": "workspace:*",
     "@propsquare/application-identity": "workspace:*",
     "@propsquare/application-kernel": "workspace:*",
     "@propsquare/application-property-registry": "workspace:*",
@@ -23,6 +24,7 @@
     "@propsquare/contracts": "workspace:*",
     "@propsquare/infrastructure-audit": "workspace:*",
     "@propsquare/infrastructure-bookings": "workspace:*",
+    "@propsquare/infrastructure-communications": "workspace:*",
     "@propsquare/infrastructure-identity": "workspace:*",
     "@propsquare/infrastructure-property-registry": "workspace:*",
     "@propsquare/infrastructure-receivables": "workspace:*",

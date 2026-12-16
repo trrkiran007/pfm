@@ -19,6 +19,7 @@
     "test:perf": "pnpm --filter @propsquare/api run test:perf",
     "openapi:generate": "turbo run openapi:generate --filter=@propsquare/contracts",
     "openapi:diff": "bash infra/ci/openapi-diff.sh",
+    "migrations:check": "bash infra/ci/migrations-append-only.sh",
     "openapi:check": "pnpm openapi:generate && git diff --exit-code -- packages/contracts/openapi packages/contracts/src/generated",
     "db:migrate": "pnpm --filter @propsquare/platform run migrate",
     "db:seed": "pnpm --filter @propsquare/api run seed",

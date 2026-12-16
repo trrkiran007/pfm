@@ -192,6 +192,12 @@ function decider(probe: Probe) {
         probe.outbox.push({ type: e.type, payload: e.payload });
       },
     },
+    // I7 slice 3 (OQ-342): notices are requested through the unit of work.
+    notifications: {
+      request: async (m: { templateKey: string; recipient: unknown }) => {
+        probe.sent.push({ templateKey: m.templateKey, recipient: m.recipient });
+      },
+    },
   } as unknown as BookingsTx;
   let n = 0;
   return new BookingPaymentDecider({
@@ -201,11 +207,6 @@ function decider(probe: Probe) {
     },
     ids: { next: () => `0195f3a0-0000-7000-8000-0000000009${String(n++).padStart(2, '0')}` },
     clock: { now: () => probe.now },
-    notifications: {
-      send: async (m: { templateKey: string; recipient: unknown }) => {
-        probe.sent.push({ templateKey: m.templateKey, recipient: m.recipient });
-      },
-    },
     monitor: {
       count: (metric: string) => probe.counts.push(metric),
       alert: (name: string) => probe.alerts.push(name),

@@ -14,11 +14,17 @@ export interface BullMqEventPublisherOptions {
    * event share one job.
    */
   readonly attemptsFor?: (eventType: string) => number;
+  /**
+   * I7 slice 8 fix (R54): a job that waits. When the rule names one for an event, the job gets that id (BullMQ keeps one job per
+   * id, so the same timed job named twice is added once) and waits `delayMs` before it runs. Null: `jobId = event id`, no delay.
+   */
+  readonly timedJobOf?: (event: EventEnvelope) => { readonly jobId: string; readonly delayMs: number } | null;
 }
 
 export class BullMqEventPublisher implements EventPublisher {
   readonly queue: Queue;
   private readonly attemptsFor: (eventType: string) => number;
+  private readonly timedJobOf: BullMqEventPublisherOptions['timedJobOf'];
 
   constructor(
     connection: ConnectionOptions,
@@ -26,6 +32,7 @@ export class BullMqEventPublisher implements EventPublisher {
     options: BullMqEventPublisherOptions = {},
   ) {
     this.attemptsFor = options.attemptsFor ?? (() => 5);
+    this.timedJobOf = options.timedJobOf;
     this.queue = new Queue(queueName, {
       connection,
       defaultJobOptions: {
@@ -40,7 +47,13 @@ export class BullMqEventPublisher implements EventPublisher {
   async publish(events: readonly EventEnvelope[]): Promise<void> {
     if (events.length === 0) return;
     await this.queue.addBulk(
-      events.map((e) => ({ name: e.type, data: e, opts: { jobId: e.id, attempts: this.attemptsFor(e.type) } })),
+      events.map((e) => {
+        const timed = this.timedJobOf?.(e) ?? null;
+        const opts = timed
+          ? { jobId: timed.jobId, delay: Math.max(0, timed.delayMs), attempts: this.attemptsFor(e.type) }
+          : { jobId: e.id, attempts: this.attemptsFor(e.type) };
+        return { name: e.type, data: e, opts };
+      }),
     );
   }
 

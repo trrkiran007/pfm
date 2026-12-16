@@ -65,6 +65,16 @@ export const TRANSLATED_CODES = [
   // I6 slice 7 fix (OQ-289, R31): the amenity create and update routes (POST and PATCH) only: turning on the defaulter block while
   // billing is off for the property (422). No booking operation answers it.
   'DEFAULTER_BLOCK_NEEDS_BILLING',
+  // I7 slice 9 (COM-04, COM-05, COM-06, COM-08, COM-09, BR-COM-06): the stable codes of the communications operations.
+  'FINANCIAL_NOTICE_CHANNEL_REQUIRED',
+  'WHATSAPP_CONSENT_REQUIRED',
+  'TEMPLATE_MERGE_FIELD_UNKNOWN',
+  'TEMPLATE_NOT_APPROVED',
+  'AUDIENCE_EMPTY',
+  'PLAN_LIMIT_REACHED',
+  'CHANNEL_NOT_IN_PLAN',
+  'ACTIVE_PROPERTY_REQUIRED',
+  'PROPERTY_TIMEZONE_INVALID',
 ] as const;
 const TRANSLATED: ReadonlySet<string> = new Set(TRANSLATED_CODES);
 

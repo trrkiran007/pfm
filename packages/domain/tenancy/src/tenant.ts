@@ -28,8 +28,25 @@ export interface TenantSettings {
   readonly invitationExpiryDays: number;
   /** IAM-08: tenant admin can make 2FA mandatory for staff. */
   readonly mfaRequiredForStaff: boolean;
+  /** R68 (S-M1, NFR-07): invitation links one staff user may issue in an hour (create or share), default 20. */
+  readonly invitationIssuesPerUserPerHour: number;
+  /** R68 (S-M1, NFR-07): invitation links the tenant may issue in an hour, default 100. */
+  readonly invitationIssuesPerTenantPerHour: number;
 }
-export const DEFAULT_TENANT_SETTINGS: TenantSettings = { invitationExpiryDays: 7, mfaRequiredForStaff: false };
+export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
+  invitationExpiryDays: 7,
+  mfaRequiredForStaff: false,
+  invitationIssuesPerUserPerHour: 20,
+  invitationIssuesPerTenantPerHour: 100,
+};
+
+/** R68: stored settings with the default of every setting they do not carry (settings stored before a setting existed). */
+export function tenantSettingsWithDefaults(stored: Partial<TenantSettings> | null | undefined): TenantSettings {
+  return { ...DEFAULT_TENANT_SETTINGS, ...(stored ?? {}) };
+}
+
+const wholeBetween = (v: unknown, min: number, max: number) =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 
 export interface Tenant {
   readonly id: string;
@@ -141,6 +158,10 @@ export function updateTenantProfile(t: Tenant, patch: TenantProfilePatch): Resul
   }
   if (s?.mfaRequiredForStaff !== undefined && typeof s.mfaRequiredForStaff !== 'boolean')
     issues.add('settings.mfaRequiredForStaff', 'must be true or false');
+  if (s?.invitationIssuesPerUserPerHour !== undefined && !wholeBetween(s.invitationIssuesPerUserPerHour, 1, 1000))
+    issues.add('settings.invitationIssuesPerUserPerHour', 'must be a whole number between 1 and 1000');
+  if (s?.invitationIssuesPerTenantPerHour !== undefined && !wholeBetween(s.invitationIssuesPerTenantPerHour, 1, 10000))
+    issues.add('settings.invitationIssuesPerTenantPerHour', 'must be a whole number between 1 and 10000');
   const pick = <K extends keyof Tenant>(k: K, v: Tenant[K] | undefined): Tenant[K] => (v === undefined ? t[k] : v);
   return issues.result<Tenant>({
     ...t,
@@ -158,7 +179,7 @@ export function updateTenantProfile(t: Tenant, patch: TenantProfilePatch): Resul
           phone: patch.billingContact.phone ?? null,
         }
       : t.billingContact,
-    settings: { ...t.settings, ...(s ?? {}) },
+    settings: { ...tenantSettingsWithDefaults(t.settings), ...(s ?? {}) },
     version: t.version + 1,
   });
 }

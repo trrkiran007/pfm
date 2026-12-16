@@ -100,6 +100,17 @@ const APPROVER_ROLES: Readonly<Record<ApprovalKind, readonly TenantRole[]>> = {
   reversal: ['PROPERTY_MANAGER', 'TENANT_ADMIN'],
 };
 
+/**
+ * OQ-393 (R35): the roles that may approve any of `kinds`, in table order without repeats: the staff a payment awaiting those
+ * approvals is told about (the recorder is excluded by the caller, as canDecideApproval refuses them).
+ */
+export function approverRolesFor(kinds: readonly ApprovalKind[]): TenantRole[] {
+  const out: TenantRole[] = [];
+  for (const kind of APPROVAL_KINDS)
+    if (kinds.includes(kind)) for (const role of APPROVER_ROLES[kind]) if (!out.includes(role)) out.push(role);
+  return out;
+}
+
 /** OQ-122: who may reject. A tenant admin may reject a cash-limit approval (so a property without an accountant is not stuck). */
 const REJECTER_ROLES: Readonly<Record<ApprovalKind, readonly TenantRole[]>> = {
   cash_limit: ['ACCOUNTANT', 'TENANT_ADMIN'],

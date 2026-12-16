@@ -2,6 +2,106 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## Unreleased — I7 Communications
+
+### Added (I7 slice 0: communications foundations)
+- ADR-0018 communications pipeline and ADR-0005 addendum A (one synchronous secret-message command); producers will write notice requests in their own transaction (COM-01, BR-COM-02, OQ-342, OQ-343).
+- `communications` schema with outbox, inbox and idempotency tables under RLS (migration 0113); P1 flag `com.quiet_hours`, off (migration 0114) (COM-09, NFR-08, OQ-340).
+- Notification port gains WhatsApp and staff audiences; notice request event contracts check template data by key suffix, so no names, contacts, document numbers or secrets (COM-15, ADR-0008, OQ-341, OQ-345).
+- The cross-tenant isolation suite covers every application schema in the database (NFR-08, OQ-344).
+
+### Added (I7 slice 1: templates and rendering)
+- Notification templates: platform defaults loaded by migration, per-property overrides with append-only revisions, preview with sample data, and an idempotent test send to the caller's own verified contact (COM-05, COM-08, COM-15, OQ-348, OQ-349, OQ-352).
+- WhatsApp template mappings with approval status and a platform sync (COM-15, OQ-334).
+- `notification_template` permission; unknown merge fields answer 400 `TEMPLATE_MERGE_FIELD_UNKNOWN` (OQ-351, OQ-353).
+
+### Added (I7 slice 2: channel policy, preferences, consent and metering)
+- Channel decision per BR-COM-01 with skip reasons; resident notification preferences with in-app always on for invoice and receipt notices (COM-06, BR-COM-01, OQ-324, OQ-359).
+- Recorded WhatsApp consent with who, when and source, append-only (NFR-10, OQ-330).
+- Per-property communication channels within the plan; 422 `CHANNEL_NOT_IN_PLAN` (COM-08, OQ-358).
+- Monthly notification usage per tenant with one alert at 100% of the plan; usage read for tenant admins (BR-COM-06, OQ-336, OQ-362).
+- Preferences seeded from member events, copied from the I2 email setting until a direct save, and backfilled for existing members (OQ-329, OQ-357, OQ-360, OQ-361); 422 `ACTIVE_PROPERTY_REQUIRED` (OQ-363).
+
+### Added (I7 slice 3: intake and delivery)
+- Notices from bookings, billing, payments and receipts go through Communications: recorded with the change that causes them, decided per channel, sent once with retries, and metered (COM-01, BR-COM-02, BR-COM-04, BR-COM-06, OQ-342).
+- Email by SES or SMTP and WhatsApp by Touchbaze (provisional request shape, OQ-367); in-app notification centre and staff delivery log with the new `notification_message` read permission (COM-07, COM-15, OQ-368).
+- Daily usage alert check (BR-COM-06, OQ-365).
+- Notices name the account by unit code, or member number when there is no unit (COM-05, OQ-369).
+
+### Added (I7 slice 4: provider status webhooks)
+- `POST /api/v1/webhooks/messaging/{provider}` for SES (through SNS) and Touchbaze delivery status: signature-verified, rate-limited per source, stored and applied once; messages move to delivered, read or failed (COM-07, OQ-375, OQ-376, OQ-378, OQ-379, OQ-383).
+- Callbacks that arrive before their message is known are matched later or alerted after a grace period, and purged after 30 days (unmatched) or 90 days (processed) (NFR-13, OQ-381).
+- Ops alert when a tenant's notices wait on the preference backfill for more than 30 minutes (OQ-371).
+
+### Added (I7 exit reviews)
+- Staff invitations are limited to 20 per user and 100 per tenant per hour (configurable tenant settings); over the limit the API answers 429 `RATE_LIMITED`, and an alert fires (IAM-03, NFR-07, NFR-13, OQ-468).
+- CI fails when a released database migration is modified, deleted or renamed (`pnpm migrations:check`).
+
+### Added (I7 slice 9: communications web and journeys)
+- Residents get a notification bell and centre, per-type and per-channel preferences with WhatsApp consent, and an announcements view (COM-01, COM-04, COM-05, COM-06, COM-08).
+- Staff screens for communication settings, templates, the dues reminder schedule, announcements with an audience builder and server counts, the delivery log with status history, the unit communication log and tenant usage (COM-03, COM-07, COM-09, COM-15, PRP-07).
+- The staff invitation list shows whether an invitation awaits an in-person share or was shared, and a share screen re-shares only after confirmation; `GET /tenant/invitations/{invitationId}` (MEM-05, IAM-03, OQ-396, OQ-461, OQ-465).
+- The I7 communications journey runs in the browser at 360 and 1280 px, and the earlier invoice, payment and booking journeys check their notices (E2E-02, E2E-03, E2E-06).
+
+### Added (I7 slice 8: quiet hours)
+- Behind the P1 flag `com.quiet_hours` (off by default), each property can set quiet hours, default 22:00 to 07:00 and off until enabled; email and WhatsApp notices inside them wait until they end, in the property's timezone (COM-09, BR-COM-05, OQ-449).
+- Payment confirmations, OTPs and invitations are always sent at once; in-app notices and notices without a property are never held (BR-COM-05, OQ-447, OQ-448, OQ-454).
+- Held messages go out when quiet hours end, each through its own timed job; changing the window or the property's timezone moves them (COM-09, OQ-452, OQ-455, OQ-457).
+- A retry that falls inside quiet hours waits without spending an attempt, and a held message is metered only when sent (BR-COM-04, BR-COM-06, OQ-451).
+- If the flag or the bypass list cannot be read, nothing is held (COM-09, OQ-453, OQ-456).
+
+### Added (I7 slice 7: announcements)
+- Staff can write announcements, preview who they reach, and send them now or schedule them up to 90 days ahead, by in-app, email and WhatsApp (COM-04, OQ-416).
+- An announcement reaches a whole property, chosen towers or blocks, unit types, occupancy types, members with overdue dues, or a chosen list (COM-04, OQ-415, OQ-419).
+- Residents see the announcements addressed to them, with attachments up to 3 files of 5 MB (COM-04, OQ-422).
+- A scheduled announcement that runs past the plan limit, has nobody left to reach, or is more than 24 hours late is cancelled, and its author is told (COM-04, OQ-417).
+- Announcements respect each resident's channel choices; WhatsApp is used once its template is approved (BR-COM-05, OQ-421).
+
+### Added (I7 slice 6: dues reminders)
+- Dues reminders go out on the BRD schedule (3 days before, on, and 3, 7 and 15 days after the due date) at each property's send time, by in-app, email and WhatsApp (COM-03).
+- Staff can view a property's reminder schedule, set its own, and reset it to the default (COM-03, OQ-400).
+- No reminder is sent for an invoice that is paid or cancelled, or after the schedule is disabled (BR-COM-03, OQ-406, OQ-407).
+- A day missed by an outage is caught up the next day; anything older is alerted, never sent late (OQ-405).
+
+### Added (I7 slice 5: notice catalogue and secret messages)
+- Notices for payment failed, cheque bounced, payment reversed, invoice runs, payment confirmation and reversal requests, booking staff actions and deposit applied; each staff member gets one notice per event, and confirmation requests go only to those who may approve them (COM-02, OQ-392, OQ-393).
+- Email OTPs and invitations are sent without storing the secret; the destination is kept only as a keyed hash (ADR-0005 A1, OQ-391).
+- Members without an email are invited in person: staff issue a fresh link shown once, and the action is audited (MEM-05, OQ-396).
+- A member invited by email can also sign in with their recorded mobile (OQ-398).
+- Receipt emails attach the receipt version they are about, or carry the link only (RCT-01, OQ-394).
+
+### Changed (I7 exit reviews)
+- Only the author, or a user who may update announcements, can send or schedule an announcement (COM-04, BR-ACC-01).
+- Invitation links are read only from the part after `#`; the older `?token=` form is no longer accepted, and the token is cleared from the address bar (IAM-03).
+- Responses that carry a sign-in token or an invitation token are no longer cacheable (IAM-01, IAM-03, NFR-07).
+- The worker refuses to start outside development and test without its system database connection (NFR-08).
+
+### Changed (I7 slice 9)
+- `UnitDetail.communications` is deprecated and always empty; use the unit communication log endpoint (PRP-07, OQ-462).
+
+### Fixed (I7 slice 9)
+- A resident's or staff user's recorded WhatsApp consent was never honoured, so WhatsApp notices, receipts, announcements and reminders were skipped for lack of consent, announcement previews counted no WhatsApp recipients, and WhatsApp sends were never metered; earlier slices proved these only with test fakes (COM-06, BR-COM-01, BR-COM-06, OQ-467).
+
+### Changed (I7 slice 5)
+- Staff notice texts name the account rather than the unit; tenant-wide notices sign off with the tenant name (OQ-387, OQ-388).
+- Outside development and test the API refuses to start with invalid email provider settings (OQ-389).
+- Invitation links carry the token after `#` rather than in the query string.
+
+### Changed (I7 slice 2)
+- A property's `notificationTypes` can no longer be set through `PATCH /properties/{id}/settings` (400); types follow the template and plan (OQ-364).
+
+### Changed (I7 slice 3)
+- The receipt and copy `deliveryOutcome` of `sent` now means the notice was handed to Communications; see the delivery log for each channel (RCT-07).
+- The worker refuses to start outside development and test unless the email and WhatsApp providers are set explicitly (`none` is allowed).
+- Outside development and test the API refuses to start when a messaging webhook provider is unset, a Touchbaze webhook secret is shorter than 32 bytes, TLS certificate checks are disabled, or the SES region is malformed (OQ-377).
+
+### Fixed (I7 slice 3)
+- The deposit-forfeited notice and, without a deposit decision, the deposit-released notice failed to render (OQ-370).
+
+### Fixed (merged from main)
+- Booking pages ignore stale availability answers (OQ-356, BR-BKG-06); the RCT-07 concurrent copy-render test accepts the legitimate `current` answer (OQ-347).
+- The browser journeys no longer wait on requests of a page that was replaced, which timed out under load (OQ-366).
+
 ## v0.1.0-i6.1 — I6 hotfix (2026-12-10)
 
 ### Fixed

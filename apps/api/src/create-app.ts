@@ -19,6 +19,9 @@ import { requestIdMiddleware, requestIdOf } from './http/request-id';
  */
 const RAZORPAY_WEBHOOK_PATH = /^\/api\/v1\/webhooks\/payments\/razorpay\/[^/?]+\/[^/?]+\/?(\?|$)/;
 
+/** I7 slice 4 (COM-07, COM-15, ADR-0018): the messaging provider webhook; its signature covers the exact bytes too. */
+const MESSAGING_WEBHOOK_PATH = /^\/api\/v1\/webhooks\/messaging\/[^/?]+\/?(\?|$)/;
+
 /** C3: the invoice run preview route (BIL-05, BIL-08), with or without a query string, and nothing beneath it. */
 const INVOICE_RUN_PREVIEW_PATH = /^\/api\/v1\/properties\/[^/]+\/invoice-runs\/?(\?|$)/;
 
@@ -60,7 +63,9 @@ export async function createApp(
   // PAY-03: the webhook's raw body first, so no JSON parser touches it before its signature is checked.
   app.useBodyParser('raw', {
     limit: '256kb',
-    type: (req: IncomingMessage) => req.method === 'POST' && RAZORPAY_WEBHOOK_PATH.test(req.url ?? ''),
+    type: (req: IncomingMessage) =>
+      req.method === 'POST' &&
+      (RAZORPAY_WEBHOOK_PATH.test(req.url ?? '') || MESSAGING_WEBHOOK_PATH.test(req.url ?? '')),
   });
   app.useBodyParser('json', {
     limit: '1mb',

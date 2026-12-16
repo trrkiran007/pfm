@@ -14,6 +14,7 @@ import {
 import { HealthController } from './health/health.controller';
 import { AuthGuard } from './http/auth.guard';
 import { IdempotencyInterceptor } from './http/idempotency';
+import { MessagingWebhookController } from './modules/communications-webhooks.controller';
 import { AuditController } from './modules/audit.controller';
 import { AmenitiesController } from './modules/amenities.controller';
 import { BookingsController } from './modules/bookings.controller';
@@ -52,6 +53,18 @@ import {
 import { AuthController } from './modules/auth.controller';
 import { MeController } from './modules/me.controller';
 import { PlatformController } from './modules/platform.controller';
+import {
+  AnnouncementsController,
+  CommunicationSettingsController,
+  DeliveryLogController,
+  MyAnnouncementsController,
+  MyNotificationPreferencesController,
+  MyNotificationsController,
+  NotificationTemplatesController,
+  NotificationRulesController,
+  NotificationUsageController,
+  PlatformMessagingController,
+} from './modules/communications.controller';
 import { PropertiesController } from './modules/properties.controller';
 import { TenantController } from './modules/tenant.controller';
 
@@ -113,6 +126,23 @@ export class AppModule {
         FamilyInvitationsController,
         AmenitiesController,
         BookingsController,
+        // I7 slice 1 (COM-05, COM-15): notification templates and the platform's WhatsApp mappings.
+        NotificationTemplatesController,
+        PlatformMessagingController,
+        // I7 slice 2 (COM-06, COM-08, BR-COM-06): preferences, property channels and usage.
+        MyNotificationPreferencesController,
+        CommunicationSettingsController,
+        NotificationUsageController,
+        // I7 slice 3 (COM-01, COM-07): the in-app centre and the delivery log (appended, R12).
+        MyNotificationsController,
+        DeliveryLogController,
+        // I7 slice 4 (COM-07, COM-15): the provider status webhook (appended, R12).
+        MessagingWebhookController,
+        // I7 slice 6 (COM-03): the dues reminder schedule (appended, R12).
+        NotificationRulesController,
+        // I7 slice 7 (COM-04): announcements and /me/announcements (appended, R12).
+        AnnouncementsController,
+        MyAnnouncementsController,
       ],
       providers: [
         ...base,

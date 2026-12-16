@@ -14,6 +14,7 @@ import type {
   LedgerRecord,
   LedgerRepository,
   NumberingPort,
+  OverdueAccountRow,
 } from '@propsquare/application-receivables';
 import type { InvoiceState } from '@propsquare/domain-receivables';
 import { decryptValue, encryptValue, getOrCreateDataKey, readDataKey } from '@propsquare/infrastructure-audit';
@@ -604,6 +605,18 @@ export class PgInvoiceRepository implements InvoiceRepository {
     return rows[0] ? toInvoice(rows[0]) : null;
   }
 
+  /** R25 m1: the invoices of the given ids in one statement, no row lock. */
+  async getMany(ids: readonly string[]): Promise<InvoiceRow[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const { rows } = await this.client.query<InvoiceDbRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
+        WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL`,
+      [unique, this.tenantId, this.propertyId],
+    );
+    return rows.map(toInvoice);
+  }
+
   async recurringPeriodsOf(
     accountIds: readonly string[],
     periodStart: LocalDate,
@@ -728,6 +741,46 @@ export class PgInvoiceRepository implements InvoiceRepository {
   }
 
   /** I6 slice 4 (AMN-04): the non-cancelled booking invoice of a booking (0095's unique index keeps at most one). */
+  /**
+   * I7 slice 6 (COM-03, OQ-337): the open invoices of the property due on any of the dates, in one unlocked statement on the
+   * open-invoice due-date index (migrations 0134 and 0136). Opening invoices included. `number IS NOT NULL` names 0136's
+   * predicate (every open invoice has its number, 0031 invoice_number_iff_posted); it is a presence test, never a lookup.
+   */
+  async openDueOn(dueDates: readonly LocalDate[]): Promise<InvoiceRow[]> {
+    const unique = [...new Set(dueDates)];
+    if (unique.length === 0) return [];
+    const { rows } = await this.client.query<InvoiceDbRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND due_date = ANY($3::date[])
+          AND status IN ('posted', 'partially_paid') AND deleted_at IS NULL AND number IS NOT NULL
+        ORDER BY due_date, id`,
+      [this.tenantId, this.propertyId, unique],
+    );
+    return rows.map(toInvoice);
+  }
+
+  /**
+   * I7 slice 7 fix (COM-04, owner ruling R48, OQ-327, BR-BIL-06): the property's billable accounts with an open (posted or
+   * partially paid), numbered, live invoice due on or before `cutoff` (the open-invoice due-date index of 0136), each with its
+   * party (unit or member), ascending by account after `after`; ids only, one statement, no row lock. The recipient of a unit
+   * account is its current bill-to member, resolved by the caller through Residency.
+   */
+  async overdueAccounts(cutoff: LocalDate, after: string | null, limit: number): Promise<OverdueAccountRow[]> {
+    const { rows } = await this.client.query<{ account_id: string; unit_id: string | null; member_id: string | null }>(
+      `SELECT a.id::text AS account_id, a.unit_id::text, a.member_id::text FROM receivables.billable_account a
+        WHERE a.tenant_id = $1 AND a.property_id = $2 AND ($4::uuid IS NULL OR a.id > $4::uuid)
+          AND EXISTS (
+            SELECT 1 FROM receivables.invoice i
+             WHERE i.tenant_id = a.tenant_id AND i.property_id = a.property_id AND i.account_id = a.id
+               AND i.due_date <= $3::date AND i.status IN ('posted', 'partially_paid') AND i.deleted_at IS NULL
+               AND i.number IS NOT NULL)
+        ORDER BY a.id
+        LIMIT $5`,
+      [this.tenantId, this.propertyId, cutoff, after, limit],
+    );
+    return rows.map((r) => ({ accountId: r.account_id, unitId: r.unit_id, memberId: r.member_id }));
+  }
+
   async liveOfBooking(bookingId: string): Promise<InvoiceRow | null> {
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice

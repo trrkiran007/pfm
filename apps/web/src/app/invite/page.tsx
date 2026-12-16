@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Field, Notice } from '../../components/ui';
 import { api, errorText } from '../../lib/api';
+import { inviteTokenFrom } from '../../lib/notice-routes';
 import { t } from '../../lib/i18n';
 import { useSession } from '../../lib/session';
 
@@ -18,7 +19,13 @@ export default function InvitePage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => setToken(new URLSearchParams(window.location.search).get('token') ?? ''), []);
+  // R32 m9, R67 (S-M3): the token is read only from the fragment (#token=), which is never sent to a server; a ?token= query is
+  // ignored. Once read, the address is replaced by the bare path, so the token leaves the address bar and the history.
+  useEffect(() => {
+    const found = inviteTokenFrom({ hash: window.location.hash, search: window.location.search });
+    setToken(found.token);
+    if (found.strip) window.history.replaceState(null, '', window.location.pathname);
+  }, []);
 
   async function sendCode() {
     setError(null);

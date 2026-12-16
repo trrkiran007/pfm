@@ -13,10 +13,22 @@ One tenant (developer or management company) runs many properties from one accou
 | `docs/OPEN_QUESTIONS.md` | Gaps, conflicts, owner rulings, pre-I0 infra gate. |
 | `docs/iterations/I<n>.md` | Plan for each iteration, written before any code of that iteration. |
 | `CHANGELOG.md` | Updated with requirement IDs; iterations tagged `v0.1.0-i<n>`. |
+| `docs/research/**` | Studies, reviews and draft artifacts (VX-xx, SV-xx, schema deltas, stories). Non-binding input only. |
 
 Precedence: BRD section 7 (business rules) > owner rulings recorded in ADRs/OPEN_QUESTIONS > rest of
 BRD > this file's conventions. If two binding sources conflict, STOP that work item, record it in
 `docs/OPEN_QUESTIONS.md`, and continue with unrelated work. Never choose silently.
+
+**Research is never a source of truth.** Anything under `docs/research/**` ranks below every source
+above and below the code as it stands. Before a research artifact feeds an iteration plan, ADR or
+migration:
+
+1. Re-verify every file:line reference, schema assumption, event name and recommended rule against the
+   current code.
+2. Apply the study's own correction notices first (each study's `artifacts/README.md`).
+3. Record each deviation found, and how it was resolved, in that iteration's `docs/iterations/I<n>.md`.
+
+Never copy a research recommendation into code unverified.
 
 ## 1. Non-negotiables
 
@@ -313,7 +325,11 @@ functions with one test per legal and illegal transition.
 - **Payment reversal:** `success` → `reversed` and cheque `cleared` → `reversed`, both under PAY-07 approval.
 - **Receipt:** `provisional` → `issued` | `cancelled`; `issued` → `cancelled` (OQ-06 accepted).
 - **Member:** `invited` → `active`; `active` ↔ `suspended`; any → `archived`.
-- **Message:** `queued` → `sent` → `delivered` | `failed`; `delivered` → `read`.
+- **Message:** `queued` → `sent` → `delivered` | `failed`; `delivered` → `read`. Accepted additions
+  (OQ-335, BR-COM-04): `queued` → `failed` (retries exhausted or rejected before acceptance); `queued` →
+  `cancelled` (BR-COM-03 settled invoice, opted out meanwhile, property archived).
+- **Announcement (OQ-335):** `draft` → `scheduled` | `sending` | `cancelled`; `scheduled` → `sending` |
+  `cancelled`; `sending` → `sent`.
 
 ## 13. Testing rules
 

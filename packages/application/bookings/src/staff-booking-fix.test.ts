@@ -511,7 +511,6 @@ describe("architect m4 a reversal before the decision keeps the payment's true s
         uow: { run: async <T>(_s: unknown, fn: (t: BookingsTx) => Promise<T>) => fn(tx) } as never,
         ids: { next: () => BOOKING as never },
         clock: { now: () => NOW },
-        notifications: { send: async () => ({ status: 'sent' as const, deliveryId: BOOKING }) },
       });
       const outcome = await decider.paymentReversed({
         eventId: RECEIPT,

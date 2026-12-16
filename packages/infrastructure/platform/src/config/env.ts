@@ -75,7 +75,7 @@ export const EnvSchema = z.object({
    */
   OUTBOX_SCHEMAS: z
     .string()
-    .default('tenancy,identity,property_registry,residency,bookings,receivables')
+    .default('tenancy,identity,property_registry,residency,bookings,receivables,communications')
     .transform((s) =>
       s
         .split(',')
@@ -112,6 +112,72 @@ export const EnvSchema = z.object({
    * and test; elsewhere `razorpay` (the composition roots refuse `fake` outside development and test at startup).
    */
   PAYMENT_GATEWAY: z.enum(['fake', 'razorpay']).optional(),
+  /**
+   * I7 slice 3 (COM-01, COM-15, ADR-0018): the worker's email and WhatsApp providers. Unset: the fakes in development and test, and
+   * fail closed elsewhere (`not_configured`); `fake` is refused outside development and test. Credentials come from the vault.
+   */
+  MESSAGING_EMAIL_PROVIDER: z.enum(['fake', 'ses', 'smtp', 'none']).optional(),
+  MESSAGING_WHATSAPP_PROVIDER: z.enum(['fake', 'touchbaze', 'none']).optional(),
+  /** ADR-0018: concurrent calls per provider per worker. */
+  MESSAGING_PROVIDER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+  /**
+   * OQ-389 (R32): outside development and test the API refuses to start with MESSAGING_EMAIL_PROVIDER=none unless this says the
+   * email OTP is knowingly disabled (sign-in by email then fails closed).
+   */
+  MESSAGING_EMAIL_OTP_DISABLED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+  /**
+   * R32 m7: the dedicated key of the secret-message destination HMAC (base64, at least 32 bytes; from the vault). Required outside
+   * development and test; there the composition derives version 1 from the OTP pepper. The version is stored with each row.
+   */
+  COMMUNICATIONS_DESTINATION_HMAC_KEY: z.string().optional(),
+  COMMUNICATIONS_DESTINATION_HMAC_KEY_VERSION: z.coerce.number().int().min(1).max(1000).default(1),
+  SES_REGION: z.string().optional(),
+  SES_FROM_ADDRESS: z.string().optional(),
+  SES_CONFIGURATION_SET: z.string().optional(),
+  SES_ACCESS_KEY_ID: z.string().optional(),
+  SES_SECRET_ACCESS_KEY: z.string().optional(),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  SMTP_SECURE: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+  SMTP_USERNAME: z.string().optional(),
+  SMTP_CREDENTIAL: z.string().optional(),
+  SMTP_FROM_ADDRESS: z.string().optional(),
+  SMTP_HELO_NAME: z.string().optional(),
+  TOUCHBAZE_BASE_URL: z.string().url().optional(),
+  TOUCHBAZE_API_KEY: z.string().optional(),
+  /**
+   * I7 slice 4 (COM-07, COM-15, ADR-0018, OQ-333): the API's provider status webhooks. A provider's webhook is served when its
+   * settings are present; outside development and test a chosen provider without them refuses to start (the composition checks).
+   */
+  TOUCHBAZE_WEBHOOK_SECRET: z.string().optional(),
+  TOUCHBAZE_WEBHOOK_SIGNATURE_HEADER: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{1,64}$/)
+    .optional(),
+  TOUCHBAZE_WEBHOOK_SIGNATURE_ALGORITHM: z.enum(['sha256', 'sha512']).optional(),
+  SES_SNS_REGION: z.string().optional(),
+  SES_SNS_TOPIC_ARN: z.string().optional(),
+  SES_SNS_MAX_AGE_SECONDS: z.coerce.number().int().min(60).max(86_400).optional(),
+  SES_SNS_TRUST_ANCHORS_PEM: z.string().optional(),
+  // I7 slice 4 fix (R29 m6, R30 / OQ-376, OQ-377, OQ-378): rotation, SNS signature version 1, open/click as read, the TLS switch.
+  TOUCHBAZE_WEBHOOK_SECRET_PREVIOUS: z.string().optional(),
+  SES_SNS_ACCEPT_SIGNATURE_V1: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
+  SES_OPEN_CLICK_TRACKING: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
+  NODE_TLS_REJECT_UNAUTHORIZED: z.string().optional(),
+  /** BR-COM-04 / ADR-0018: the delivery sweep (retries due, queued messages whose event was lost). */
+  COMMUNICATIONS_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1000).default(60_000),
   /** I5 slice 4 fix (OQ-141): how often online orders past their window are asked of the gateway, per tenant. */
   ONLINE_ORDER_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(300_000),
   /**

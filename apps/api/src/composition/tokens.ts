@@ -8,7 +8,19 @@ import type {
   CatalogueService,
   SlotService,
 } from '@propsquare/application-bookings';
-import type { NotificationPort } from '@propsquare/application-kernel';
+import type {
+  AnnouncementService,
+  MyAnnouncementService,
+  ChannelSettingsService,
+  NotificationRuleService,
+  DeliveryLogService,
+  InAppCentreService,
+  PreferenceService,
+  TemplateService,
+  UsageService,
+  WhatsAppTemplateAdminService,
+  MessagingWebhookService,
+} from '@propsquare/application-communications';
 import type { AuditService } from '@propsquare/application-audit';
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
 import type { IdentityQueries } from '@propsquare/application-identity/public';
@@ -141,6 +153,32 @@ export interface AppServices {
     /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
     readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
   };
-  /** OQ-12 notification port; bound to the fake adapter until the I7 channels exist. */
-  readonly notifications: NotificationPort;
+  /** I7 slice 1 (COM-05, COM-15): notification templates and the platform's WhatsApp template mappings. */
+  readonly communications: {
+    readonly templates: TemplateService;
+    readonly whatsappTemplates: WhatsAppTemplateAdminService;
+    /** I7 slice 2 (COM-06, OQ-330): own preferences and WhatsApp consent. */
+    readonly preferences: PreferenceService;
+    /**
+     * R14 m6: the demo seed's own instance, which records consent with source `seed`. Bound only in development and test (the
+     * seed refuses any other target) and injected into no controller; the API instance above always records `me_preferences`.
+     */
+    readonly seedPreferences?: PreferenceService;
+    /** I7 slice 2 (COM-08): the channels a property enables. */
+    readonly channelSettings: ChannelSettingsService;
+    /** I7 slice 2 (BR-COM-06, OQ-336): metering, the usage read and the announcement quota query (slices 3 and 7). */
+    readonly usage: UsageService;
+    /** I7 slice 3 (COM-01): the caller's in-app centre. */
+    readonly inApp: InAppCentreService;
+    /** I7 slice 3 (COM-07): the property's delivery log. */
+    readonly deliveryLog: DeliveryLogService;
+    /** I7 slice 4 (COM-07, COM-15, ADR-0018): the provider status webhooks (unauthenticated; signature only). */
+    readonly webhooks: MessagingWebhookService;
+    /** I7 slice 6 (COM-03): the property's dues reminder schedule. */
+    readonly notificationRules: NotificationRuleService;
+    /** I7 slice 7 (COM-04): the property's announcements (the fan-out and the scheduler run in the worker). */
+    readonly announcements: AnnouncementService;
+    /** I7 slice 7 (COM-04, BR-ACC-02): the announcements addressed to the caller. */
+    readonly myAnnouncements: MyAnnouncementService;
+  };
 }

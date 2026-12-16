@@ -85,6 +85,7 @@ describe('F12 (BKG-10) the unplaced notice consumer', () => {
       ids: { next: () => ID },
       clock: { now: () => new Date('2026-12-02T10:00:00Z') },
       pepper: 'worker-test-pepper-0123456789',
+      nodeEnv: 'test',
       invitationSender: { send: async () => undefined } as never,
       notifications: { send: async () => ({ status: 'sent' as const, deliveryId: ID }) },
     };

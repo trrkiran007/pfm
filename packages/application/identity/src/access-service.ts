@@ -12,9 +12,12 @@ import {
 } from '@propsquare/application-kernel';
 import {
   acceptInvitation,
+  attachInvitedMobile,
   canDeactivate,
   canGrant,
+  decideInvitationIssuance,
   effectiveStatus,
+  invitationIssuanceWindowStart,
   INVITATION_INVALID,
   identifierKey,
   invitationMatches,
@@ -48,9 +51,17 @@ import {
 } from '@propsquare/shared-kernel';
 import type { AuthService, AuthTokens, DeviceInput } from './auth-service';
 import { IdentityEvents } from './events';
-import type { IdentityDeps, SecretHasher, StaffListItem } from './ports';
+import type { IdentityDeps, IdentityTx, SecretHasher, StaffListItem, TenantSettingsView } from './ports';
 
 type R<T> = Promise<Result<T, DomainError>>;
+
+/**
+ * R68 (I7 exit, S-M1; NFR-13): invitation links issued (kind created or shared; outcome issued, or refused with its scope). Ids and
+ * codes only: never an address, a token or a tenant name.
+ */
+export const INVITATION_ISSUANCE_METRIC = 'identity_invitation_issuance';
+/** R68 (NFR-13): an issuance was refused over the hourly limit; raised once per tenant per window (the first refusal). */
+export const INVITATION_ISSUANCE_LIMIT_ALERT = 'identity_invitation_issuance_limited';
 
 export interface InviteInput {
   readonly email?: string | null;
@@ -67,6 +78,23 @@ export interface InvitationView {
   readonly propertyIds: readonly string[];
   readonly status: InvitationStatus;
   readonly expiresAt: string;
+  /**
+   * R34 / R61 (additive): `awaiting_in_person` when nothing could be sent and staff have not shared it yet; `shared_in_person`
+   * once staff shared a fresh link. Absent: sent. Only while the invitation is effectively pending (R61, defect D1).
+   */
+  readonly delivery?: 'awaiting_in_person' | 'shared_in_person';
+  /** R34 (additive): the version a share request sends. */
+  readonly version?: number;
+}
+
+/** R34: the fresh token of an invitation shared in person, returned once (never stored in clear, never logged). */
+export interface SharedInvitationView {
+  readonly invitationId: string;
+  readonly token: string;
+  readonly expiresAt: string;
+  readonly version: number;
+  /** R61 (additive): the share is recorded; the list answers shared_in_person while the invitation stays pending. */
+  readonly delivery: 'shared_in_person';
 }
 
 const PLAN_LIMIT_REACHED = 'PLAN_LIMIT_REACHED';
@@ -85,6 +113,45 @@ export class AccessService {
 
   private now() {
     return this.d.clock.now();
+  }
+
+  /**
+   * R68 (S-M1): admits one invitation issuance inside the issuing transaction, under the tenant's RLS and a per-tenant transaction
+   * lock (so parallel requests are counted one after another). Over a limit a `refused` row is kept (it never counts against the
+   * limit), the refusal is counted, the first refusal of the window alerts, and the answer is 429 RATE_LIMITED.
+   */
+  private async admitIssuance(
+    tx: IdentityTx,
+    tenantId: string,
+    userId: string,
+    kind: 'created' | 'shared',
+    settings: TenantSettingsView,
+    now: Date,
+  ): Promise<DomainError | null> {
+    await tx.issuances.lockTenant();
+    const used = await tx.issuances.countSince(userId, invitationIssuanceWindowStart(now));
+    const refusal = decideInvitationIssuance(used, {
+      perUser: settings.invitationIssuesPerUserPerHour,
+      perTenant: settings.invitationIssuesPerTenantPerHour,
+    });
+    if (!refusal) return null;
+    await tx.issuances.record({
+      id: this.d.ids.next(),
+      invitationId: null,
+      issuedBy: userId,
+      kind: 'refused',
+      at: now,
+    });
+    this.d.monitor?.count(INVITATION_ISSUANCE_METRIC, { kind, outcome: 'refused', scope: refusal.scope });
+    if (used.refused === 0)
+      this.d.monitor?.alert(INVITATION_ISSUANCE_LIMIT_ALERT, {
+        tenantId,
+        scope: refusal.scope,
+        limit: String(refusal.limit),
+      });
+    return domainError(AppErrorCodes.RATE_LIMITED, 'Too many invitations issued; try again later', [
+      { window: '1h', limit: refusal.limit, scope: refusal.scope },
+    ]);
   }
 
   /** IAM-03 / IAM-04: invite by email or mobile with a role and property list. */
@@ -194,6 +261,9 @@ export class AccessService {
             );
           }
         }
+        // R68: the refusal commits its refused row (the transaction is not aborted), and nothing else is written.
+        const refused = await this.admitIssuance(tx, tenantId, invitedBy, 'created', settings, now);
+        if (refused) return err(refused);
         const inv = newInvitation(
           this.d.ids.next(),
           tenantId,
@@ -205,6 +275,13 @@ export class AccessService {
           settings.invitationExpiryDays,
         );
         await tx.invitations.insert(inv, this.d.hasher.sha256(token));
+        await tx.issuances.record({
+          id: this.d.ids.next(),
+          invitationId: inv.id,
+          issuedBy: invitedBy,
+          kind: 'created',
+          at: now,
+        });
         await tx.audit.record({
           ...by,
           action: 'identity.invitation.created',
@@ -232,14 +309,108 @@ export class AccessService {
       }),
     );
     if (!created.ok) return created;
-    await this.d.invitationSender.send({
+    this.d.monitor?.count(INVITATION_ISSUANCE_METRIC, { kind: 'created', outcome: 'issued' });
+    const delivery = await this.d.invitationSender.send({
       to: target,
       token,
       tenantName: (await this.d.tenancy.tenantName(tenantId)) ?? '',
       role,
       expiresAt: created.value.expiresAt,
+      // I7 slice 5 (OQ-343): the issuance, after the commit.
+      invitationId: created.value.id,
+      tenantId,
+      propertyId: propertyIds.length === 1 ? (propertyIds[0] ?? null) : null,
     });
+    // R34 (M5): nothing could be sent (a mobile invitee); it waits for staff to share it in person.
+    if (delivery?.delivery === 'awaiting_in_person') {
+      await this.d.uow.run({ tenantId, userId: invitedBy }, (tx) =>
+        tx.invitations.markAwaitingInPerson(created.value.id, this.now()),
+      );
+      // R34: only an invitation awaiting an in-person share carries its delivery and version (the share request sends it).
+      return ok({ ...view(created.value, now), delivery: 'awaiting_in_person', version: created.value.version });
+    }
     return ok(view(created.value, now));
+  }
+
+  /**
+   * R34 (M5): staff share a pending mobile invitation in person. A fresh token replaces the stored one (the previous link stops
+   * working) and is returned once; the audit row records the share, never the token. Same permission as revoking (staff:update),
+   * same scope rules; `version` guards a repeated request (a stale one is 409 VERSION_CONFLICT and issues nothing).
+   */
+  async shareInvitation(
+    actor: Actor,
+    invitationId: string,
+    input: { readonly version: number },
+    meta: RequestMeta,
+  ): R<SharedInvitationView> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const at = { tenantId: tid.value, entityType: 'invitation', entityId: invitationId };
+    const g = await guard(this.d.denials, actor, 'staff:update', at, meta);
+    if (!g.ok) return g;
+    if (!Number.isSafeInteger(input.version) || input.version < 1)
+      return err(
+        domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+          { field: 'version', message: 'must be a positive whole number' },
+        ]),
+      );
+    const now = this.now();
+    const settings = await this.d.tenancy.tenantSettings(tid.value);
+    if (!settings) return notFoundLogged(this.d.denials, actor, 'staff:update', at, meta);
+    const token = this.d.random.token(32);
+    const result = await abortable(() =>
+      this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
+        const inv = await tx.invitations.get(invitationId);
+        if (!inv || !this.inScope(actor, tid.value, inv.propertyIds))
+          return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+        must(canGrant(actor.grants, tid.value, inv.role, inv.propertyIds));
+        if (inv.version !== input.version)
+          return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        const delivery = await tx.invitations.deliveryOf(inv.id);
+        if (effectiveStatus(inv, now) !== 'pending' || inv.target.kind !== 'mobile' || delivery === null)
+          return err(
+            domainError(
+              AppErrorCodes.INVALID_STATE,
+              'Only a pending invitation awaiting an in-person share can be shared',
+            ),
+          );
+        // R68: a fresh link is an issuance; over the limit nothing is replaced (the link already handed over keeps working).
+        const refused = await this.admitIssuance(tx, tid.value, actor.userId, 'shared', settings, now);
+        if (refused) return err(refused);
+        const next = { ...inv, version: inv.version + 1 };
+        if (!(await tx.invitations.update(next, inv.version)))
+          return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        if (!(await tx.invitations.replaceToken(inv.id, this.d.hasher.sha256(token), now)))
+          return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        await tx.issuances.record({
+          id: this.d.ids.next(),
+          invitationId: inv.id,
+          issuedBy: actor.userId,
+          kind: 'shared',
+          at: now,
+        });
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          action: 'identity.invitation.shared',
+          entityType: 'invitation',
+          entityId: inv.id,
+          tenantId: tid.value,
+          propertyId: inv.propertyIds.length === 1 ? (inv.propertyIds[0] ?? null) : null,
+          after: { delivery: 'shared_in_person', version: next.version },
+        });
+        return ok({
+          invitationId: inv.id,
+          token,
+          expiresAt: inv.expiresAt.toISOString(),
+          version: next.version,
+          delivery: 'shared_in_person' as const,
+        });
+      }),
+    );
+    if (!result.ok && result.error.code === 'NOT_FOUND')
+      return notFoundLogged(this.d.denials, actor, 'staff:update', at, meta);
+    if (result.ok) this.d.monitor?.count(INVITATION_ISSUANCE_METRIC, { kind: 'shared', outcome: 'issued' });
+    return result;
   }
 
   async listInvitations(
@@ -253,16 +424,46 @@ export class AccessService {
     const g = await guard(this.d.denials, actor, 'staff:read', { tenantId: tid.value, entityType: 'invitation' }, meta);
     if (!g.ok) return g;
     const now = this.now();
-    const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, (tx) =>
-      tx.invitations.list(status ? { status } : {}, page),
-    );
+    // OQ-396 (I7 slice 9) / R61: each item carries its version (what a share request sends) and, while it is effectively pending
+    // and only an in-person share can deliver it, its recorded delivery (awaiting_in_person, or shared_in_person once staff
+    // shared a link). A revoked, accepted or expired invitation carries none (defect D1). One batched read per page.
+    const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
+      const listed = await tx.invitations.list(status ? { status } : {}, page);
+      const deliveries = await tx.invitations.deliveriesOf(listed.items.map((i) => i.id));
+      return { ...listed, deliveries };
+    });
     const visible = this.visiblePropertyIds(actor, tid.value, 'staff:read');
     return ok({
       items: p.items
         .filter((i) => visible === null || i.propertyIds.some((x) => visible.includes(x)))
-        .map((i) => view(i, now)),
+        .map((i) => ({
+          ...withDelivery(view(i, now), p.deliveries.get(i.id)),
+          version: i.version,
+        })),
       nextCursor: p.nextCursor,
     });
+  }
+
+  /**
+   * R64 m4 (I7 slice 9 fix pass, additive): one invitation as the list shows it (version, and while pending its recorded
+   * delivery), for the share screen. staff:read; an invitation the list would not show the caller (missing, another tenant's,
+   * or outside the caller's properties) is 404 NOT_FOUND and logged (BR-ACC-01).
+   */
+  async getInvitation(actor: Actor, invitationId: string, meta: RequestMeta): R<InvitationView> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const at = { tenantId: tid.value, entityType: 'invitation', entityId: invitationId };
+    const g = await guard(this.d.denials, actor, 'staff:read', at, meta);
+    if (!g.ok) return g;
+    const now = this.now();
+    const found = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
+      const inv = await tx.invitations.get(invitationId);
+      return inv ? { inv, delivery: await tx.invitations.deliveryOf(inv.id) } : null;
+    });
+    const visible = this.visiblePropertyIds(actor, tid.value, 'staff:read');
+    if (!found || (visible !== null && !found.inv.propertyIds.some((x) => visible.includes(x))))
+      return notFoundLogged(this.d.denials, actor, 'staff:read', at, meta);
+    return ok({ ...withDelivery(view(found.inv, now), found.delivery ?? undefined), version: found.inv.version });
   }
 
   async revoke(actor: Actor, invitationId: string, meta: RequestMeta): R<InvitationView> {
@@ -289,6 +490,8 @@ export class AccessService {
         // M7: optimistic version check — a concurrent accept or revoke wins exactly once.
         if (!(await tx.invitations.update(next, inv.version)))
           return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
+        // R39 (data minimisation): a revoked invitation keeps no member mobile.
+        await tx.invitations.clearMemberMobile(inv.id);
         await tx.audit.record({
           ...auditBy(actor, meta),
           action: 'identity.invitation.revoked',
@@ -412,6 +615,7 @@ export class AccessService {
       }),
     );
     if (!user.ok) return user;
+    let memberMobile: string | null = null;
     const accepted = await abortable(() =>
       this.d.uow.run({ tenantId: inv.tenantId, userId: user.value.id }, async (tx) => {
         const fresh = await tx.invitations.get(inv.id);
@@ -450,6 +654,7 @@ export class AccessService {
           aggregateId: inv.id,
           payload: { userId: user.value.id, role: fresh.role },
         });
+        if (inv.target.kind === 'email') memberMobile = await tx.invitations.memberMobileOf(inv.id);
         return ok(true);
       }),
     );
@@ -465,11 +670,51 @@ export class AccessService {
         })
         .catch(() => undefined);
     }
+    const signedIn = memberMobile ? await this.attachMemberMobile(user.value, memberMobile, inv, meta) : user.value;
+    // R39 (data minimisation): after the attach attempt, whatever its outcome, the invitation forgets the mobile. The
+    // acceptance has committed, so a failure here does not undo it.
+    if (memberMobile)
+      await this.d.uow
+        .run({ tenantId: inv.tenantId, userId: user.value.id }, (tx) => tx.invitations.clearMemberMobile(inv.id))
+        .catch(() => undefined);
     return ok(
       await this.d.uow.run({ tenantId: null }, (tx) =>
-        this.auth.startSession(tx, user.value, input.device, 'invitation', meta),
+        this.auth.startSession(tx, signedIn, input.device, 'invitation', meta),
       ),
     );
+  }
+
+  /**
+   * OQ-398 (R36): after an email invitation is accepted, the member's recorded mobile becomes a login identifier of the user
+   * (unverified: a mobile OTP proves it at each sign-in). Nothing is attached when the user has a mobile or another user holds
+   * it, and a failure here never fails the acceptance (its own transaction). Audited without the number (no PII).
+   */
+  private async attachMemberMobile(user: User, mobile: string, inv: Invitation, meta: RequestMeta): Promise<User> {
+    try {
+      // Under the invitation's tenant: the audit row is the tenant's; identity.user is global (no RLS).
+      return await this.d.uow.run({ tenantId: inv.tenantId, userId: user.id }, async (tx) => {
+        const current = await tx.users.get(user.id);
+        if (!current) return user;
+        const holder = await tx.users.findByIdentifier({ kind: 'mobile', value: mobile });
+        const next = attachInvitedMobile(current, mobile, !!holder && holder.id !== current.id);
+        if (!next) return current;
+        if (!(await tx.users.update(next, current.version))) return current;
+        await tx.audit.record({
+          action: 'identity.user.mobile_attached',
+          entityType: 'user',
+          entityId: current.id,
+          tenantId: inv.tenantId,
+          propertyId: null,
+          actorUserId: current.id,
+          actorKind: 'user',
+          meta,
+          after: { via: 'invitation', invitationId: inv.id },
+        });
+        return next;
+      });
+    } catch {
+      return user;
+    }
   }
 
   /** OQ-27: a 2FA user accepting an invitation must give a current code; lockout applies as at password sign-in. */
@@ -636,6 +881,14 @@ const selfScoped = (d: { unrestricted: boolean; qualifiers: ReadonlySet<string> 
 export function personSubjectOf(hasher: SecretHasher, id: Identifier): string {
   const h = hasher.hmac(`subject:${identifierKey(id)}`);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/** R61 (defect D1): the recorded delivery is carried only while the invitation is effectively pending. */
+function withDelivery(
+  v: InvitationView,
+  delivery: 'awaiting_in_person' | 'shared_in_person' | undefined,
+): InvitationView {
+  return delivery && v.status === 'pending' ? { ...v, delivery } : v;
 }
 
 function view(i: Invitation, now: Date): InvitationView {

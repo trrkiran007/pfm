@@ -26,6 +26,7 @@ import {
   type User,
 } from '@propsquare/domain-identity';
 import { domainError, err, ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { BoundedExecutor, type BackgroundTasks } from './bounded-executor';
 import type { Device, IdentityDeps, IdentityTx } from './ports';
 
 type R<T> = Promise<Result<T, DomainError>>;
@@ -54,8 +55,12 @@ export const invalidCredentials = () =>
  */
 export class AuthService {
   private dummyHash: Promise<string> | null = null;
+  private readonly background: BackgroundTasks;
 
-  constructor(private readonly d: IdentityDeps) {}
+  constructor(private readonly d: IdentityDeps) {
+    // R32 M2: the email OTP is sent after the commit on a bounded executor; the response never waits on the provider.
+    this.background = d.background ?? new BoundedExecutor({ concurrency: 8, maxQueued: 500, onError: () => undefined });
+  }
 
   /** A real Argon2id hash, so unknown accounts cost the same verify time as known ones (no enumeration). */
   private timingHash(): Promise<string> {
@@ -113,7 +118,14 @@ export class AuthService {
       }),
     );
     if (!issued.ok) return issued;
-    if (issued.value.send) await this.d.otpSender.send(identifier, issued.value.code, purpose);
+    // I7 slice 5 (OQ-343): after the commit; the challenge is the issuance (a new code is a new challenge). R32 M2: submitted, never
+    // awaited, so a known and an unknown identifier do the same awaited work (no timing oracle, BR-ACC-03).
+    if (issued.value.send) {
+      const { code, ch } = issued.value;
+      this.background.submit(() =>
+        this.d.otpSender.send(identifier, code, purpose, { challengeId: ch.id, expiresAt: ch.expiresAt }),
+      );
+    }
     void meta;
     return ok({ challengeId: issued.value.ch.id, expiresAt: issued.value.ch.expiresAt.toISOString() });
   }

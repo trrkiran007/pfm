@@ -113,7 +113,8 @@ describe('E2E-01 residency journey (tenant admin → CSV → invitation → OTP 
 
   it('M6 / E2E-01: an invited resident, invited through the outbox, accepts by OTP and sees their flat under /me/units', async () => {
     const mobile = ownerMobile(10);
-    const accepted = await acceptInviteRaw(h, mobile, { displayName: 'Owner 10' });
+    // A15 (R38, OQ-398): the owner has an email, so R34 invites on the email; R36 attaches the mobile for the later sign-in.
+    const accepted = await acceptInviteRaw(h, 'owner10@example.test', { displayName: 'Owner 10' });
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
     let token = accepted.body.accessToken as string;
     const ctx = await h.get('/me/contexts', token);

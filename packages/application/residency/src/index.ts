@@ -8,3 +8,4 @@ export * from './queries';
 export * from './public';
 export * from './dates';
 export * from './presentation-values';
+export * from './audience-queries';

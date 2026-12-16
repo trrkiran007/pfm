@@ -1,3 +1,4 @@
+import { decidedNotices } from './e2e-communications';
 import { BookingPaymentDecider } from '@propsquare/application-bookings';
 import { BookingRefundNotReady, BookingRefunds, type ReceivablesDeps } from '@propsquare/application-receivables';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
@@ -17,7 +18,9 @@ const KEK = Buffer.alloc(32, 7);
  */
 export function refundConsumers(h: Harness) {
   const ids = new UuidV7Generator();
-  const notices: { templateKey: string; memberId: string | null; data: unknown }[] = [];
+  // R25 M1: the notices the real intake decided for the requests of this helper's decider (synced after each delivery).
+  const log = decidedNotices(h);
+  const notices = log.notices;
   const tenancy = h.built.services.tenancyQueries;
   const deps = {
     uow: new PgReceivablesUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }),
@@ -32,19 +35,10 @@ export function refundConsumers(h: Harness) {
   } as unknown as ReceivablesDeps;
   const refunds = new BookingRefunds(deps);
   const decider = new BookingPaymentDecider({
+    // I7 slice 3 (OQ-342): the decider writes notice requests into the bookings outbox; R25 M1: the real intake decides them.
     uow: new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }),
     ids,
     clock: h.clock,
-    notifications: {
-      send: async (m) => {
-        notices.push({
-          templateKey: m.templateKey,
-          memberId: 'memberId' in m.recipient ? m.recipient.memberId : null,
-          data: m.data,
-        });
-        return { status: 'sent' as const, deliveryId: ids.next() };
-      },
-    },
   });
 
   const rows = async (schema: 'receivables' | 'bookings', type: string) =>
@@ -88,6 +82,7 @@ export function refundConsumers(h: Harness) {
         propertyId: r.property_id,
         payload: r.payload as never,
       });
+    await log.sync();
   }
 
   return { refunds, decider, notices, deliverRefunds, deliverCredited };

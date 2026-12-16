@@ -562,3 +562,113 @@ describe('ADR-0006 identity writes audit and outbox in the same transaction', ()
     expect(ev.rows).toEqual([{ tenant_id: T1, type: 'identity.test.event.v1', payload: { ok: true } }]);
   });
 });
+
+describe('R34 (M5) an invitation shared in person', () => {
+  it('R34: awaiting_in_person is recorded (never sent_at); a fresh token replaces the old one, which stops resolving', async () => {
+    const inv = newInvitation(
+      ids.next(),
+      T1,
+      { kind: 'mobile', value: '+919700000042' },
+      'CONSUMER',
+      [P1],
+      null,
+      NOW,
+      7,
+    );
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, 'a'.repeat(64)));
+    expect(await inTenant(T1, (tx) => tx.invitations.deliveryOf(inv.id))).toBeNull();
+    await inTenant(T1, (tx) => tx.invitations.markAwaitingInPerson(inv.id, NOW));
+    expect(await inTenant(T1, (tx) => tx.invitations.deliveryOf(inv.id))).toBe('awaiting_in_person');
+    const sent = await db.superPool.query(`SELECT sent_at FROM identity.invitation WHERE id = $1`, [inv.id]);
+    expect(sent.rows[0].sent_at).toBeNull();
+    expect(await inTenant(T1, (tx) => tx.invitations.replaceToken(inv.id, 'b'.repeat(64), NOW))).toBe(true);
+    expect(await global((tx) => tx.invitations.resolveToken('a'.repeat(64)))).toBeNull();
+    expect(await global((tx) => tx.invitations.resolveToken('b'.repeat(64)))).toEqual({
+      invitationId: inv.id,
+      tenantId: T1,
+    });
+    expect(await inTenant(T1, (tx) => tx.invitations.deliveryOf(inv.id))).toBe('shared_in_person');
+  });
+
+  it('R34 / NFR-08: another tenant cannot mark or replace the token of an invitation (RLS)', async () => {
+    const inv = newInvitation(
+      ids.next(),
+      T1,
+      { kind: 'mobile', value: '+919700000043' },
+      'CONSUMER',
+      [P1],
+      null,
+      NOW,
+      7,
+    );
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, 'c'.repeat(64)));
+    expect(await inTenant(T2, (tx) => tx.invitations.replaceToken(inv.id, 'd'.repeat(64), NOW))).toBe(false);
+    await inTenant(T2, (tx) => tx.invitations.markAwaitingInPerson(inv.id, NOW));
+    expect(await inTenant(T1, (tx) => tx.invitations.deliveryOf(inv.id))).toBeNull();
+    expect(await global((tx) => tx.invitations.resolveToken('c'.repeat(64)))).toEqual({
+      invitationId: inv.id,
+      tenantId: T1,
+    });
+  });
+});
+
+describe('OQ-398 (R36) the member mobile kept with an email invitation', () => {
+  const emailInvitation = (value: string) =>
+    newInvitation(ids.next(), T1, { kind: 'email', value }, 'CONSUMER', [P1], null, NOW, 7);
+
+  it('OQ-398: an email invitation stores the member mobile; one without it reads null', async () => {
+    const inv = emailInvitation('oq398-a@example.test');
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, 'e'.repeat(64), undefined, '+919700000398'));
+    expect(await inTenant(T1, (tx) => tx.invitations.memberMobileOf(inv.id))).toBe('+919700000398');
+    const plain = emailInvitation('oq398-b@example.test');
+    await inTenant(T1, (tx) => tx.invitations.insert(plain, 'f'.repeat(64)));
+    expect(await inTenant(T1, (tx) => tx.invitations.memberMobileOf(plain.id))).toBeNull();
+  });
+
+  it('OQ-398 / NFR-08: another tenant reads nothing (RLS)', async () => {
+    const inv = emailInvitation('oq398-c@example.test');
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, '1'.repeat(64), undefined, '+919700000399'));
+    expect(await inTenant(T2, (tx) => tx.invitations.memberMobileOf(inv.id))).toBeNull();
+  });
+
+  it('OQ-398: the database keeps a member mobile only on an email invitation and only in E.164', async () => {
+    const mobileTarget = newInvitation(
+      ids.next(),
+      T1,
+      { kind: 'mobile', value: '+919700000400' },
+      'CONSUMER',
+      [P1],
+      null,
+      NOW,
+      7,
+    );
+    await expect(
+      inTenant(T1, (tx) => tx.invitations.insert(mobileTarget, '2'.repeat(64), undefined, '+919700000401')),
+    ).rejects.toThrow();
+    await expect(
+      inTenant(T1, (tx) =>
+        tx.invitations.insert(emailInvitation('oq398-d@example.test'), '3'.repeat(64), undefined, '9700000402'),
+      ),
+    ).rejects.toThrow();
+  });
+});
+
+describe('R39 / OQ-398 the member mobile is cleared (data minimisation)', () => {
+  it('R39: clearMemberMobile removes the kept mobile; another tenant clears nothing (RLS)', async () => {
+    const inv = newInvitation(
+      ids.next(),
+      T1,
+      { kind: 'email', value: 'r39-a@example.test' },
+      'CONSUMER',
+      [P1],
+      null,
+      NOW,
+      7,
+    );
+    await inTenant(T1, (tx) => tx.invitations.insert(inv, '4'.repeat(64), undefined, '+919700000439'));
+    await inTenant(T2, (tx) => tx.invitations.clearMemberMobile(inv.id));
+    expect(await inTenant(T1, (tx) => tx.invitations.memberMobileOf(inv.id))).toBe('+919700000439');
+    await inTenant(T1, (tx) => tx.invitations.clearMemberMobile(inv.id));
+    expect(await inTenant(T1, (tx) => tx.invitations.memberMobileOf(inv.id))).toBeNull();
+  });
+});

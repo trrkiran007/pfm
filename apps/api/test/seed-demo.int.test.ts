@@ -1,3 +1,5 @@
+import { NOTICE_CATALOGUE } from '@propsquare/domain-communications';
+import { seedPlatformTemplates } from '@propsquare/infrastructure-communications';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_GATEWAY_KEY_IDS, DEMO_IDENTIFIERS, seedDemo, type DemoSeed } from '../scripts/seed-core';
 import { startHarness, type Harness } from './support/harness';
@@ -240,5 +242,102 @@ describe('E2E-03 demo seed: payments (I5 slice 8)', () => {
         seen.add(hex);
       }
     }
+  });
+});
+
+describe('COM-05 / COM-15 demo seed: platform templates (I7 slice 1)', () => {
+  it('COM-05 seed: migration 0117 holds one platform default per non-secret catalogue key and channel (R8 / OQ-350); the seeder sets the fake provider statuses, some not approved; a second run changes nothing', async () => {
+    const count = async () =>
+      (
+        await h.db.superPool.query<{ t: number; m: number; unapproved: number }>(
+          `SELECT (SELECT count(*)::int FROM communications.notification_template WHERE tenant_id IS NULL) AS t,
+                  (SELECT count(*)::int FROM communications.whatsapp_template) AS m,
+                  (SELECT count(*)::int FROM communications.whatsapp_template WHERE approval_status <> 'approved') AS unapproved`,
+        )
+      ).rows[0];
+    const before = await count();
+    expect(before?.t).toBe(NOTICE_CATALOGUE.filter((e) => !e.secret).reduce((n, e) => n + e.channels.length, 0));
+    // A15 (R32 / OQ-388, migration 0132): the four receipt keys add a pending `_v2` mapping beside their v1.
+    // A15 (R46, migration 0141): the announcement adds its pending `_v2` (the link).
+    expect(before?.m).toBe(NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp')).length + 5);
+    expect(before?.unapproved).toBeGreaterThan(0);
+    await seedPlatformTemplates(h.built.pool, { ids: h.ids, clock: h.clock });
+    expect(await count()).toEqual(before);
+  });
+});
+
+describe('COM-06 / COM-08 / OQ-330 demo seed: channels and consent (I7 slice 2)', () => {
+  const channels = async (propertyId: string) =>
+    (
+      await h.db.superPool.query<{ c: string[]; v: number }>(
+        `SELECT enabled_channels AS c, version AS v FROM communications.property_channel_setting WHERE property_id = $1`,
+        [propertyId],
+      )
+    ).rows;
+
+  it('COM-08 seed: Green Meadows enables in-app, email and WhatsApp; Meadows Club in-app and email only', async () => {
+    expect(await channels(first.greenId)).toEqual([{ c: ['in_app', 'email', 'whatsapp'], v: 1 }]);
+    expect(await channels(first.clubId)).toEqual([{ c: ['in_app', 'email'], v: 1 }]);
+  });
+
+  it('OQ-330 seed: one synthetic Green Meadows resident has granted WhatsApp consent (source seed) and has WhatsApp on; a second run adds nothing', async () => {
+    const consent = async () =>
+      (
+        await h.db.superPool.query<{ kind: string; property_id: string; action: string; source: string }>(
+          `SELECT recipient_kind AS kind, property_id, action, source FROM communications.channel_consent WHERE tenant_id = $1`,
+          [first.tenantId],
+        )
+      ).rows;
+    const before = await consent();
+    expect(before).toEqual([{ kind: 'member', property_id: first.greenId, action: 'granted', source: 'seed' }]);
+    const on = await h.db.superPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM communications.notification_preference
+        WHERE tenant_id = $1 AND property_id = $2 AND channel = 'whatsapp' AND enabled`,
+      [first.tenantId, first.greenId],
+    );
+    expect(on.rows[0]?.n).toBeGreaterThan(0);
+    await seedDemo({
+      services: h.built.services,
+      pool: h.built.pool,
+      otp: h.otp,
+      invites: h.invites,
+      migrate: (text, params) => h.db.superPool.query(text, params),
+    });
+    expect(await consent()).toEqual(before);
+    expect(await channels(first.greenId)).toEqual([{ c: ['in_app', 'email', 'whatsapp'], v: 1 }]);
+  });
+});
+
+describe('I7 slice 9 demo seed: the communications set-up the I7 journey starts from (I7.md Seed)', () => {
+  it('COM-03 seed: Green Meadows and Meadows Club run the default dues schedule (the stored platform rule, -3, 0, 3, 7, 15 days at 10:00 on every channel); the seed writes no property rule', async () => {
+    const rules = (
+      await h.db.superPool.query<{
+        tenant_id: string | null;
+        property_id: string | null;
+        o: number[];
+        t: number;
+        c: string[];
+        e: boolean;
+      }>(
+        `SELECT tenant_id, property_id, offsets_days AS o, send_time_minutes AS t, channels AS c, enabled AS e
+           FROM communications.notification_rule WHERE kind = 'dues_reminder' AND (tenant_id IS NULL OR tenant_id = $1)`,
+        [first.tenantId],
+      )
+    ).rows;
+    expect(rules).toEqual([
+      { tenant_id: null, property_id: null, o: [-3, 0, 3, 7, 15], t: 600, c: ['in_app', 'email', 'whatsapp'], e: true },
+    ]);
+  });
+
+  it('COM-15 seed: the WhatsApp mappings the I7 journey sends (invoice posted, receipt issued, booking confirmed) are approved under fake provider names; every approved mapping is a ps_*_v<n> name', async () => {
+    const rows = (
+      await h.db.superPool.query<{ key: string; name: string; status: string }>(
+        `SELECT template_key AS key, provider_template_name AS name, approval_status AS status
+           FROM communications.whatsapp_template WHERE tenant_id IS NULL AND provider_template_name LIKE '%\\_v1'`,
+      )
+    ).rows;
+    for (const key of ['receivables.invoice.issued', 'receivables.receipt.issued', 'booking.confirmed'])
+      expect(rows.find((r) => r.key === key)?.status, key).toBe('approved');
+    expect(rows.filter((r) => r.status === 'approved').every((r) => /^ps_[a-z0-9_]+_v[0-9]+$/.test(r.name))).toBe(true);
   });
 });

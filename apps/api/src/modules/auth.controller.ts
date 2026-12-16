@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Inject, Post } from '@nestjs/common';
+import { Body, Controller, Header, HttpCode, Inject, Post } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   ContextSwitchBody,
@@ -14,7 +14,7 @@ import {
 import type { Actor } from '@propsquare/shared-kernel';
 import { SERVICES, type AppServices } from '../composition/tokens';
 import { CurrentActor, Meta, Public } from '../http/decorators';
-import { parse, unwrap } from '../http/result';
+import { NO_STORE, parse, unwrap } from '../http/result';
 
 /** IAM-01..03, IAM-06..08, BR-ACC-03 (ADR-0013). */
 @Controller({ version: '1' })
@@ -31,6 +31,7 @@ export class AuthController {
 
   @Public()
   @Post('auth/otp/verify')
+  @Header('Cache-Control', NO_STORE)
   @HttpCode(200)
   async otpLogin(@Body() body: unknown, @Meta() meta: RequestMeta) {
     return unwrap(await this.s.auth.loginWithOtp(parse(OtpLoginBody, body), meta));
@@ -38,6 +39,7 @@ export class AuthController {
 
   @Public()
   @Post('auth/login')
+  @Header('Cache-Control', NO_STORE)
   @HttpCode(200)
   async login(@Body() body: unknown, @Meta() meta: RequestMeta) {
     return unwrap(await this.s.auth.loginWithPassword(parse(PasswordLoginBody, body), meta));
@@ -45,6 +47,7 @@ export class AuthController {
 
   @Public()
   @Post('auth/refresh')
+  @Header('Cache-Control', NO_STORE)
   @HttpCode(200)
   async refresh(@Body() body: unknown, @Meta() meta: RequestMeta) {
     return unwrap(await this.s.auth.refresh(parse(RefreshBody, body).refreshToken, meta));
@@ -76,6 +79,7 @@ export class AuthController {
 
   @Public()
   @Post('invitations/accept')
+  @Header('Cache-Control', NO_STORE)
   @HttpCode(200)
   async accept(@Body() body: unknown, @Meta() meta: RequestMeta) {
     return unwrap(await this.s.access.accept(parse(InvitationAcceptBody, body), meta));
@@ -95,12 +99,14 @@ export class AuthController {
   }
 
   @Post('auth/context')
+  @Header('Cache-Control', NO_STORE)
   @HttpCode(200)
   async switchContext(@CurrentActor() actor: Actor, @Body() body: unknown, @Meta() meta: RequestMeta) {
     return unwrap(await this.s.auth.switchContext(actor, parse(ContextSwitchBody, body), meta));
   }
 
   @Post('auth/mfa/enroll')
+  @Header('Cache-Control', NO_STORE)
   @HttpCode(200)
   async mfaEnroll(@CurrentActor() actor: Actor) {
     await this.requireMfaFlag(actor);

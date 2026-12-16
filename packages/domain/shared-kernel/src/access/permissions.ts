@@ -33,6 +33,12 @@ export const Resources = [
   'receipt.copy',
   // I6 slice 8 fix (BKG-12, OQ-299, owner ruling R34 2026-12-04): deducting from or forfeiting a booking deposit. Appended.
   'booking.deposit_deduction',
+  // I7 slice 1 fix (COM-05, OQ-351, owner ruling R9 2026-12-10): notification templates, no longer borrowing announcement. Appended.
+  'notification_template',
+  // I7 slice 3 fix (COM-07, OQ-368, owner ruling R24 2026-12-12): the delivery log (messages and their events). Appended.
+  'notification_message',
+  // I7 slice 6 fix (COM-03, OQ-408, owner ruling R43 2026-12-14): the dues reminder schedule, no longer borrowing invoice:update.
+  'notification_rule',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
@@ -57,6 +63,9 @@ export const PlatformPermissions = [
   'platform.feature_flag:read',
   'platform.feature_flag:update',
   'platform.health:read',
+  // I7 slice 1 (COM-15, OQ-334): the WhatsApp template mappings, managed centrally. Appended.
+  'platform.messaging:read',
+  'platform.messaging:update',
 ] as const;
 export type PlatformPermission = (typeof PlatformPermissions)[number];
 
@@ -231,6 +240,33 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     TENANT_ADMIN: 'U',
     PROPERTY_MANAGER: 'U',
     ACCOUNTANT: '',
+    FRONT_DESK: '',
+    AUDITOR: '',
+    CONSUMER: '',
+  }, // I7 slice 1 fix (COM-05, OQ-351, owner ruling R9 2026-12-10): the tenant admin and the property manager read and edit the
+  // notification templates (edit, reset, preview, test send); the other staff roles read them; the consumer has none.
+  notification_template: {
+    TENANT_ADMIN: 'RU',
+    PROPERTY_MANAGER: 'RU',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  }, // I7 slice 3 fix (COM-07, OQ-368, owner ruling R24 2026-12-12): every staff role reads the delivery log; the consumer has
+  // none; nobody writes it (only the system records messages).
+  notification_message: {
+    TENANT_ADMIN: 'R',
+    PROPERTY_MANAGER: 'R',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  },
+  // I7 slice 6 fix (COM-03, OQ-408, owner ruling R43): exactly the roles that held invoice:update unrestricted. Appended.
+  notification_rule: {
+    TENANT_ADMIN: 'RU',
+    PROPERTY_MANAGER: 'RU',
+    ACCOUNTANT: 'RU',
     FRONT_DESK: '',
     AUDITOR: '',
     CONSUMER: '',

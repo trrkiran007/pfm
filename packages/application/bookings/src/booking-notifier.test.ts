@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { NotificationPort, NotificationRequest } from '@propsquare/application-kernel';
+import type { NotificationRequest, NotificationRequestWriter } from '@propsquare/application-kernel';
 import { BookingNotifier, type BookingNotifierDeps } from './booking-notifier';
 import type { BookingInbox, BookingsTx, BookingsUnitOfWork } from './ports';
 import type { Booking } from '@propsquare/domain-bookings';
@@ -13,12 +13,11 @@ const EVENT = '0195f3a0-0000-7000-8000-0000000000e1';
 const START = '2026-11-23T04:30:00.000Z';
 const END = '2026-11-23T05:30:00.000Z';
 
-/** Fake channel: records every request (ids and template data only). */
-class RecordingPort implements NotificationPort {
+/** I7 slice 3 (OQ-342): the unit of work's request writer; records every request (ids and template data only). */
+class RecordingWriter implements NotificationRequestWriter {
   sent: NotificationRequest[] = [];
-  async send(request: NotificationRequest) {
+  async request(request: NotificationRequest) {
     this.sent.push(request);
-    return { status: 'sent' as const, deliveryId: `d${this.sent.length}` };
   }
 }
 
@@ -39,8 +38,10 @@ function harness(bookingStatus: Booking['status'] | null, tenantOfBooking = T) {
     seen: async (c, e) => inbox.has(`${c}|${e}`),
     record: async (c, e) => void inbox.add(`${c}|${e}`),
   };
+  const notifications = new RecordingWriter();
   const tx = {
     inbox: inboxPort,
+    notifications,
     bookings: { get: async (id: string) => (booking && booking.id === id && booking.tenantId === T ? booking : null) },
   } as unknown as BookingsTx;
   const uow = {
@@ -50,8 +51,7 @@ function harness(bookingStatus: Booking['status'] | null, tenantOfBooking = T) {
     },
     storedIdempotency: async () => null,
   } as unknown as BookingsUnitOfWork;
-  const notifications = new RecordingPort();
-  const deps: BookingNotifierDeps = { uow, notifications };
+  const deps: BookingNotifierDeps = { uow };
   return { notifier: new BookingNotifier(deps), notifications, inbox };
 }
 

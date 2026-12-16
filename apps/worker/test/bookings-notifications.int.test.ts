@@ -1,12 +1,12 @@
 import { BookingEvents } from '@propsquare/application-bookings';
-import { FakeNotificationPort, UuidV7Generator } from '@propsquare/platform';
+import { UuidV7Generator } from '@propsquare/platform';
 import type { EventEnvelope } from '@propsquare/contracts';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildDispatcher } from '../src/composition/build';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import { workerDeps } from './support/deps';
-import { corePayload, seedBooking, seedReminder, seedTenant, writeOutbox } from './support/bookings';
+import { corePayload, noticeRequests, seedBooking, seedReminder, seedTenant, writeOutbox } from './support/bookings';
 
 /**
  * BKG-10 notification consumer through the real dispatcher, the bookings unit of work and the migrated database.
@@ -26,11 +26,17 @@ afterAll(async () => {
   await db?.stop();
 });
 
-/** A dispatcher whose notification port the test can inspect. */
+/**
+ * A15 (I7 slice 3, ADR-0018 M4 / OQ-342): the notifier no longer calls a notification port; it writes one notice request into its
+ * own outbox in its transaction. "Notified" is read as the request written (who, which template, the idempotency key); the
+ * delivery of each request through the worker is proven in communications-pipeline.int.test.ts.
+ */
 function harness() {
-  const notifications = new FakeNotificationPort(ids);
-  const dispatcher = buildDispatcher({ ...workerDeps(db, kek), notifications });
-  return { dispatcher, notifications };
+  const dispatcher = buildDispatcher(workerDeps(db, kek));
+  return {
+    dispatcher,
+    notifications: { deliveries: ({ tenantId }: { tenantId: string }) => noticeRequests(db, tenantId) },
+  };
 }
 
 describe('BKG-10 bookings notification consumer (ADR-0006 inbox, BR-COM-02)', () => {
@@ -52,11 +58,10 @@ describe('BKG-10 bookings notification consumer (ADR-0006 inbox, BR-COM-02)', ()
 
     expect(first).toEqual({ handled: [CONSUMER], unrouted: false });
     expect(second).toEqual({ handled: [CONSUMER], unrouted: false });
-    const deliveries = notifications.deliveries({ tenantId: tenant });
+    const deliveries = await notifications.deliveries({ tenantId: tenant });
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0]).toMatchObject({
-      recipientMemberId: b.memberId,
-      recipientUserId: null,
+      recipient: { kind: 'member', memberId: b.memberId },
       templateKey: 'booking.confirmed',
       idempotencyKey: event.id,
     });
@@ -75,7 +80,7 @@ describe('BKG-10 bookings notification consumer (ADR-0006 inbox, BR-COM-02)', ()
       offsetHours: 24,
     });
     await dispatcher.dispatch(event);
-    const [delivery] = notifications.deliveries({ tenantId: tenant });
+    const [delivery] = await notifications.deliveries({ tenantId: tenant });
     expect(delivery).toMatchObject({ templateKey: 'booking.reminder', data: { offsetHours: 24, bookingId: b.id } });
     expect(JSON.stringify(delivery)).not.toMatch(/@|\+91/);
   });
@@ -96,8 +101,8 @@ describe('BKG-10 bookings notification consumer (ADR-0006 inbox, BR-COM-02)', ()
       traceparent: null,
     };
     expect(await dispatcher.dispatch(forged)).toEqual({ handled: [CONSUMER], unrouted: false });
-    expect(notifications.deliveries({ tenantId: tenantB })).toHaveLength(0);
-    expect(notifications.deliveries({ tenantId: tenantA })).toHaveLength(0);
+    expect(await notifications.deliveries({ tenantId: tenantB })).toHaveLength(0);
+    expect(await notifications.deliveries({ tenantId: tenantA })).toHaveLength(0);
   });
 
   it('BKG-08: Given a confirmed event that is delivered after the booking was cancelled, When it is handled, Then the stale confirmation is not sent', async () => {
@@ -113,7 +118,7 @@ describe('BKG-10 bookings notification consumer (ADR-0006 inbox, BR-COM-02)', ()
       corePayload(b, 'confirmed', START),
     );
     await dispatcher.dispatch(event);
-    expect(notifications.deliveries({ tenantId: tenant })).toHaveLength(0);
+    expect(await notifications.deliveries({ tenantId: tenant })).toHaveLength(0);
   });
 
   it('BKG-10: Given a reminder-due event for a booking cancelled since, When it is delivered, Then nothing is sent', async () => {
@@ -130,7 +135,7 @@ describe('BKG-10 bookings notification consumer (ADR-0006 inbox, BR-COM-02)', ()
       offsetHours: 2,
     });
     await dispatcher.dispatch(event);
-    expect(notifications.deliveries({ tenantId: tenant })).toHaveLength(0);
+    expect(await notifications.deliveries({ tenantId: tenant })).toHaveLength(0);
   });
 
   it('ADR-0006: Given a payload that does not match its schema, When it is delivered, Then the handler fails so the job retries and dead-letters (no silent drop)', async () => {

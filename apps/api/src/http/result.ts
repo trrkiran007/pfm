@@ -26,3 +26,9 @@ export function parse<S extends z.ZodTypeAny>(schema: S, value: unknown): z.infe
     r.error.issues.map((i) => ({ field: i.path.join('.') || '(root)', message: i.message })),
   );
 }
+
+/**
+ * R67 (S-N1; ADR-0010 addendum): the Cache-Control value of every answer that carries a live secret (access and refresh tokens, an
+ * invitation token, an MFA secret), so no browser, proxy or CDN keeps it.
+ */
+export const NO_STORE = 'no-store';

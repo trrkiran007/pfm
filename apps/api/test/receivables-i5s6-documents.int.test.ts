@@ -10,10 +10,11 @@ import {
   PgReceiptTokenRenderReader,
   ReceiptTokenVault,
 } from '@propsquare/infrastructure-receivables';
-import type { FakeNotificationPort } from '@propsquare/platform';
+import type { NotificationRequest } from '@propsquare/application-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { drainMemberInvitations } from './support/consumers';
 import { uowOf } from './support/e2e-worker';
+import { recordingRequests } from './support/notice-requests';
 import { MIN_CLIENT_VERSION, startHarness, type Harness } from './support/harness';
 import { todayIst } from './support/receivables-invariants';
 import { expectDocumented } from './support/receivables-qa-s3';
@@ -337,7 +338,7 @@ describe('RCT-01 / RCT-05 / API-07 the receipt PDF links, render and delivery ov
     expect(
       (await h.get('/me/receipts', resident, { propertyId: P, limit: 50 })).body.items.map((r: { id: string }) => r.id),
     ).toContain(receiptId);
-    // The delivery leaves through the outbox (receipt.rendered.v1) and reaches the notification port fake.
+    // The delivery leaves through the outbox (receipt.rendered.v1); the notifier writes one notice request (I7 slice 3, OQ-342).
     const events = await sql<{ id: string; tenant_id: string; property_id: string; payload: Record<string, unknown> }>(
       h,
       `SELECT id, tenant_id, property_id, payload FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = $2`,
@@ -345,12 +346,8 @@ describe('RCT-01 / RCT-05 / API-07 the receipt PDF links, render and delivery ov
     );
     expect(events).toHaveLength(1);
     expect(RECEIPT_DOCUMENT_EVENT_SCHEMAS[RECEIPT_RENDERED].safeParse(events[0]!.payload).success).toBe(true);
-    const port = h.built.services.notifications as FakeNotificationPort;
-    const notifier = new ReceivablesNotifier({
-      uow: uowOf(h),
-      notifications: port,
-      channels: { enabled: (t) => h.built.services.tenancyQueries.getEnabledChannels(t) },
-    });
+    const requests: NotificationRequest[] = [];
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(uowOf(h), (r) => requests.push(r)) });
     const e = events[0]!;
     const input = {
       eventId: e.id,
@@ -366,11 +363,11 @@ describe('RCT-01 / RCT-05 / API-07 the receipt PDF links, render and delivery ov
     };
     expect(await notifier.handleReceiptRendered(input)).toBe('sent');
     expect(await notifier.handleReceiptRendered(input)).toBe('duplicate');
-    const sent = port.deliveries({ tenantId: a.tenantId }).filter((d) => d.data.receiptId === receiptId);
-    expect(sent.map((d) => d.channel).sort()).toEqual(['email', 'in_app']);
-    expect(sent.every((d) => d.templateKey === 'receivables.receipt.issued' && d.recipientMemberId !== null)).toBe(
-      true,
-    );
+    // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): one request with no channel replaces one delivery per plan channel; the plan's
+    // channels (email and in-app here) are decided by Communications intake, proven in the worker pipeline suite.
+    const sent = requests.filter((d) => d.data.receiptId === receiptId);
+    expect(sent.map((d) => d.channel ?? null)).toEqual([null]);
+    expect(sent.every((d) => d.templateKey === 'receivables.receipt.issued' && 'memberId' in d.recipient)).toBe(true);
     const [doc] = await sql<{ outcome: string; v: number }>(
       h,
       `SELECT delivery_outcome AS outcome, delivered_receipt_version AS v FROM receivables.receipt_document WHERE receipt_id = $1`,

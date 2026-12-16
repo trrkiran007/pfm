@@ -77,6 +77,16 @@ export interface ScheduledJobRef {
 /** Port: enqueue one job. `jobId` makes the enqueue idempotent while the job is retained. */
 export interface ScheduleQueue {
   add(name: string, payload: ScheduledJobPayload, jobId: string, opts?: { readonly attempts?: number }): Promise<void>;
+  /**
+   * I7 slice 4 (R26 / OQ-371): as add, but a failed job holding the id (kept for the dead letter) is removed first, so the job runs
+   * again. Required of every queue (R29 m4): no silent fallback to add.
+   */
+  addReplacingFailed(
+    name: string,
+    payload: ScheduledJobPayload,
+    jobId: string,
+    opts?: { readonly attempts?: number },
+  ): Promise<void>;
 }
 
 /** Port: the active tenants (the only cross-tenant read a scheduler performs, read-only). */

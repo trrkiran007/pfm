@@ -4,6 +4,8 @@ import { PgBookingsUnitOfWork, TenantTxBookingJobsUnitOfWork } from '@propsquare
 import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemo, type DemoSeed } from '../scripts/seed-core';
+import { decidedNotices } from './support/e2e-communications';
+import { expectNoticeDelivered } from './support/e2e-notices';
 import { putAmenityWrite } from './support/amenity';
 import {
   WIDTHS,
@@ -188,9 +190,13 @@ async function captureOrder(orderId: string) {
   expect(res.status).toBe(200);
 }
 
-/** BKG-10: the booking notices the worker sends, through the notification port fake (ids and template keys only). */
+/**
+ * BKG-10: the booking notices the worker requests, as the real Communications intake decided them (R25 M1: the requests written to
+ * the bookings outbox go through intake and dispatch; ids and keys only).
+ */
 const notices: Array<{ templateKey: string; memberId: string | null; bookingId: string }> = [];
 let notifier: BookingNotifier;
+let decided: ReturnType<typeof decidedNotices>;
 async function deliverBookingNotices(bookingId: string) {
   const rows = await sql<{ id: string; type: string; tenant_id: string; property_id: string | null; payload: never }>(
     h,
@@ -206,6 +212,16 @@ async function deliverBookingNotices(bookingId: string) {
       propertyId: r.property_id,
       payload: r.payload,
     });
+  const all = await decided.sync();
+  notices.splice(
+    0,
+    notices.length,
+    ...all.map((n) => ({
+      templateKey: n.templateKey,
+      memberId: n.memberId,
+      bookingId: String(n.data.bookingId ?? ''),
+    })),
+  );
 }
 
 /** BKG-10: one reminder batch of the tenant at the simulated time `at` (the scheduler's tenant child, ps_app, RLS). */
@@ -379,19 +395,10 @@ beforeAll(async () => {
   await seedPlatformAdmin(h, platformEmail);
   hall = await amenityNamed(G, 'Party Hall');
   pool = await amenityNamed(C, 'Club Pool');
+  // I7 slice 3 (OQ-342): the notifier writes notice requests into the bookings outbox; R25 M1: the real intake decides them.
+  decided = decidedNotices(h);
   notifier = new BookingNotifier({
     uow: new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }),
-    notifications: {
-      send: async (m) => {
-        const bookingId = String((m.data as Record<string, unknown>).bookingId ?? '');
-        notices.push({
-          templateKey: m.templateKey,
-          memberId: 'memberId' in m.recipient ? (m.recipient.memberId as string) : null,
-          bookingId,
-        });
-        return { status: 'sent' as const, deliveryId: ids.next() };
-      },
-    },
   });
 }, 1_500_000);
 
@@ -549,6 +556,16 @@ describe('E2E-06 paid amenity booking', () => {
       await deliverBookingNotices(bookingId);
       const mine = () => notices.filter((n) => n.bookingId === bookingId && n.memberId === j.resident.memberId);
       expect(mine().map((n) => n.templateKey)).toContain('booking.approved');
+      // I7 slice 9 (I7.md Journeys, A15 add-only): the approval notice went through the real pipeline: queued, sent by the fake
+      // email provider, and listed with its rendered title in the resident's in-app centre.
+      await expectNoticeDelivered(h, {
+        tenantId: seed.tenantId,
+        memberId: j.resident.memberId,
+        templateKey: 'booking.approved',
+        dataKey: 'bookingId',
+        id: bookingId,
+        token: await tokenOf(j.resident, G),
+      });
       const remindAt = new Date(Date.parse(slot.startsAt) - EARLY * HOUR + 60_000);
       expect((await dispatchReminders(remindAt)).outcome.sent).toBeGreaterThan(0);
       await deliverBookingNotices(bookingId);

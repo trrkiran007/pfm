@@ -53,75 +53,80 @@ async function pdfText(pdf: Buffer): Promise<string> {
   return text.replace(/\s+/g, ' ');
 }
 
-describe('BIL-07 invoice PDF text escaping (production render path, JavaScript off, network blocked)', () => {
-  it('BIL-07: hostile charge-head, member and unit strings appear literally in the PDF text', async () => {
-    const renderer = new ChromiumPdfRenderer();
-    const html = renderInvoiceHtml(
-      view({
-        billToName: HOSTILE,
-        unitLabel: HOSTILE,
-        lines: [
-          {
-            kind: 'charge',
-            description: HOSTILE,
-            hsnSac: null,
-            taxRateBp: 0n,
-            amountMinor: 100n,
-            taxMinor: 0n,
-            cgstMinor: 0n,
-            sgstMinor: 0n,
-          },
-        ],
-      }),
-    );
-    expect(html).toContain(escapeHtml(HOSTILE));
-    const out = await renderer.render(html);
-    expect(out.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-    const text = await pdfText(out.pdf);
-    for (const token of HOSTILE_TOKENS) {
-      // Each token is text in the document: the markup is shown, never executed or dropped.
-      expect(text).toContain(token);
-    }
-    // The three places (charge head, member, unit) each show the hostile value, so it appears at least three times.
-    expect(text.split(HOSTILE_TOKENS[0]!).length - 1).toBeGreaterThanOrEqual(3);
-    await renderer.close();
-  });
-
-  it('BIL-07: an inline script in the template leaves no trace in the production path (JavaScript off)', async () => {
-    let observed: RenderObservation | undefined;
-    const renderer = new ChromiumPdfRenderer({
-      observe: (o) => {
-        observed = o;
-      },
+// A15 (R39): headless Chromium is slow to start under parallel load; this suite alone gets 30 s per test.
+describe(
+  'BIL-07 invoice PDF text escaping (production render path, JavaScript off, network blocked)',
+  { timeout: 30_000 },
+  () => {
+    it('BIL-07: hostile charge-head, member and unit strings appear literally in the PDF text', async () => {
+      const renderer = new ChromiumPdfRenderer();
+      const html = renderInvoiceHtml(
+        view({
+          billToName: HOSTILE,
+          unitLabel: HOSTILE,
+          lines: [
+            {
+              kind: 'charge',
+              description: HOSTILE,
+              hsnSac: null,
+              taxRateBp: 0n,
+              amountMinor: 100n,
+              taxMinor: 0n,
+              cgstMinor: 0n,
+              sgstMinor: 0n,
+            },
+          ],
+        }),
+      );
+      expect(html).toContain(escapeHtml(HOSTILE));
+      const out = await renderer.render(html);
+      expect(out.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      const text = await pdfText(out.pdf);
+      for (const token of HOSTILE_TOKENS) {
+        // Each token is text in the document: the markup is shown, never executed or dropped.
+        expect(text).toContain(token);
+      }
+      // The three places (charge head, member, unit) each show the hostile value, so it appears at least three times.
+      expect(text.split(HOSTILE_TOKENS[0]!).length - 1).toBeGreaterThanOrEqual(3);
+      await renderer.close();
     });
-    const probe = `<!doctype html><html><body><div id="x">before</div>
+
+    it('BIL-07: an inline script in the template leaves no trace in the production path (JavaScript off)', async () => {
+      let observed: RenderObservation | undefined;
+      const renderer = new ChromiumPdfRenderer({
+        observe: (o) => {
+          observed = o;
+        },
+      });
+      const probe = `<!doctype html><html><body><div id="x">before</div>
       <script>document.getElementById('x').textContent = 'js-ran';</script></body></html>`;
-    const out = await renderer.render(probe);
-    expect(out.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-    expect(out.javaScriptEnabled).toBe(false);
-    // The observation is taken in the same context, just before the PDF is printed: the script never ran.
-    expect(observed).toBeDefined();
-    expect(observed!.textBeforePdf).toContain('before');
-    expect(observed!.textBeforePdf).not.toContain('js-ran');
-    expect(await pdfText(out.pdf)).not.toContain('js-ran');
-    await renderer.close();
-  });
-
-  it('BIL-07: an external image and font make no network request in the production path (0 allowed)', async () => {
-    let observed: RenderObservation | undefined;
-    const renderer = new ChromiumPdfRenderer({
-      observe: (o) => {
-        observed = o;
-      },
+      const out = await renderer.render(probe);
+      expect(out.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      expect(out.javaScriptEnabled).toBe(false);
+      // The observation is taken in the same context, just before the PDF is printed: the script never ran.
+      expect(observed).toBeDefined();
+      expect(observed!.textBeforePdf).toContain('before');
+      expect(observed!.textBeforePdf).not.toContain('js-ran');
+      expect(await pdfText(out.pdf)).not.toContain('js-ran');
+      await renderer.close();
     });
-    const probe = `<!doctype html><html><body><p>x</p>
+
+    it('BIL-07: an external image and font make no network request in the production path (0 allowed)', async () => {
+      let observed: RenderObservation | undefined;
+      const renderer = new ChromiumPdfRenderer({
+        observe: (o) => {
+          observed = o;
+        },
+      });
+      const probe = `<!doctype html><html><body><p>x</p>
       <img src="https://example.invalid/logo.png">
       <link rel="stylesheet" href="https://example.invalid/site.css"></body></html>`;
-    const out = await renderer.render(probe);
-    expect(out.requests.allowed).toBe(0);
-    expect(out.requests.blocked).toBeGreaterThanOrEqual(1);
-    expect(observed).toBeDefined();
-    expect(observed!.requests.allowed).toBe(0);
-    await renderer.close();
-  });
-});
+      const out = await renderer.render(probe);
+      expect(out.requests.allowed).toBe(0);
+      expect(out.requests.blocked).toBeGreaterThanOrEqual(1);
+      expect(observed).toBeDefined();
+      expect(observed!.requests.allowed).toBe(0);
+      await renderer.close();
+    });
+  },
+);

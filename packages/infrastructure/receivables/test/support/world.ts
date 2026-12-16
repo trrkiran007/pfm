@@ -9,8 +9,11 @@ import {
   type CreateCollectingEntityInput,
   type MemberRef,
   type ReceivablesDeps,
+  type ReceivablesTx,
+  type ReceivablesUnitOfWork,
   type UnitRef,
 } from '@propsquare/application-receivables';
+import type { NotificationRequest } from '@propsquare/application-kernel';
 import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
 import { UuidV7Generator } from '@propsquare/platform';
 import type { Actor, DomainError, Grant, Result } from '@propsquare/shared-kernel';
@@ -247,3 +250,29 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
 }
 
 export type TestWorld = ReturnType<typeof makeWorld>;
+
+/**
+ * I7 slice 3 (OQ-342): notices are requested through the unit of work's writer (the receivables outbox). This wraps a unit of work
+ * so every request is also recorded in `sent` before the real writer appends `receivables.notification.requested.v1`.
+ */
+export function recordingRequests(uow: ReceivablesUnitOfWork, sent: NotificationRequest[]): ReceivablesUnitOfWork {
+  return new Proxy(uow, {
+    get(target, prop, receiver) {
+      if (prop === 'run')
+        return <T>(scope: Parameters<ReceivablesUnitOfWork['run']>[0], fn: (tx: ReceivablesTx) => Promise<T>) =>
+          target.run(scope, (tx) =>
+            fn({
+              ...tx,
+              notifications: {
+                request: async (r: NotificationRequest) => {
+                  sent.push(r);
+                  await tx.notifications.request(r);
+                },
+              },
+            }),
+          );
+      const v = Reflect.get(target, prop, receiver) as unknown;
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}

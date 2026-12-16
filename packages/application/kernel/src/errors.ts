@@ -75,6 +75,27 @@ export const AppErrorCodes = {
   WEBHOOK_SIGNATURE_INVALID: 'WEBHOOK_SIGNATURE_INVALID',
   // I5 slice 7 fix (PAY-10, architect m7): a day with more reversal or pending lines than one summary lists (422).
   COLLECTION_LINES_LIMIT: 'COLLECTION_LINES_LIMIT',
+  // I7 slice 1 (COM-05, COM-15, OQ-330, OQ-334): templates and the channels of a test send.
+  TEMPLATE_MERGE_FIELD_UNKNOWN: 'TEMPLATE_MERGE_FIELD_UNKNOWN',
+  TEMPLATE_NOT_APPROVED: 'TEMPLATE_NOT_APPROVED',
+  WHATSAPP_CONSENT_REQUIRED: 'WHATSAPP_CONSENT_REQUIRED',
+  CHANNEL_UNAVAILABLE: 'CHANNEL_UNAVAILABLE',
+  // I7 slice 1 fix (COM-05, R6 / OQ-348): a reset whose platform default is missing (the data migration not applied).
+  TEMPLATE_DEFAULT_MISSING: 'TEMPLATE_DEFAULT_MISSING',
+  // I7 slice 2 (COM-06, COM-08): a financial notice must keep a channel (in-app); a property channel must be in the plan. 422.
+  FINANCIAL_NOTICE_CHANNEL_REQUIRED: 'FINANCIAL_NOTICE_CHANNEL_REQUIRED',
+  CHANNEL_NOT_IN_PLAN: 'CHANNEL_NOT_IN_PLAN',
+  // I7 slice 2 fix (R14 m3): a consumer with no member in an active property has no preference matrix. 422.
+  ACTIVE_PROPERTY_REQUIRED: 'ACTIVE_PROPERTY_REQUIRED',
+  // I7 slice 4 (COM-07, ADR-0018): a messaging provider callback whose signature does not verify. 401.
+  MESSAGING_WEBHOOK_SIGNATURE_INVALID: 'MESSAGING_WEBHOOK_SIGNATURE_INVALID',
+  // I7 slice 6 fix (COM-03, OQ-400, owner ruling R42): a PUT on the platform default once the property has its own rule. 409.
+  NOTIFICATION_RULE_OVERRIDDEN: 'NOTIFICATION_RULE_OVERRIDDEN',
+  // I7 slice 7 (COM-04): an announcement whose audience resolves to nobody cannot be previewed or sent. 422 (the default).
+  AUDIENCE_EMPTY: 'AUDIENCE_EMPTY',
+  // I7 slice 7 fix (COM-04, owner ruling R50 M3): the property's stored timezone is not a valid zone, so an announcement cannot be
+  // previewed or sent (its property day is undefined). 422 (the default).
+  PROPERTY_TIMEZONE_INVALID: 'PROPERTY_TIMEZONE_INVALID',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -152,5 +173,15 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   WEBHOOK_SIGNATURE_INVALID: 400,
   GATEWAY_UNAVAILABLE: 503,
   // A5 (M7): a run posted before its invoice date is a business rule violation (422, the default).
+  // I7 slice 1 (COM-01): a channel that cannot send now (provider down, not configured) is retryable; the template codes are 422.
+  CHANNEL_UNAVAILABLE: 503,
+  // I7 slice 1 fix: an unknown merge field is a validation error (R11 / OQ-353, as I7.md); a reset with no platform default to
+  // fall back to is a conflict with the stored state (R6 / OQ-348). TEMPLATE_NOT_APPROVED and WHATSAPP_CONSENT_REQUIRED stay 422.
+  TEMPLATE_MERGE_FIELD_UNKNOWN: 400,
+  TEMPLATE_DEFAULT_MISSING: 409,
+  // I7 slice 4 (ADR-0018 "Webhooks"): a provider callback without a valid signature is unauthenticated (no row is written).
+  MESSAGING_WEBHOOK_SIGNATURE_INVALID: 401,
+  // I7 slice 6 fix (R42 / OQ-400): the default is no longer the property's rule; `details` names the override to use instead.
+  NOTIFICATION_RULE_OVERRIDDEN: 409,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

@@ -4,6 +4,7 @@ import {
   brandingPrefix,
   createTenant,
   DEFAULT_TENANT_SETTINGS,
+  tenantSettingsWithDefaults,
   updateTenantProfile,
   type NewTenantInput,
 } from './tenant';
@@ -42,7 +43,13 @@ describe('ORG-01 createTenant', () => {
   });
 
   it('ORG-01: invitation expiry defaults to 7 days and 2FA is optional (IAM-03, IAM-08)', () => {
-    expect(DEFAULT_TENANT_SETTINGS).toEqual({ invitationExpiryDays: 7, mfaRequiredForStaff: false });
+    // A15 (R68): the defaults also carry the invitation issuance limits.
+    expect(DEFAULT_TENANT_SETTINGS).toEqual({
+      invitationExpiryDays: 7,
+      mfaRequiredForStaff: false,
+      invitationIssuesPerUserPerHour: 20,
+      invitationIssuesPerTenantPerHour: 100,
+    });
   });
 
   it('ORG-01: phone is optional on the billing contact', () => {
@@ -182,7 +189,13 @@ describe('ORG-02 updateTenantProfile', () => {
 
   it.each([1, 7, 30, 90])('IAM-03: invitationExpiryDays %s is accepted and merged with other settings', (days) => {
     const t = unwrap(updateTenantProfile(base(), { settings: { invitationExpiryDays: days } }));
-    expect(t.settings).toEqual({ invitationExpiryDays: days, mfaRequiredForStaff: false });
+    // A15 (R68): the settings carry the invitation issuance limits too (defaults 20 per user and 100 per tenant an hour).
+    expect(t.settings).toEqual({
+      invitationExpiryDays: days,
+      mfaRequiredForStaff: false,
+      invitationIssuesPerUserPerHour: 20,
+      invitationIssuesPerTenantPerHour: 100,
+    });
   });
 
   it('IAM-08: mfaRequiredForStaff must be boolean', () => {
@@ -196,5 +209,47 @@ describe('ORG-02 updateTenantProfile', () => {
   it('ORG-02: legalName cannot be blanked', () => {
     const r = updateTenantProfile(base(), { legalName: '   ' });
     expect(!r.ok && fields(r)).toContain('legalName');
+  });
+});
+
+describe('R68 / S-M1 the invitation issuance limits are tenant settings', () => {
+  const base = () => unwrap(createTenant(TENANT_ID, input()));
+  it('R68: the defaults are 20 per staff user and 100 per tenant an hour', () => {
+    expect(DEFAULT_TENANT_SETTINGS).toMatchObject({
+      invitationIssuesPerUserPerHour: 20,
+      invitationIssuesPerTenantPerHour: 100,
+    });
+  });
+
+  it('R68: settings stored before R68 read with the defaults; stored values win', () => {
+    expect(tenantSettingsWithDefaults({ invitationExpiryDays: 3, mfaRequiredForStaff: true })).toEqual({
+      invitationExpiryDays: 3,
+      mfaRequiredForStaff: true,
+      invitationIssuesPerUserPerHour: 20,
+      invitationIssuesPerTenantPerHour: 100,
+    });
+    expect(
+      tenantSettingsWithDefaults({ invitationExpiryDays: 3, invitationIssuesPerUserPerHour: 5 })
+        .invitationIssuesPerUserPerHour,
+    ).toBe(5);
+  });
+
+  it.each([0, -1, 1.5, 1001])('R68: a per-user limit of %s is refused (whole number 1 to 1000)', (n) => {
+    const r = updateTenantProfile(base(), { settings: { invitationIssuesPerUserPerHour: n } });
+    expect(!r.ok && fields(r)).toContain('settings.invitationIssuesPerUserPerHour');
+  });
+
+  it.each([0, 2.5, 10001])('R68: a per-tenant limit of %s is refused (whole number 1 to 10000)', (n) => {
+    const r = updateTenantProfile(base(), { settings: { invitationIssuesPerTenantPerHour: n } });
+    expect(!r.ok && fields(r)).toContain('settings.invitationIssuesPerTenantPerHour');
+  });
+
+  it('R68: valid limits are stored with the other settings', () => {
+    const t = unwrap(
+      updateTenantProfile(base(), {
+        settings: { invitationIssuesPerUserPerHour: 5, invitationIssuesPerTenantPerHour: 500 },
+      }),
+    );
+    expect(t.settings).toMatchObject({ invitationIssuesPerUserPerHour: 5, invitationIssuesPerTenantPerHour: 500 });
   });
 });

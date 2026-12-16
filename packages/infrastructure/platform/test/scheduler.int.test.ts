@@ -184,7 +184,7 @@ describe('ADR-0006 @isolation a tenant child runs only inside its own tenant', (
       {
         definitions: [def],
         clock: new FixedClock(T0),
-        queue: { add: async () => undefined },
+        queue: { add: async () => undefined, addReplacingFailed: async () => undefined },
         directory: { activeTenantIds: async () => [TENANT_A, TENANT_B] },
         withTenant: (tenantId, fn) => withTenantTransaction(db.appPool, { tenantId }, fn),
       },

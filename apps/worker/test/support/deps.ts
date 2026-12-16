@@ -1,6 +1,6 @@
 import type { TenancyLookup } from '@propsquare/application-identity';
 import { FakeInvitationSender, type InvitationSender } from '@propsquare/infrastructure-identity';
-import { FakeNotificationPort, SystemClock, UuidV7Generator } from '@propsquare/platform';
+import { SystemClock, UuidV7Generator } from '@propsquare/platform';
 import type { WorkerDb } from './db';
 
 /** Pepper for the worker tests (at least 16 characters, as the hasher requires). */
@@ -13,7 +13,12 @@ export const TEST_PEPPER = 'worker-test-pepper-0123456789';
 export function fakeTenancy(): TenancyLookup {
   return {
     staffUserLimit: async () => null,
-    tenantSettings: async () => ({ invitationExpiryDays: 7, mfaRequiredForStaff: false }),
+    tenantSettings: async () => ({
+      invitationExpiryDays: 7,
+      mfaRequiredForStaff: false,
+      invitationIssuesPerUserPerHour: 20,
+      invitationIssuesPerTenantPerHour: 100,
+    }),
     tenantName: async () => 'Demo Estates',
     existingPropertyIds: async (_tenantId, ids) => [...ids],
     properties: async () => [],
@@ -29,8 +34,8 @@ export function workerDeps(db: WorkerDb, kek: Buffer, invitationSender: Invitati
     ids: new UuidV7Generator(),
     clock: new SystemClock(),
     pepper: TEST_PEPPER,
+    nodeEnv: 'test',
     invitationSender,
     tenancy: fakeTenancy(),
-    notifications: new FakeNotificationPort(),
   };
 }

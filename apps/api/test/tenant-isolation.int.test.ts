@@ -1,3 +1,4 @@
+import { seedPlatformTemplates } from '@propsquare/infrastructure-communications';
 import { withRequestTransaction, type RequestDbContext } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
@@ -26,6 +27,11 @@ let tables: TenantTable[] = [];
  * repositories restrict access. Any OTHER table appearing in this list is a release blocker.
  */
 const KNOWN_GLOBAL_LOOKUPS = ['identity.invitation_token', 'identity.session'];
+
+/** The schemas the suite covered through I6 (OQ-344: each stays covered). */
+const I6_SCHEMAS = ['tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings', 'receivables'];
+/** OQ-344 (R5): the schemas the suite enumerates. */
+let ISOLATION_SCHEMAS: string[] = I6_SCHEMAS;
 
 /**
  * NFR-08 (I2): every table of the registry and residency schemas that the API can fill holds rows of BOTH tenants, so the
@@ -305,16 +311,24 @@ beforeAll(async () => {
     await seedBookings(t);
     await seedReceivables(t);
   }
+  // OQ-344 (R5): the schemas come from pg_namespace: every application schema, minus the system schemas, platform and the
+  // migration bookkeeping (no tenant table), so a new context schema is covered without editing this suite.
+  const schemas = await h.db.superPool.query<{ nspname: string }>(
+    `SELECT nspname FROM pg_namespace
+      WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public', 'platform', 'ps_migrations')`,
+  );
+  ISOLATION_SCHEMAS = schemas.rows.map((r) => r.nspname).sort();
   // NFR-08: enumerate EVERY tenant table of tenancy, identity and audit from the catalogue (not a hand-kept list).
   const found = await h.db.superPool.query<{ table_schema: string; table_name: string; column_name: string }>(
     `SELECT c.table_schema, c.table_name, c.column_name
        FROM information_schema.columns c
        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
       WHERE t.table_type = 'BASE TABLE'
-        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings', 'receivables')
+        AND c.table_schema = ANY($1::text[])
         AND c.column_name IN ('tenant_id', 'tenant_scope')
         AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = format('%I.%I', c.table_schema, c.table_name)::regclass)
       ORDER BY 1, 2`,
+    [ISOLATION_SCHEMAS],
   );
   tables = found.rows.map((r) => ({
     schema: r.table_schema,
@@ -328,6 +342,69 @@ beforeAll(async () => {
 afterAll(async () => {
   await h?.close();
 });
+
+/**
+ * I7 slice 1 (COM-05, OQ-344, NFR-08): the platform default templates (tenant NULL, readable by every tenant) and one property
+ * override per tenant, so communications.notification_template holds rows of both tenants before the catalogue-wide checks run.
+ * Runs after the fixture above (top-level hooks run in order).
+ */
+const TEMPLATE_OVERRIDES = new Map<string, string>();
+beforeAll(async () => {
+  await seedPlatformTemplates(h.db.appPool, { ids: h.ids, clock: h.clock });
+  for (const t of [w.alpha, w.beta]) {
+    const items = (
+      await h.get(`/properties/${t.p1}/notification-templates`, t.admin.accessToken, {
+        templateKey: 'booking.confirmed',
+        channel: 'email',
+      })
+    ).body.items as Array<{ id: string; version: number }>;
+    const def = items[0];
+    if (!def) throw new Error(`seed template ${t.name}: no default`);
+    const res = await h.put(`/properties/${t.p1}/notification-templates/${def.id}`, t.admin.accessToken, {
+      version: def.version,
+      body: `Isolation override of ${t.name} for {{recipient.name}}`,
+    });
+    if (res.status !== 200) throw new Error(`seed template ${t.name}: ${res.status} ${JSON.stringify(res.body)}`);
+    TEMPLATE_OVERRIDES.set(t.tenantId, res.body.id as string);
+  }
+}, 120_000);
+
+/**
+ * I7 slice 2 (COM-06, COM-08, BR-COM-06, NFR-08): rows of both tenants in the preference, consent, channel-setting and usage
+ * tables before the catalogue-wide checks run. Preferences, consent and settings through the API; usage counters and alert
+ * markers (written only by metering) as the superuser. Runs after the fixtures above.
+ */
+const SLICE2_TABLES = [
+  'communications.notification_preference',
+  'communications.channel_consent',
+  'communications.property_channel_setting',
+  'communications.usage_counter',
+  'communications.usage_alert',
+];
+beforeAll(async () => {
+  for (const t of [w.alpha, w.beta]) {
+    const prefs = await h.put('/me/notification-preferences', t.admin.accessToken, {
+      version: 0,
+      changes: [{ type: 'announcement', channel: 'email', enabled: false }],
+      whatsappConsent: 'grant',
+    });
+    if (prefs.status !== 200) throw new Error(`seed prefs ${t.name}: ${prefs.status} ${JSON.stringify(prefs.body)}`);
+    const settings = await h.put(`/properties/${t.p1}/communication-settings`, t.admin.accessToken, {
+      version: 0,
+      enabledChannels: ['in_app', 'email', 'whatsapp'],
+    });
+    if (settings.status !== 200) throw new Error(`seed settings ${t.name}: ${settings.status}`);
+    await h.db.superPool.query(
+      `INSERT INTO communications.usage_counter (id, tenant_id, usage_month, channel, count) VALUES ($1, $2, '2026-01', 'email', 3)`,
+      [h.ids.next(), t.tenantId],
+    );
+    await h.db.superPool.query(
+      `INSERT INTO communications.usage_alert (id, tenant_id, usage_month, limit_count, total_at_alert, alerted_at)
+       VALUES ($1, $2, '2026-01', 3, 3, now())`,
+      [h.ids.next(), t.tenantId],
+    );
+  }
+}, 120_000);
 
 const asApp = <T>(
   ctx: RequestDbContext,
@@ -393,6 +470,17 @@ const POPULATED = [
 ];
 
 describe('@isolation NFR-08 the tenant tables are discovered from the catalogue', () => {
+  it('OQ-344: the suite covers every application schema in pg_namespace (all but system schemas and platform)', async () => {
+    const { rows } = await h.db.superPool.query<{ nspname: string }>(
+      `SELECT nspname FROM pg_namespace
+        WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public', 'platform', 'ps_migrations')`,
+    );
+    const inDatabase = rows.map((r) => r.nspname).sort();
+    expect(inDatabase).toEqual(expect.arrayContaining([...I6_SCHEMAS, 'communications']));
+    expect([...ISOLATION_SCHEMAS].sort()).toEqual(inDatabase);
+    expect(ISOLATION_SCHEMAS).toEqual(expect.arrayContaining([...I6_SCHEMAS, 'communications']));
+  });
+
   it('NFR-08: the discovery finds the known tenant tables of tenancy, identity and audit (and any new one is tested automatically)', () => {
     const names = tables.map((t) => t.qualified);
     expect(names).toEqual(
@@ -447,7 +535,8 @@ describe('@isolation NFR-08 the tenant tables are discovered from the catalogue'
     const { rows } = await h.db.superPool.query<{ rel: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
       `SELECT format('%I.%I', n.nspname, c.relname) AS rel, c.relrowsecurity, c.relforcerowsecurity
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings', 'receivables')`,
+        WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY($1::text[])`,
+      [ISOLATION_SCHEMAS],
     );
     const byName = new Map(rows.map((r) => [r.rel, r]));
     const missing: string[] = [];
@@ -766,7 +855,8 @@ describe('@isolation NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRIC
   it('NFR-08: the property_scope policy exists and is RESTRICTIVE on every property-scoped registry and residency table', async () => {
     const { rows } = await h.db.superPool.query<{ rel: string; permissive: string }>(
       `SELECT format('%I.%I', schemaname, tablename) AS rel, permissive FROM pg_policies
-        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency', 'bookings', 'receivables')`,
+        WHERE policyname = 'property_scope' AND schemaname = ANY($1::text[])`,
+      [ISOLATION_SCHEMAS],
     );
     const byTable = new Map(rows.map((r) => [r.rel, r.permissive]));
     for (const t of PROPERTY_SCOPED) expect(byTable.get(t), t).toBe('RESTRICTIVE');
@@ -961,5 +1051,100 @@ describe('@isolation NFR-08 I3 amenity photo endpoints: other tenants and other 
         body: { contentType: 'image/jpeg' },
       }),
     );
+  });
+});
+
+describe('@isolation NFR-08 I7 notification templates: platform defaults are shared, overrides never cross tenants or properties', () => {
+  const table = 'communications.notification_template';
+
+  it('NFR-08: both tenants hold override rows; each sees the platform defaults and only its own overrides', async () => {
+    for (const t of [w.alpha, w.beta]) {
+      const other = t === w.alpha ? w.beta : w.alpha;
+      const own = Number(
+        (await h.db.superPool.query(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id = $1`, [t.tenantId]))
+          .rows[0]?.n,
+      );
+      expect(own, t.name).toBeGreaterThan(0);
+      const seen = await asApp({ tenantId: t.tenantId }, async (q) =>
+        (await q(`SELECT DISTINCT tenant_id FROM ${table}`)).rows.map((r) => r.tenant_id),
+      );
+      expect(seen.sort()).toEqual([t.tenantId, null].sort());
+      expect(seen).not.toContain(other.tenantId);
+    }
+  });
+
+  it('NFR-08: with another property of the tenant in context, the p1 override is invisible (the defaults remain)', async () => {
+    const id = TEMPLATE_OVERRIDES.get(w.alpha.tenantId) as string;
+    const n = await asApp({ tenantId: w.alpha.tenantId, propertyId: w.alpha.p2 }, async (q) =>
+      Number((await q(`SELECT count(*)::int AS n FROM ${table} WHERE id = $1`, [id])).rows[0]?.n),
+    );
+    expect(n).toBe(0);
+  });
+
+  it('NFR-08: a tenant cannot write a platform default (insert refused, update touches nothing)', async () => {
+    await expect(
+      asApp({ tenantId: w.alpha.tenantId }, (q) =>
+        q(
+          `INSERT INTO ${table} (id, template_key, channel, subject, body) VALUES (gen_random_uuid(), 'booking.confirmed', 'email', 's', 'b')`,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
+    const n = await asApp(
+      { tenantId: w.alpha.tenantId },
+      async (q) => (await q(`UPDATE ${table} SET body = 'x' WHERE tenant_id IS NULL`)).rowCount ?? 0,
+    );
+    expect(n).toBe(0);
+  });
+
+  it("NFR-08: beta staff get 404 for alpha's template list and for alpha's override through any path", async () => {
+    const id = TEMPLATE_OVERRIDES.get(w.alpha.tenantId) as string;
+    const list = await h.get(`/properties/${w.alpha.p1}/notification-templates`, w.beta.admin.accessToken);
+    expect([list.status, list.body.error.code]).toEqual([404, 'NOT_FOUND']);
+    for (const path of [`/properties/${w.beta.p1}`, `/properties/${w.alpha.p1}`]) {
+      const put = await h.put(`${path}/notification-templates/${id}`, w.beta.admin.accessToken, {
+        version: 1,
+        body: 'x',
+      });
+      expect(put.status, path).toBe(404);
+      const preview = await h.post(`${path}/notification-templates/${id}/preview`, w.beta.admin.accessToken, {});
+      expect(preview.status, path).toBe(404);
+    }
+  });
+});
+
+describe('@isolation NFR-08 I7 slice 2: preferences, consent, channel settings and usage never cross tenants or properties', () => {
+  it('NFR-08: both tenants hold rows in every slice 2 table and each sees only its own', async () => {
+    for (const q of SLICE2_TABLES) {
+      const t = tables.find((x) => x.qualified === q) as TenantTable;
+      expect(t, q).toBeDefined();
+      for (const [me, other] of [
+        [w.alpha.tenantId, w.beta.tenantId],
+        [w.beta.tenantId, w.alpha.tenantId],
+      ] as const) {
+        expect(await superCount(t, me), `${q} stored`).toBeGreaterThan(0);
+        expect(await count({ tenantId: me }, t), `${q} own`).toBeGreaterThan(0);
+        expect(await count({ tenantId: me }, t, `${t.column} = $1`, [other]), `${q} other`).toBe(0);
+      }
+    }
+  });
+
+  it('NFR-08: with p2 in context, the p1 channel setting is invisible', async () => {
+    const n = await asApp({ tenantId: w.alpha.tenantId, propertyId: w.alpha.p2 }, async (q) =>
+      Number(
+        (
+          await q(`SELECT count(*)::int AS n FROM communications.property_channel_setting WHERE property_id = $1`, [
+            w.alpha.p1,
+          ])
+        ).rows[0]?.n,
+      ),
+    );
+    expect(n).toBe(0);
+  });
+
+  it("NFR-08: beta's admin gets 404 for alpha's communication settings; usage and preferences answer the caller's own tenant", async () => {
+    const res = await h.get(`/properties/${w.alpha.p1}/communication-settings`, w.beta.admin.accessToken);
+    expect(res.status).toBe(404);
+    const usage = await h.get('/tenant/notification-usage', w.beta.admin.accessToken, { usageMonth: '2026-01' });
+    expect(usage.body).toMatchObject({ total: 3, byChannel: [{ channel: 'email', count: 3 }] });
   });
 });

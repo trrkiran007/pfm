@@ -9,8 +9,23 @@ export interface RateLimiter {
   ): Promise<{ allowed: boolean; remaining: number; resetSeconds: number }>;
 }
 
-export class RedisRateLimiter implements RateLimiter {
+/** I7 slice 4 fix (R28 M4): a limiter that can look at a key's count in the current window without adding to it. */
+export interface PeekableRateLimiter extends RateLimiter {
+  peek(key: string, limit: number, windowSeconds: number): Promise<{ allowed: boolean }>;
+}
+
+export class RedisRateLimiter implements PeekableRateLimiter {
   constructor(private readonly redis: Redis) {}
+
+  async peek(key: string, limit: number, windowSeconds: number) {
+    try {
+      const n = Number((await this.redis.get(`rl:${key}:${Math.floor(Date.now() / 1000 / windowSeconds)}`)) ?? 0);
+      return { allowed: n < limit };
+    } catch {
+      return { allowed: true };
+    }
+  }
+
   async hit(key: string, limit: number, windowSeconds: number) {
     const k = `rl:${key}:${Math.floor(Date.now() / 1000 / windowSeconds)}`;
     try {
@@ -32,8 +47,12 @@ export const IN_MEMORY_RATE_LIMIT_MAX_KEYS = 10_000;
  * (OQ-143): memory is bounded by evicting the least recently hit buckets, never by clearing them all, so a flood of distinct keys
  * (forged webhook sources) cannot reset the count of the key under attack.
  */
-export class InMemoryRateLimiter implements RateLimiter {
+export class InMemoryRateLimiter implements PeekableRateLimiter {
   private readonly buckets = new Map<string, number>();
+
+  async peek(key: string, limit: number, windowSeconds: number) {
+    return { allowed: (this.buckets.get(`${key}:${Math.floor(Date.now() / 1000 / windowSeconds)}`) ?? 0) < limit };
+  }
 
   /** The buckets held now (bounded by IN_MEMORY_RATE_LIMIT_MAX_KEYS). */
   get size(): number {

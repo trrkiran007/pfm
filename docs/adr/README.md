@@ -10,7 +10,7 @@ template are in ADR-0000. Unresolved items live in `../OPEN_QUESTIONS.md`.
 | [0002](0002-bounded-contexts-and-schema-per-context.md) | Bounded contexts and one PostgreSQL schema per context | Accepted | 2026-11-21 |
 | [0003](0003-typescript-monorepo-stack.md) | TypeScript monorepo stack | Accepted | 2026-11-21 |
 | [0004](0004-postgresql-rls-and-drizzle.md) | PostgreSQL 16 with row-level security, Drizzle and hand-written migrations | Accepted | 2026-11-21 |
-| [0005](0005-inter-context-communication.md) | Inter-context and client communication | Accepted | 2026-11-21 |
+| [0005](0005-inter-context-communication.md) | Inter-context and client communication | Accepted (addendum A) | 2026-11-21 |
 | [0006](0006-transactional-outbox-and-bullmq.md) | Transactional outbox, BullMQ and the paid-booking saga | Accepted | 2026-11-21 |
 | [0007](0007-data-consistency-and-financial-integrity.md) | Data consistency and financial integrity | Accepted | 2026-11-21 |
 | [0008](0008-sequential-numbers-vs-public-identifiers.md) | Sequential document numbers are never identifiers | Accepted (addenda A, B and C) | 2026-11-21 |
@@ -20,8 +20,10 @@ template are in ADR-0000. Unresolved items live in `../OPEN_QUESTIONS.md`.
 | [0012](0012-platform-scope-and-access-policy.md) | Platform scope in RLS and the access policy | Accepted (addenda A and B) | 2026-11-22 |
 | [0013](0013-authentication-sessions-and-tokens.md) | Authentication, sessions and tokens | Accepted | 2026-11-22 |
 | [0014](0014-audit-log-with-crypto-shredding.md) | Audit log with crypto-shredding of personal data | Accepted | 2026-11-22 |
+| [0015](0015-receivables-ledger-credit-and-posting-gate.md) | Receivables ledger, advance credit and posting gate | Accepted (addenda A to E) | 2026-11-22 |
 | [0016](0016-payment-webhook-ingestion-and-tenant-resolution.md) | Payment webhook ingestion and tenant resolution | Accepted (OQ-141 to OQ-148) | 2026-11-27 |
 | [0017](0017-receipt-documents-template-and-verification.md) | Receipt documents, the document template and public verification | Accepted | 2026-11-28 |
+| [0018](0018-communications-pipeline.md) | The communications pipeline, providers and messaging webhooks | Accepted (corrected in the slice 0 fix pass, OQ-341 to OQ-343) | 2026-12-10 |
 
 ## Reading order for a new session
 

@@ -375,6 +375,18 @@ export class PgPaymentRepository implements PaymentRepository {
     return rows[0] ? toPayment(rows[0]) : null;
   }
 
+  /** R25 m1: the payments of the given ids in one statement, no row lock. */
+  async getMany(ids: readonly string[]): Promise<PaymentRow[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const { rows } = await this.client.query<PaymentDbRow>(
+      `SELECT ${PAYMENT_COLUMNS} FROM receivables.payment p
+        WHERE p.id = ANY($1::uuid[]) AND p.tenant_id = $2 AND p.property_id = $3 AND p.deleted_at IS NULL`,
+      [unique, this.tenantId, this.propertyId],
+    );
+    return rows.map(toPayment);
+  }
+
   async update(row: PaymentRow, expectedVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.payment SET state = $4, posted_at = $5, version = $6, updated_at = now(), updated_by = $7,
@@ -899,6 +911,18 @@ export class PgReceiptRepository implements ReceiptRepository {
       [id, this.tenantId, this.propertyId],
     );
     return rows[0] ? toReceipt(rows[0]) : null;
+  }
+
+  /** R25 m1: the receipts of the given ids in one statement. */
+  async getMany(ids: readonly string[]): Promise<ReceiptRow[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const { rows } = await this.client.query<ReceiptDbRow>(
+      `SELECT ${RECEIPT_COLUMNS} FROM receivables.receipt r
+        WHERE r.id = ANY($1::uuid[]) AND r.tenant_id = $2 AND r.property_id = $3 AND r.deleted_at IS NULL`,
+      [unique, this.tenantId, this.propertyId],
+    );
+    return rows.map(toReceipt);
   }
 
   async ofPayments(paymentIds: readonly string[]): Promise<Map<string, ReceiptRow>> {

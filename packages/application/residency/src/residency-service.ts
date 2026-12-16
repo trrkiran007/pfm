@@ -37,6 +37,7 @@ import {
   duplicateContact,
   linkInvitedMemberTx,
   memberCreatedEffects,
+  memberNotificationPrefsChangedEffects,
   hasContact,
   memberInvitationRequestedEffects,
   memberUpdatedAudit,
@@ -181,6 +182,7 @@ export class ResidencyService {
         if (dup) return err(dup);
         if (!(await tx.members.update(after, expectedVersion))) return err(versionConflict());
         await this.memberUpdatedAudit(tx, before, after, actor, meta, 'residency.member.updated');
+        await memberNotificationPrefsChangedEffects(tx, before, after);
         return ok(after);
       }),
     );
@@ -601,6 +603,7 @@ export class ResidencyService {
         if (dup) return err(dup);
         if (!(await tx.members.update(after, expectedVersion))) return err(versionConflict());
         await this.memberUpdatedAudit(tx, before, after, actor, meta, 'residency.member.profile-updated');
+        await memberNotificationPrefsChangedEffects(tx, before, after);
         return ok(after);
       }),
     );

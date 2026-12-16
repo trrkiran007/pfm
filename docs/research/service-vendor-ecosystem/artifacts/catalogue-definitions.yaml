@@ -1,0 +1,3914 @@
+# Catalogue definitions — service-vendor ecosystem
+#
+# DRAFT, DESCRIPTIVE, NON-BINDING. Research artifact, 2026-12-13, branch i7-communications.
+# Nothing here is in BRD v0.0.2. "Marketplace for third-party home services" is out of scope; the vendor
+# directory, helpdesk and visitor management are R2; vendor contracts are R3. These rows are inputs for the BRD
+# revision the owner would approve at Go (01-consolidated-report.md §12.1, W0). Nothing here may be seeded,
+# migrated, flagged or cited as a requirement before then (CLAUDE.md non-negotiable 1; "nothing in I8").
+#
+# Why this file exists: CLAUDE.md non-negotiable 12 ("configuration is data"). Vendor categories, document types,
+# permit rules, pass kinds, access rules, charge heads and tariffs must be stored rows with BRD defaults, editable
+# per tenant or property, never constants or code branches per organisation type or per vendor category. Code
+# branches on FLAGS carried by a row (sensitive, child_facing, identity_document, dues_check ...), never on a code.
+#
+# Storage shape (proposal, see 01-consolidated-report.md §11 and R2-F16):
+#   - Platform rows have tenant_id = NULL (platform-curated catalogue); a tenant may add override rows with its own
+#     tenant_id. Effective row = tenant override if present, else platform row. Copied to a property on enable,
+#     not linked (ORG-03 pattern, earlier ADR draft VX-01/VX-02).
+#   - Owning contexts: vendors (families, categories, document types, verification kinds, related-party kinds),
+#     estate-ops (permit kinds), visitors (pass kinds, access rules), receivables (charge heads, tariffs),
+#     tenancy (module codes and dependencies).
+#
+# Conventions:
+#   - Money: integer paise. Rates in basis points (1800 = 18%). Tariff rates in integer MILLI-PAISE per stated
+#     unit (1 paisa = 1,000 milli-paise) because cost-derived rates (DG, common-area shares) can fall below one
+#     paisa; one half-up rounding to paise per invoice line (BR-MNY-02). The sub-paise rule needs an owner ruling
+#     (OQC-V19, Track C UTL-OQ-03). No floating point anywhere.
+#   - Tax: every charge head carries ca_confirmation_required: true; treatments are placeholders until the CA
+#     opinion bundled with LG-05 (OQC-V38..V43). tax_treatment vocabulary follows the earlier study (VX-11):
+#     taxable | exempt | exempt_conditional | nil_rated | non_gst | outside_scope | pure_agent_outside_value.
+#   - Engagement levels (report §5): L0 none, L1 directory, L2 approved/verified register, L3 access, L4 property
+#     workflow, L5 property income from vendors, L6 property-supplied services. L7 (split settlement) is
+#     counsel-gated and is NEVER a default or a max in this file. L8 (marketplace) is rejected.
+#   - Facility type codes: RES residential society, VIL villas/gated plots, CLUB club, COM commercial office,
+#     MALL mall/retail, HST hostel, PG paying guest/co-living, HOSP hospital campus estate, SCH school,
+#     UNI university campus. (Earlier-study verticals are estate and money only; no clinical or academic data.)
+#   - Data: synthetic and generic only. No real company, licence number, GSTIN, PAN, name or phone number.
+#   - No YAML anchors or aliases are used; every block is self-contained.
+#
+# Posture invariants this file must never contradict (report §3): P1 no order-taking, pricing, scheduling or
+# worker allocation for third-party supplies; P2 no handling or instructing of third-party consideration and no
+# vendor as a collecting entity; P3 no PropSquare revenue varying with resident-vendor transactions or attention;
+# P4 no self-preferencing, related parties disclosed. Essential-access rule: no gate or pass rule depends on
+# account standing.
+
+schema_version: 1
+status: DRAFT_NON_BINDING
+generated_on: '2026-12-13'
+source_documents:
+  - ../01-consolidated-report.md
+  - ../03-cross-functional-review.md
+  - ../reviews/R1-business-product-compliance.md
+  - ../reviews/R2-architecture.md
+  - ../reviews/R3-security-delivery-qa.md
+  - ../tracks/A-platform-baseline.md
+  - ../tracks/B-daily-living-doorstep.md
+  - ../tracks/C-utilities-connectivity-energy.md
+  - ../tracks/D-home-repair-on-demand.md
+  - ../tracks/E-food-education-lifestyle.md
+  - ../tracks/F-facility-b2b-and-vertical-vendors.md
+  - ../tracks/G-regulation-money-trust.md
+  - ../../vertical-expansion/artifacts/template-definitions.yaml
+
+# =================================================================================================================
+# 1. Module codes and dependencies (tenancy). Extends packages/domain/tenancy/src/modules.ts (ModuleCodes,
+#    ModuleDependencies) at Go only. All new modules are OFF by default per property. Disabling a module with live
+#    permits, deposits or passes returns 409 (R2-F20). A flag may turn a FEATURE off, never a CONTROL.
+# =================================================================================================================
+modules:
+  existing_mvp_codes: [structure, parking, members, amenities, booking, billing, communications, reports]
+  proposed:
+    - code: permits
+      owning_context: estate-ops
+      default_enabled: false
+      requires: [billing, communications]
+      soft_uses: [booking] # lift/loading-bay slot when the permit kind asks for one; permit works without
+      first_slice: permit_v0 # 2-3 TI, built code only (report §12.2)
+      notes: Dues check uses Receivables' published AccountStanding query; fee leaves by outbox to an ad-hoc invoice.
+    - code: vendors
+      owning_context: vendors
+      default_enabled: false
+      requires: []
+      notes: L1 directory and L2 register. The emergency and civic directory is NOT behind this flag (free in every tier, V20).
+    - code: gate
+      owning_context: visitors
+      default_enabled: false
+      requires: [structure, members]
+      soft_uses: [vendors, permits]
+      sale_precondition: 99.9% availability measured for one quarter, paper-fallback runbook, k6 2,000 entries/hour (R3-F22)
+    - code: mailroom
+      owning_context: visitors
+      default_enabled: false
+      requires: [structure, members]
+    - code: vendor_income
+      owning_context: receivables
+      default_enabled: false
+      requires: [billing, vendors]
+      notes: Needs the payer model (billable_account.vendor_id, R2-F07) and the earlier W1-W3a Receivables foundation.
+    - code: metering
+      owning_context: receivables
+      default_enabled: false
+      requires: [billing, structure]
+      notes: BIL-18 is already R2 in the BRD; depends on the VX-07 schedule dimension (R2-F09).
+    - code: procurement
+      owning_context: vendors # module of vendors (report §11); never pays (V6)
+      default_enabled: false
+      requires: [vendors]
+  sub_feature_flags:
+    # All default false. Each is its own slice and never blocks the module's minimal slice (Q-12 pattern).
+    - { code: gate.offline_queue, default: false, gated_by: OQC-V08 }
+    - { code: gate.worker_photo, default: false, gated_by: OQC-V26 }
+    - { code: gate.aggregator_requests, default: false, gated_by: OQC-V07 }
+    - { code: vendors.ratings, default: false, gated_by: OQC-V10 }
+    - { code: vendors.individual_documents, default: false, gated_by: OQC-V26 }
+    - { code: vendors.cross_tenant_copy, default: false, gated_by: OQC-V15 }
+    - { code: metering.adapters, default: false, gated_by: OQC-V18 }
+    - { code: bil.vendor_party, default: false, gated_by: OQC-V56 }
+  never_behind_a_flag:
+    - RLS and tenant isolation
+    - retention sweeping
+    - log redaction of pass tokens, handover codes and worker PII
+    - rate limits on pass validation and handover codes
+    - antivirus scan of uploaded documents
+    - architecture guard rules G1-G8
+    - segregation of duties (maker-checker)
+    - essential-access rule
+    - sensitive-category display rule
+
+# =================================================================================================================
+# 2. Vendor families (vendors). Grouping only; behaviour comes from category flags. Revision-2 families from R1 §3
+#    are marked rev2: true.
+# =================================================================================================================
+vendor_families:
+  - { code: daily_doorstep, name: Daily doorstep, rev2: false }
+  - { code: deliveries, name: Quick-commerce and e-commerce deliveries, rev2: false }
+  - { code: couriers_parcels, name: Couriers and parcels, rev2: false }
+  - { code: domestic_help, name: Domestic help, rev2: false }
+  - { code: laundry_garment, name: Laundry and garment care, rev2: false }
+  - { code: vehicle, name: Vehicle services, rev2: false }
+  - { code: gas_fuel, name: Gas and fuel, rev2: false }
+  - { code: waste_recycling, name: Waste and recycling, rev2: false }
+  - { code: pets, name: Pets, rev2: false }
+  - { code: connectivity, name: Connectivity, rev2: false }
+  - { code: electricity, name: Electricity and energy, rev2: false }
+  - { code: water, name: Water, rev2: false }
+  - { code: smart_home, name: Smart home and IoT, rev2: false }
+  - { code: home_repair, name: Home repair and trades, rev2: false }
+  - { code: appliances, name: Appliances, rev2: false }
+  - { code: cleaning_pest, name: Cleaning and pest control, rev2: false }
+  - { code: renovation_interiors, name: Renovation and interiors, rev2: false }
+  - { code: moving, name: Moving, rev2: false }
+  - { code: handover_quality, name: Handover and quality, rev2: false }
+  - { code: internal_food, name: Internal food, rev2: false }
+  - { code: external_food, name: External food, rev2: false }
+  - { code: education_childcare, name: Education and childcare, rev2: false }
+  - { code: fitness_sports, name: Fitness and sports, rev2: false }
+  - { code: beauty_wellness, name: Beauty and wellness, rev2: false }
+  - { code: health_at_home, name: Health-at-home (boundary), rev2: false }
+  - { code: events, name: Events, rev2: false }
+  - { code: mobility, name: Mobility, rev2: false }
+  - { code: security_access, name: Security and access, rev2: false }
+  - { code: housekeeping_ifm, name: Housekeeping and IFM, rev2: false }
+  - { code: technical_amc, name: Technical AMCs, rev2: false }
+  - { code: professional_services, name: Professional services, rev2: false }
+  - { code: supplies, name: Supplies, rev2: false }
+  - { code: vertical_mall_commercial, name: Vertical - mall and commercial, rev2: false }
+  - { code: vertical_hospital_estate, name: Vertical - hospital estate (facility side only), rev2: false }
+  - { code: vertical_school_hostel, name: Vertical - schools and hostels, rev2: false }
+  - { code: verification_safety, name: Verification and safety providers, rev2: false }
+  - { code: own_staff, name: Property's own staff (not vendors), rev2: true }
+  - { code: premises_income, name: Premises commercial income, rev2: true }
+  - { code: emergency_civic, name: Emergency and civic, rev2: true }
+  - { code: owner_delegates, name: Owner delegates, rev2: true }
+  - { code: capex_projects, name: Capex projects, rev2: true }
+  - { code: safety_professional, name: More professional and safety services, rev2: true }
+  - { code: life_events_camps, name: Life events and camps, rev2: true }
+
+# =================================================================================================================
+# 3. Verification kinds (vendors / visitors). STATUS ONLY: kind, status, date, issuer code. Never the underlying
+#    identity document or number (no Aadhaar number, no Aadhaar copies, no biometrics; report §3, R3-F03/F05).
+# =================================================================================================================
+verification_kinds:
+  - code: none
+    description: No verification recorded; L1 listing only.
+  - code: org_documents_valid
+    description: Every required organisation document is on file, unexpired and reviewed by a property approver.
+  - code: licence_lookup
+    description: Approver checked a public register link and recorded date, register code and result (manual; OQC-V36).
+  - code: police_verification_status
+    description: Status (submitted, verified, not_verified, expired), date and issuing-station code. No certificate stored by default.
+  - code: background_check_status
+    description: Status, date and provider code from a background-verification provider the payer paid directly (F4 partner; M10 referral fee disclosed).
+  - code: household_attested
+    description: The linking household attests it knows the worker; used for domestic help when no status exists. Never shown as "verified".
+
+verification_status_values: [not_started, submitted, verified, not_verified, expired, withdrawn]
+
+# Wording rule (OQC-V25): a badge may say "documents on file" or "police verification status recorded on <date>";
+# it never says "verified safe", "trusted" or "recommended".
+
+# =================================================================================================================
+# 4. Related-party kinds (vendors, P4 / V15). A vendor flagged with any of these is disclosed to the association
+#    and gets no approval badge unless the association's approver role approves it.
+# =================================================================================================================
+related_party_kinds:
+  - { code: tenant_itself, description: 'The PropSquare tenant (management company, developer) supplies the service' }
+  - { code: tenant_affiliate, description: An affiliate of the tenant }
+  - { code: developer, description: The developer of the property (including during the defect-liability period) }
+  - { code: committee_member_interest, description: A committee member or relative declares an interest }
+  - { code: platform_owner_affiliate, description: The platform owner or its affiliates; never self-preferenced (P4) }
+
+# =================================================================================================================
+# 5. Retention classes (vendors, visitors, estate-ops, receivables). Suggested periods from R3 §4; owner and counsel
+#    confirm (Q-08, Q-09, LG-04, OQC-V45). Periods in days; trigger names the event the clock starts from.
+#    Financial records are never deleted (NN 6); only personal names are shredded on erasure.
+# =================================================================================================================
+retention_classes:
+  - {
+      code: RET_VENDOR_MASTER,
+      data_class: C2,
+      trigger: relationship_end,
+      suggested_days: 1095,
+      end_of_life: delete_row_keep_financial_snapshot,
+    }
+  - {
+      code: RET_VENDOR_DOC,
+      data_class: C2,
+      trigger: superseded_or_expired,
+      suggested_days: 1095,
+      end_of_life: delete_object_keep_register_row,
+    }
+  - { code: RET_VENDOR_CONTACT, data_class: C3, trigger: relationship_end, suggested_days: 365, end_of_life: shred }
+  - {
+      code: RET_PASS_HOLDER,
+      data_class: C3,
+      trigger: last_link_ended,
+      suggested_days: 90,
+      end_of_life: shred_key_keep_ids,
+    }
+  - {
+      code: RET_WORKER_PHOTO,
+      data_class: C4,
+      trigger: pass_record_end,
+      suggested_days: 0,
+      end_of_life: delete_object,
+      note: device cache at most one shift,
+    }
+  - {
+      code: RET_WORKER_ID_DOC,
+      data_class: C4,
+      trigger: verification_recorded,
+      suggested_days: 30,
+      end_of_life: delete_object_keep_status,
+    }
+  - { code: RET_HOUSEHOLD_LINK, data_class: C3, trigger: link_end, suggested_days: 90, end_of_life: delete }
+  - {
+      code: RET_GATE_EVENT,
+      data_class: C3,
+      trigger: event_time,
+      suggested_days: 90,
+      configurable_max_days: 365,
+      end_of_life: partition_drop,
+    }
+  - { code: RET_DELIVERY_LOG, data_class: C3, trigger: event_time, suggested_days: 30, end_of_life: hard_delete }
+  - { code: RET_MAILROOM, data_class: C3, trigger: collected_or_returned, suggested_days: 90, end_of_life: hard_delete }
+  - { code: RET_TOKEN_HASH, data_class: C4_secret, trigger: expiry_or_use, suggested_days: 1, end_of_life: delete_hash }
+  - {
+      code: RET_PERMIT,
+      data_class: C3,
+      trigger: permit_closed,
+      suggested_days: 1095,
+      end_of_life: delete_non_financial_parts,
+    }
+  - {
+      code: RET_INSPECTION_PHOTO,
+      data_class: C3,
+      trigger: permit_closed,
+      suggested_days: 1095,
+      end_of_life: delete_object,
+    }
+  - {
+      code: RET_DEFECT_LOG,
+      data_class: C3,
+      trigger: defect_liability_end,
+      suggested_days: 365,
+      end_of_life: delete_object,
+    }
+  - { code: RET_RATING, data_class: C3, trigger: created, suggested_days: 730, end_of_life: delete }
+  - {
+      code: RET_INCIDENT,
+      data_class: C4,
+      trigger: closed,
+      suggested_days: 1095,
+      end_of_life: shred_narrative_keep_codes,
+    }
+  - {
+      code: RET_CHILD_ACTIVITY,
+      data_class: C4,
+      trigger: enrolment_end,
+      suggested_days: 365,
+      end_of_life: anonymise_member_link,
+    }
+  - { code: RET_SENSITIVE_PASS, data_class: C4, trigger: pass_expiry, suggested_days: 30, end_of_life: hard_delete }
+  - {
+      code: RET_METER_PERIOD,
+      data_class: C3,
+      trigger: fy_end,
+      suggested_days: 2922,
+      end_of_life: never_deleted_financial,
+    }
+  - { code: RET_METER_INTERVAL, data_class: C3, trigger: read_time, suggested_days: 395, end_of_life: aggregate }
+  - {
+      code: RET_AGREEMENT_FINANCIAL,
+      data_class: C2,
+      trigger: fy_end,
+      suggested_days: 2922,
+      end_of_life: never_deleted_financial,
+    }
+  - {
+      code: RET_PROCUREMENT_BILL,
+      data_class: C2,
+      trigger: fy_end,
+      suggested_days: 2922,
+      end_of_life: delete_or_lifecycle,
+    }
+  - { code: RET_QUOTE_NOT_CHOSEN, data_class: C2, trigger: award_date, suggested_days: 1095, end_of_life: delete }
+  - {
+      code: RET_PRINCIPAL_EMPLOYER,
+      data_class: C2,
+      trigger: fy_end,
+      suggested_days: 2922,
+      end_of_life: delete_object,
+      note: refuse per-worker UAN lists,
+    }
+  - { code: RET_EXPORT_FILE, data_class: C2, trigger: created, suggested_days: 7, end_of_life: object_lifecycle }
+
+# =================================================================================================================
+# 6. Document types (vendors). identity_document: true rows are REFUSED by default; a property can enable only
+#    via the sub-feature vendors.individual_documents after counsel (OQC-V26), and Aadhaar is never storable.
+#    issuing_authority_type is generic (no real authority names or numbers). typical_validity_months is
+#    illustrative; null = no fixed validity. Uploads pass the document pipeline: AV scan before release, type
+#    allowlist, EXIF strip (R3-F05).
+# =================================================================================================================
+document_types:
+  # --- Business registrations and tax ---
+  - {
+      code: DOC_GST_REG,
+      name: GST registration certificate,
+      issuing_authority_type: tax_authority,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_BUSINESS_PAN,
+      name: Business PAN (company or firm),
+      issuing_authority_type: tax_authority,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+      note: store masked value only,
+    }
+  - {
+      code: DOC_TRADE_LICENCE,
+      name: Municipal trade licence,
+      issuing_authority_type: municipal_body,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_SHOPS_ESTABLISHMENT,
+      name: Shops and establishments registration,
+      issuing_authority_type: state_labour_department,
+      validity_required: true,
+      typical_validity_months: 60,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_MSME_REG,
+      name: MSME registration,
+      issuing_authority_type: central_ministry_portal,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  # --- Labour and contract staff (principal-employer evidence; aggregate only) ---
+  - {
+      code: DOC_CONTRACT_LABOUR_LICENCE,
+      name: Contract labour licence (contractor),
+      issuing_authority_type: state_labour_department,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_EPF_REG,
+      name: EPF establishment code certificate,
+      issuing_authority_type: social_security_body,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_ESI_REG,
+      name: ESI employer code certificate,
+      issuing_authority_type: social_security_body,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_MONTHLY_CHALLAN_SUMMARY,
+      name: Monthly EPF/ESI challan summary (aggregate),
+      issuing_authority_type: social_security_body,
+      validity_required: true,
+      typical_validity_months: 1,
+      retention_class: RET_PRINCIPAL_EMPLOYER,
+      identity_document: false,
+    }
+  - {
+      code: DOC_PLACEMENT_AGENCY_LICENCE,
+      name: Domestic-worker placement agency licence (some states),
+      issuing_authority_type: state_labour_department,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  # --- Sector licences ---
+  - {
+      code: DOC_PSARA_LICENCE,
+      name: Private security agency licence,
+      issuing_authority_type: state_home_department,
+      validity_required: true,
+      typical_validity_months: 60,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+      lookup_supported: true,
+    }
+  - {
+      code: DOC_FSSAI_REGISTRATION,
+      name: Food business registration (basic),
+      issuing_authority_type: food_safety_authority,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_FSSAI_LICENCE,
+      name: Food business licence (state or central),
+      issuing_authority_type: food_safety_authority,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_PEST_CONTROL_LICENCE,
+      name: Pest-control operator licence (insecticides),
+      issuing_authority_type: state_agriculture_department,
+      validity_required: true,
+      typical_validity_months: 36,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_ELECTRICAL_CONTRACTOR_LICENCE,
+      name: Electrical contractor licence,
+      issuing_authority_type: state_electrical_inspectorate,
+      validity_required: true,
+      typical_validity_months: 36,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_LIFT_AGENCY_LICENCE,
+      name: Lift erection and maintenance licence,
+      issuing_authority_type: state_lift_inspectorate,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_LIFT_OPERATING_LICENCE,
+      name: Lift operating licence or inspection certificate (per lift),
+      issuing_authority_type: state_lift_inspectorate,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_FIRE_AGENCY_LICENCE,
+      name: Fire-safety contractor licence or empanelment,
+      issuing_authority_type: fire_service,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_PCB_AUTHORISATION,
+      name: Pollution control board authorisation (waste or BMW handling),
+      issuing_authority_type: pollution_control_board,
+      validity_required: true,
+      typical_validity_months: 60,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_CBWTF_AGREEMENT,
+      name: Common biomedical waste treatment facility agreement,
+      issuing_authority_type: contract_counterparty,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_AGREEMENT_FINANCIAL,
+      identity_document: false,
+    }
+  - {
+      code: DOC_SWM_AGREEMENT,
+      name: Solid waste collection or processing agreement,
+      issuing_authority_type: contract_counterparty,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_TELECOM_AUTHORISATION,
+      name: Telecom or ISP authorisation (licence or registration),
+      issuing_authority_type: telecom_department,
+      validity_required: true,
+      typical_validity_months: 120,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_IP1_REGISTRATION,
+      name: Infrastructure provider registration,
+      issuing_authority_type: telecom_department,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_CGD_AUTHORISATION,
+      name: City gas distribution authorisation (entity),
+      issuing_authority_type: petroleum_regulator,
+      validity_required: true,
+      typical_validity_months: 300,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_LPG_DISTRIBUTORSHIP,
+      name: LPG distributorship letter,
+      issuing_authority_type: oil_marketing_company,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_EV_CHARGER_CERT,
+      name: EV charger type-test or conformity certificate,
+      issuing_authority_type: standards_body,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_METER_CALIBRATION,
+      name: Sub-meter accuracy class and calibration certificate (per meter),
+      issuing_authority_type: accredited_lab,
+      validity_required: true,
+      typical_validity_months: 60,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+      note: status pending counsel OQC-V35,
+    }
+  - {
+      code: DOC_VEHICLE_FITNESS,
+      name: Vehicle fitness and permit (transport contractor vehicle),
+      issuing_authority_type: transport_department,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_LIFEGUARD_CERT,
+      name: 'Lifeguard certification (per person, status only)',
+      issuing_authority_type: training_body,
+      validity_required: true,
+      typical_validity_months: 24,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+      store: status_and_expiry_only,
+    }
+  - {
+      code: DOC_STRUCTURAL_ENGINEER_CERT,
+      name: Structural engineer certificate for alteration,
+      issuing_authority_type: licensed_professional,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_PERMIT,
+      identity_document: false,
+    }
+  # --- Insurance ---
+  - {
+      code: DOC_PUBLIC_LIABILITY_INS,
+      name: Public liability insurance,
+      issuing_authority_type: insurer,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_WORKMEN_COMP_INS,
+      name: Employees' compensation insurance,
+      issuing_authority_type: insurer,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_TRANSIT_INS,
+      name: Goods-in-transit insurance (movers),
+      issuing_authority_type: insurer,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_EVENT_INS,
+      name: Event or shoot liability insurance,
+      issuing_authority_type: insurer,
+      validity_required: true,
+      typical_validity_months: 1,
+      retention_class: RET_PERMIT,
+      identity_document: false,
+    }
+  # --- Civic permissions attached to permits ---
+  - {
+      code: DOC_MUNICIPAL_AD_PERMISSION,
+      name: Municipal advertisement or hoarding permission,
+      issuing_authority_type: municipal_body,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_VENDOR_DOC,
+      identity_document: false,
+    }
+  - {
+      code: DOC_SHOOT_PERMISSION,
+      name: Local film or shoot permission,
+      issuing_authority_type: municipal_body,
+      validity_required: true,
+      typical_validity_months: 1,
+      retention_class: RET_PERMIT,
+      identity_document: false,
+    }
+  - {
+      code: DOC_TREE_FELLING_PERMISSION,
+      name: Tree pruning or felling permission,
+      issuing_authority_type: municipal_body,
+      validity_required: true,
+      typical_validity_months: 3,
+      retention_class: RET_PERMIT,
+      identity_document: false,
+    }
+  - {
+      code: DOC_DRONE_PERMISSION,
+      name: Drone flight permission (watch only),
+      issuing_authority_type: aviation_regulator,
+      validity_required: true,
+      typical_validity_months: 1,
+      retention_class: RET_PERMIT,
+      identity_document: false,
+      enabled: false,
+    }
+  - {
+      code: DOC_HOT_WORK_PERMIT_INTERNAL,
+      name: Hot-work method statement (contractor),
+      issuing_authority_type: contractor_self,
+      validity_required: true,
+      typical_validity_months: 1,
+      retention_class: RET_PERMIT,
+      identity_document: false,
+    }
+  - {
+      code: DOC_CONTRACTOR_UNDERTAKING,
+      name: Contractor undertaking and indemnity (property template),
+      issuing_authority_type: contractor_self,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_PERMIT,
+      identity_document: false,
+    }
+  - {
+      code: DOC_OWNER_AUTHORISATION,
+      name: Owner authorisation for a delegate or tenant move-in,
+      issuing_authority_type: owner_self,
+      validity_required: true,
+      typical_validity_months: 12,
+      retention_class: RET_PERMIT,
+      identity_document: false,
+    }
+  # --- Individual identity documents: REFUSED by default (R3-F05). Listed so the refusal is data, not code. ---
+  - {
+      code: DOC_AADHAAR,
+      name: Aadhaar (any form),
+      issuing_authority_type: identity_authority,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_WORKER_ID_DOC,
+      identity_document: true,
+      refused_by_default: true,
+      never_storable: true,
+      note: no Aadhaar number or copy ever stored,
+    }
+  - {
+      code: DOC_POLICE_VERIFICATION_CERT,
+      name: Police verification certificate (individual),
+      issuing_authority_type: police,
+      validity_required: true,
+      typical_validity_months: 24,
+      retention_class: RET_WORKER_ID_DOC,
+      identity_document: true,
+      refused_by_default: true,
+      never_storable: false,
+      preferred_alternative: police_verification_status,
+    }
+  - {
+      code: DOC_DRIVING_LICENCE,
+      name: Driving licence (individual),
+      issuing_authority_type: transport_department,
+      validity_required: true,
+      typical_validity_months: 240,
+      retention_class: RET_WORKER_ID_DOC,
+      identity_document: true,
+      refused_by_default: true,
+      never_storable: false,
+      preferred_alternative: status_and_expiry_only,
+    }
+  - {
+      code: DOC_INDIVIDUAL_PAN,
+      name: Individual PAN card,
+      issuing_authority_type: tax_authority,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_WORKER_ID_DOC,
+      identity_document: true,
+      refused_by_default: true,
+      never_storable: false,
+    }
+  - {
+      code: DOC_PASSPORT_VOTER_ID,
+      name: Passport or voter ID (individual),
+      issuing_authority_type: identity_authority,
+      validity_required: false,
+      typical_validity_months: null,
+      retention_class: RET_WORKER_ID_DOC,
+      identity_document: true,
+      refused_by_default: true,
+      never_storable: false,
+    }
+
+# =================================================================================================================
+# 7. Vendor categories (vendors). One row per category; NULL-tenant platform rows, tenant overrides allowed.
+#    default_level / max_level use L1-L6 only. sensitive: true means the guard sees "visitor", never the trade,
+#    the pass carries no reason, and no analytics run by category (R3-F13). child_facing: true means guardian-only
+#    enrolment, no child data on passes or devices, blocked on the consent ledger (CAP-03) and counsel (R3-F12).
+#    required_documents are org-level documents; identity documents are never required by default.
+#    vendor_fee_default: whether the association vendor fee head (VIN_ASSOC_VENDOR_FEE) defaults on for the
+#    category; it is false for every individual-worker category (V17).
+# =================================================================================================================
+vendor_categories:
+  # --- Daily doorstep ---
+  - {
+      code: milk_dairy,
+      name: Milk and dairy delivery,
+      family: daily_doorstep,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, HST, PG],
+      required_documents: [DOC_FSSAI_REGISTRATION],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: newspaper,
+      name: Newspapers and magazines,
+      family: daily_doorstep,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, HST, PG],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: flowers_pooja,
+      name: Flowers and pooja supplies,
+      family: daily_doorstep,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: produce_cart,
+      name: 'Fruit, vegetable and grocery carts',
+      family: daily_doorstep,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, HST],
+      required_documents: [DOC_FSSAI_REGISTRATION],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: weekly_market,
+      name: Weekly market or farmers' market stalls,
+      family: daily_doorstep,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, UNI],
+      required_documents: [DOC_FSSAI_REGISTRATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: true,
+    }
+  - {
+      code: water_can_ro,
+      name: Drinking-water cans and RO service,
+      family: daily_doorstep,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST, PG, COM],
+      required_documents: [DOC_FSSAI_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Deliveries and parcels ---
+  - {
+      code: quick_commerce_rider,
+      name: Quick-commerce and food-delivery riders,
+      family: deliveries,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, HST, PG, COM, UNI],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      note: platform is never a vendor record; rider is a delivery pass only,
+    }
+  - {
+      code: courier,
+      name: Couriers and returns,
+      family: couriers_parcels,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, HST, PG, COM, MALL, UNI],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: parcel_locker_operator,
+      name: Parcel locker operator,
+      family: couriers_parcels,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, UNI],
+      required_documents: [DOC_GST_REG, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Domestic help (individual workers: pass-only records in visitors, V7) ---
+  - {
+      code: maid,
+      name: Domestic help (cleaning),
+      family: domestic_help,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: household_attested,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: cook,
+      name: Cook,
+      family: domestic_help,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: household_attested,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: nanny,
+      name: Nanny or child-minder,
+      family: domestic_help,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: true,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: police_verification_status,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: elder_care_attendant,
+      name: Elder-care attendant,
+      family: domestic_help,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: true,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: police_verification_status,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      guard_display_label: visitor,
+    }
+  - {
+      code: driver,
+      name: Private driver,
+      family: domestic_help,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: household_attested,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: gardener_private,
+      name: Gardener (household),
+      family: domestic_help,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: household_attested,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: car_cleaner,
+      name: Daily car or bike cleaner,
+      family: vehicle,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM],
+      required_documents: [],
+      default_verification: household_attested,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      note: 'association vendor fee possible only for a firm, never per individual by default',
+    }
+  - {
+      code: placement_agency,
+      name: Domestic-worker placement agency,
+      family: safety_professional,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L2,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [DOC_PLACEMENT_AGENCY_LICENCE],
+      default_verification: licence_lookup,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: agency is an L2 record; its workers stay pass-only,
+    }
+  # --- Laundry and garment ---
+  - {
+      code: laundry_pickup,
+      name: Laundry and dry-clean pick-up,
+      family: laundry_garment,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST, PG],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: true,
+    }
+  - {
+      code: ironing_istri,
+      name: Ironing (istriwala),
+      family: laundry_garment,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST],
+      required_documents: [],
+      default_verification: household_attested,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: laundry_store_concession,
+      name: In-premises laundry store (concession),
+      family: laundry_garment,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST, UNI, CLUB],
+      required_documents: [DOC_GST_REG, DOC_TRADE_LICENCE, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: property_run_laundry,
+      name: Property-run laundry room,
+      family: laundry_garment,
+      required_or_optional: optional,
+      default_level: L6,
+      max_level: L6,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST, UNI],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      note: property is the supplier; amenity or charge head,
+    }
+  - {
+      code: tailor_cobbler,
+      name: Tailor and cobbler,
+      family: laundry_garment,
+      required_or_optional: optional,
+      default_level: L1,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Vehicle and gas ---
+  - {
+      code: car_wash_bay,
+      name: Car-wash bay operator (concession),
+      family: vehicle,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL],
+      required_documents: [DOC_GST_REG, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: ev_cpo,
+      name: EV charge-point operator,
+      family: vehicle,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L6,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, UNI],
+      required_documents: [DOC_GST_REG, DOC_EV_CHARGER_CERT, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: lpg_distributor,
+      name: LPG cylinder distributor,
+      family: gas_fuel,
+      required_or_optional: required,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST, PG],
+      required_documents: [DOC_LPG_DISTRIBUTORSHIP],
+      default_verification: org_documents_valid,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: png_cgd,
+      name: Piped-gas (CGD) company,
+      family: gas_fuel,
+      required_or_optional: required,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, HST],
+      required_documents: [DOC_CGD_AUTHORISATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: dg_diesel_supplier,
+      name: DG diesel supplier,
+      family: gas_fuel,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L6,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HOSP],
+      required_documents: [DOC_GST_REG, DOC_TRADE_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: procurement register; DG cost feeds the pass-through tariff,
+    }
+  # --- Waste ---
+  - {
+      code: swm_contractor,
+      name: Solid-waste contractor,
+      family: waste_recycling,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HST, UNI],
+      required_documents: [DOC_SWM_AGREEMENT, DOC_PCB_AUTHORISATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: scrap_recycler,
+      name: Scrap dealer (kabadiwala),
+      family: waste_recycling,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: ewaste_recycler,
+      name: E-waste recycler,
+      family: waste_recycling,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, UNI, SCH],
+      required_documents: [DOC_PCB_AUTHORISATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: bmw_transporter,
+      name: Biomedical waste transporter (facility side),
+      family: vertical_hospital_estate,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [HOSP],
+      required_documents: [DOC_CBWTF_AGREEMENT, DOC_PCB_AUTHORISATION, DOC_VEHICLE_FITNESS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Pets ---
+  - {
+      code: pet_services,
+      name: Pet walkers and groomers,
+      family: pets,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: household_attested,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Connectivity (non-exclusive by default, V21) ---
+  - {
+      code: isp_ftth,
+      name: Fibre broadband provider,
+      family: connectivity,
+      required_or_optional: required,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, MALL, HST, PG, UNI],
+      required_documents: [DOC_TELECOM_AUTHORISATION, DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      exclusivity_default: false,
+    }
+  - {
+      code: neutral_host_ibs,
+      name: Neutral-host in-building network (IBS/DAS),
+      family: connectivity,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [COM, MALL, HOSP, UNI, RES],
+      required_documents: [DOC_IP1_REGISTRATION, DOC_GST_REG, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      exclusivity_default: false,
+    }
+  - {
+      code: telecom_tower,
+      name: Rooftop telecom tower operator,
+      family: connectivity,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL],
+      required_documents: [DOC_IP1_REGISTRATION, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      exclusivity_default: false,
+    }
+  - {
+      code: cable_dth,
+      name: 'Cable, DTH and IPTV',
+      family: connectivity,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST, PG],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      exclusivity_default: false,
+    }
+  # --- Electricity and water (property-supplied pass-through at L6) ---
+  - {
+      code: discom,
+      name: Electricity distribution company,
+      family: electricity,
+      required_or_optional: required,
+      default_level: L1,
+      max_level: L1,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, MALL, HST, PG, HOSP, SCH, UNI],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      note: 'utility; deep link only, fault line in the emergency directory',
+    }
+  - {
+      code: single_point_electricity,
+      name: Single-point supply sub-metering (property as supplier),
+      family: electricity,
+      required_or_optional: required,
+      default_level: L6,
+      max_level: L6,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HST],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      note: no-profit-no-loss; tariff from section 11,
+    }
+  - {
+      code: solar_resco,
+      name: Rooftop solar developer or O&M,
+      family: electricity,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L6,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, SCH, UNI, HOSP],
+      required_documents: [DOC_GST_REG, DOC_ELECTRICAL_CONTRACTOR_LICENCE, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: metering_vendor,
+      name: Smart or prepaid meter vendor,
+      family: electricity,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HST],
+      required_documents: [DOC_GST_REG, DOC_METER_CALIBRATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: water_tanker,
+      name: Water tanker supplier,
+      family: water,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L6,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, HST, SCH],
+      required_documents: [DOC_GST_REG, DOC_VEHICLE_FITNESS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: stp_wtp_operator,
+      name: STP or WTP operator,
+      family: water,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HOSP, UNI],
+      required_documents: [DOC_GST_REG, DOC_PCB_AUTHORISATION, DOC_CONTRACT_LABOUR_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Smart home, repair, appliances, cleaning ---
+  - {
+      code: smart_home_installer,
+      name: 'Smart lock, home CCTV and automation installer',
+      family: smart_home,
+      required_or_optional: optional,
+      default_level: L1,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: handyman,
+      name: Handyman,
+      family: home_repair,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, PG],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: plumber_external,
+      name: Plumber (external),
+      family: home_repair,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, PG],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: electrician_external,
+      name: Electrician (external),
+      family: home_repair,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, PG],
+      required_documents: [DOC_ELECTRICAL_CONTRACTOR_LICENCE],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: carpenter_painter,
+      name: Carpenter and painter,
+      family: home_repair,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, PG],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: locksmith,
+      name: Locksmith,
+      family: home_repair,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, PG, HST],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: lock-out entry needs an authorisation trail (permit or front-desk approval),
+    }
+  - {
+      code: appliance_repair,
+      name: 'Appliance repair and AMC (AC, RO, geyser, washing machine)',
+      family: appliances,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, PG],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: deep_cleaning,
+      name: Deep cleaning (unit),
+      family: cleaning_pest,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, PG],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: pest_control,
+      name: Pest control,
+      family: cleaning_pest,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L6,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, HST, SCH, HOSP],
+      required_documents: [DOC_PEST_CONTROL_LICENCE],
+      default_verification: licence_lookup,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: society-wide drive re-billed per unit is L6 (pure-agent question OQC-V39),
+    }
+  # --- Renovation, moving, handover (permit wedge) ---
+  - {
+      code: interior_firm,
+      name: Interior designer and modular kitchen firm,
+      family: renovation_interiors,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM],
+      required_documents: [DOC_GST_REG, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: civil_contractor,
+      name: Civil renovation contractor,
+      family: renovation_interiors,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM],
+      required_documents: [DOC_GST_REG, DOC_WORKMEN_COMP_INS, DOC_CONTRACTOR_UNDERTAKING],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: fitout_contractor,
+      name: Commercial fit-out contractor,
+      family: renovation_interiors,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [COM, MALL],
+      required_documents: [DOC_GST_REG, DOC_PUBLIC_LIABILITY_INS, DOC_WORKMEN_COMP_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: packers_movers,
+      name: Packers and movers,
+      family: moving,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, HST, PG, COM],
+      required_documents: [DOC_GST_REG, DOC_TRANSIT_INS],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: snagging_inspector,
+      name: Snagging and home-inspection firm,
+      family: handover_quality,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: developer is a related party during defect liability,
+    }
+  # --- Internal and external food ---
+  - {
+      code: cafe_concession,
+      name: Clubhouse cafe or restaurant concession,
+      family: internal_food,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [CLUB, RES, COM, MALL, UNI],
+      required_documents: [DOC_FSSAI_LICENCE, DOC_GST_REG, DOC_TRADE_LICENCE, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: concessionaire is NEVER a collecting entity (R2-F02),
+    }
+  - {
+      code: mess_caterer,
+      name: Hostel or PG mess caterer,
+      family: internal_food,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L6,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [HST, PG, UNI, SCH],
+      required_documents: [DOC_FSSAI_LICENCE, DOC_GST_REG, DOC_CONTRACT_LABOUR_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: property-run mess charge is L6; caterer paid through procurement register,
+    }
+  - {
+      code: school_canteen,
+      name: School canteen operator,
+      family: vertical_school_hostel,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L5,
+      sensitive: false,
+      child_facing: true,
+      facility_types: [SCH],
+      required_documents: [DOC_FSSAI_LICENCE, DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: blocked-category food list as data (school-children food rules),
+    }
+  - {
+      code: vending_machine,
+      name: Vending machine operator,
+      family: premises_income,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HST, UNI, HOSP],
+      required_documents: [DOC_FSSAI_REGISTRATION, DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: home_chef,
+      name: Home chef or baker (resident entrepreneur),
+      family: external_food,
+      required_or_optional: optional,
+      default_level: L1,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [DOC_FSSAI_REGISTRATION],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: tiffin_service,
+      name: Tiffin service,
+      family: external_food,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST, PG, COM],
+      required_documents: [DOC_FSSAI_REGISTRATION],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: food_stall,
+      name: Food stall or flea-market vendor,
+      family: external_food,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, UNI, MALL],
+      required_documents: [DOC_FSSAI_REGISTRATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: true,
+    }
+  # --- Education, fitness, wellness ---
+  - {
+      code: tutor_home,
+      name: Home tutor,
+      family: education_childcare,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: true,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: police_verification_status,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: class_instructor,
+      name: 'Music, dance, art or language class (clubhouse)',
+      family: education_childcare,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: true,
+      facility_types: [RES, CLUB],
+      required_documents: [],
+      default_verification: police_verification_status,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: room rental (L5); enrolment by guardian only; blocked on CAP-03 and OQC-V28,
+    }
+  - {
+      code: daycare_creche,
+      name: Daycare or creche operator,
+      family: education_childcare,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: true,
+      facility_types: [RES, COM, UNI],
+      required_documents: [DOC_TRADE_LICENCE, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: personal_trainer,
+      name: Personal trainer or yoga instructor,
+      family: fitness_sports,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, UNI],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: sports_academy,
+      name: Sports academy or coach leasing courts,
+      family: fitness_sports,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: true,
+      facility_types: [CLUB, RES, UNI, SCH],
+      required_documents: [DOC_GST_REG, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: vendor share of prime-time slots capped (OQC-V50),
+    }
+  - {
+      code: fitness_aggregator,
+      name: Fitness aggregator (member check-ins),
+      family: fitness_sports,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [CLUB],
+      required_documents: [DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: salon_home,
+      name: Salon and spa at home,
+      family: beauty_wellness,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: salon_concession,
+      name: In-premises salon concession,
+      family: beauty_wellness,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [CLUB, MALL, RES],
+      required_documents: [DOC_GST_REG, DOC_TRADE_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Health-at-home boundary: pass only, never booking, never a reason (F4 for booking) ---
+  - {
+      code: home_nurse_physio,
+      name: Home nurse or physiotherapist,
+      family: health_at_home,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: true,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      guard_display_label: visitor,
+    }
+  - {
+      code: diagnostics_collection,
+      name: Diagnostic sample collection,
+      family: health_at_home,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: true,
+      child_facing: false,
+      facility_types: [RES, VIL, HST],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      guard_display_label: visitor,
+    }
+  - {
+      code: pharmacy_delivery,
+      name: Pharmacy delivery,
+      family: health_at_home,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: true,
+      child_facing: false,
+      facility_types: [RES, VIL, HST, PG],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      guard_display_label: visitor,
+    }
+  - {
+      code: counsellor_visit,
+      name: Counsellor or therapist visit,
+      family: health_at_home,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: true,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      guard_display_label: visitor,
+    }
+  # --- Events ---
+  - {
+      code: event_caterer,
+      name: Event caterer (outside),
+      family: events,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [CLUB, RES],
+      required_documents: [DOC_FSSAI_LICENCE, DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: 'outside-caterer levy charged to the booker, panel visible before booking (OQC-V37)',
+    }
+  - {
+      code: decorator_av,
+      name: 'Decorator, sound and lighting',
+      family: events,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [CLUB, RES, MALL],
+      required_documents: [DOC_GST_REG, DOC_EVENT_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: photographer,
+      name: Event photographer,
+      family: events,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [CLUB, RES],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: priest_festival,
+      name: Priest or festival services,
+      family: events,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Mobility ---
+  - {
+      code: school_van,
+      name: Private school van or bus (resident children),
+      family: mobility,
+      required_or_optional: optional,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: true,
+      facility_types: [RES, VIL],
+      required_documents: [DOC_VEHICLE_FITNESS],
+      default_verification: police_verification_status,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      note: 'vehicle and driver pass only; no child tracking, no roster on guard devices',
+    }
+  - {
+      code: transport_contractor,
+      name: Institutional transport contractor,
+      family: vertical_school_hostel,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: true,
+      facility_types: [SCH, UNI, COM],
+      required_documents: [DOC_VEHICLE_FITNESS, DOC_GST_REG, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: parking_operator,
+      name: Parking operator or valet,
+      family: mobility,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [MALL, COM, CLUB],
+      required_documents: [DOC_GST_REG, DOC_PUBLIC_LIABILITY_INS, DOC_CONTRACT_LABOUR_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Facility side (procurement register; never paid by PropSquare, V6) ---
+  - {
+      code: security_agency,
+      name: Security agency,
+      family: security_access,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, MALL, HST, HOSP, SCH, UNI, CLUB],
+      required_documents: [DOC_PSARA_LICENCE, DOC_GST_REG, DOC_EPF_REG, DOC_ESI_REG, DOC_CONTRACT_LABOUR_LICENCE],
+      default_verification: licence_lookup,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: access_integrator,
+      name: 'CCTV, access-control and boom-barrier integrator',
+      family: security_access,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HOSP, UNI],
+      required_documents: [DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: housekeeping_firm,
+      name: Housekeeping firm,
+      family: housekeeping_ifm,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HST, HOSP, SCH, UNI, CLUB],
+      required_documents: [DOC_GST_REG, DOC_EPF_REG, DOC_ESI_REG, DOC_CONTRACT_LABOUR_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: ifm_company,
+      name: Integrated facility management company,
+      family: housekeeping_ifm,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [COM, MALL, HOSP, UNI, RES],
+      required_documents:
+        [DOC_GST_REG, DOC_EPF_REG, DOC_ESI_REG, DOC_CONTRACT_LABOUR_LICENCE, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: lift_amc,
+      name: Lift and escalator AMC,
+      family: technical_amc,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HOSP, HST, UNI],
+      required_documents: [DOC_LIFT_AGENCY_LICENCE, DOC_GST_REG],
+      default_verification: licence_lookup,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: fire_amc,
+      name: Fire fighting and alarm AMC,
+      family: technical_amc,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HOSP, HST, SCH, UNI, CLUB],
+      required_documents: [DOC_FIRE_AGENCY_LICENCE, DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: dg_hvac_amc,
+      name: 'DG, HVAC and chiller AMC',
+      family: technical_amc,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, HOSP, UNI],
+      required_documents: [DOC_GST_REG, DOC_ELECTRICAL_CONTRACTOR_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: pool_gym_amc,
+      name: Swimming pool and gym equipment AMC,
+      family: technical_amc,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, UNI],
+      required_documents: [DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: lifeguard_service,
+      name: Lifeguard service,
+      family: safety_professional,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [CLUB, RES, UNI],
+      required_documents: [DOC_LIFEGUARD_CERT, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: tank_duct_solar_cleaning,
+      name: 'Tank, kitchen-duct and solar-panel cleaning',
+      family: safety_professional,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, COM, HST, HOSP],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: auditor_ca,
+      name: Auditor or chartered accountant,
+      family: professional_services,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L2,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, HST, SCH, UNI],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: legal_services,
+      name: 'Legal services (dues recovery, notices)',
+      family: professional_services,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L2,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, COM],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: structural_auditor,
+      name: Structural auditor or engineer,
+      family: professional_services,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, SCH, UNI],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: insurance_broker,
+      name: Common-area insurance broker,
+      family: professional_services,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L2,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, CLUB],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: property's own purchase only; never a resident solicitation channel,
+    }
+  - {
+      code: cash_in_transit,
+      name: Cash-in-transit agency,
+      family: safety_professional,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L2,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, MALL],
+      required_documents: [DOC_PSARA_LICENCE, DOC_GST_REG],
+      default_verification: licence_lookup,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: accessibility_contractor,
+      name: Accessibility contractor,
+      family: safety_professional,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [COM, MALL, HOSP, UNI, SCH, RES],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: uniform_book_supplier,
+      name: 'Uniform, book and consumables supplier',
+      family: supplies,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L2,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [SCH, HST, HOSP],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: linen_laundry_b2b,
+      name: Linen and laundry (institutional),
+      family: vertical_hospital_estate,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [HOSP, HST, UNI],
+      required_documents: [DOC_GST_REG, DOC_PCB_AUTHORISATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: biomedical_amc,
+      name: Biomedical equipment AMC (estate side),
+      family: vertical_hospital_estate,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [HOSP],
+      required_documents: [DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: no patient data anywhere,
+    }
+  - {
+      code: tree_surgeon,
+      name: Tree surgeon or arborist,
+      family: capex_projects,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, UNI, SCH],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: capex_contractor,
+      name: 'Capex project contractor (lift modernisation, repainting, waterproofing, facade)',
+      family: capex_projects,
+      required_or_optional: required,
+      default_level: L2,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL],
+      required_documents: [DOC_GST_REG, DOC_WORKMEN_COMP_INS, DOC_PUBLIC_LIABILITY_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: quotes and general-body approval in procurement; special levy is an ad-hoc run,
+    }
+  # --- Own staff (not vendors; visitors pass_holder with staff flag; payroll F4) ---
+  - {
+      code: own_staff,
+      name: Property's own staff,
+      family: own_staff,
+      required_or_optional: required,
+      default_level: L3,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, MALL, HST, PG, HOSP, SCH, UNI, CLUB],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  # --- Premises commercial income (committee approval, published rates, no resident data, no minors; V16) ---
+  - {
+      code: brand_activation_agency,
+      name: Brand activation and sampling agency,
+      family: premises_income,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, MALL, UNI],
+      required_documents: [DOC_GST_REG, DOC_EVENT_INS],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: hoarding_screen_operator,
+      name: Hoarding and lobby-screen operator,
+      family: premises_income,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL],
+      required_documents: [DOC_GST_REG, DOC_MUNICIPAL_AD_PERMISSION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: film_shoot_producer,
+      name: 'Film, TV or ad-shoot producer',
+      family: premises_income,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, CLUB, MALL, COM],
+      required_documents: [DOC_GST_REG, DOC_EVENT_INS, DOC_SHOOT_PERMISSION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: atm_bank_kiosk,
+      name: Bank ATM or kiosk,
+      family: premises_income,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, COM, MALL, UNI, HOSP],
+      required_documents: [DOC_GST_REG],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+    }
+  - {
+      code: coin_laundry_water_atm,
+      name: 'Coin laundry, water ATM or battery-swap operator',
+      family: premises_income,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, HST, UNI],
+      required_documents: [DOC_GST_REG],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: coworking_storage_operator,
+      name: Co-working or self-storage operator,
+      family: premises_income,
+      required_or_optional: optional,
+      default_level: L5,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, COM],
+      required_documents: [DOC_GST_REG, DOC_TRADE_LICENCE],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Emergency and civic (L1 non-commercial, free in every tier, never promoted, V20) ---
+  - {
+      code: emergency_service,
+      name: 'Fire, police and ambulance numbers',
+      family: emergency_civic,
+      required_or_optional: required,
+      default_level: L1,
+      max_level: L1,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, MALL, HST, PG, HOSP, SCH, UNI, CLUB],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      free_in_every_tier: true,
+    }
+  - {
+      code: civic_utility_line,
+      name: 'Municipal, water-board, electricity-fault and gas-leak lines',
+      family: emergency_civic,
+      required_or_optional: required,
+      default_level: L1,
+      max_level: L1,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, MALL, HST, PG, HOSP, SCH, UNI, CLUB],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      free_in_every_tier: true,
+    }
+  - {
+      code: nearest_hospital_bloodbank,
+      name: Nearest hospitals and blood banks,
+      family: emergency_civic,
+      required_or_optional: required,
+      default_level: L1,
+      max_level: L1,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, MALL, HST, PG, SCH, UNI, CLUB],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      free_in_every_tier: true,
+    }
+  - {
+      code: government_requisition,
+      name: Polling station or census requisition,
+      family: emergency_civic,
+      required_or_optional: required,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, SCH, UNI],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      note: zero-tariff booking plus passes,
+    }
+  # --- Owner delegates ---
+  - {
+      code: broker_rental_agent,
+      name: Broker or rental agent for an owner,
+      family: owner_delegates,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM],
+      required_documents: [DOC_OWNER_AUTHORISATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: authorisation expires; viewing passes only,
+    }
+  - {
+      code: absentee_property_manager,
+      name: Property manager for an absent owner,
+      family: owner_delegates,
+      required_or_optional: optional,
+      default_level: L2,
+      max_level: L3,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [DOC_OWNER_AUTHORISATION],
+      default_verification: org_documents_valid,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  # --- Life events and camps ---
+  - {
+      code: funeral_services,
+      name: Funeral services and hearse,
+      family: life_events_camps,
+      required_or_optional: optional,
+      default_level: L1,
+      max_level: L3,
+      sensitive: true,
+      child_facing: false,
+      facility_types: [RES, VIL],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: false,
+      vendor_fee_default: false,
+      never_promoted: true,
+      guard_display_label: visitor,
+    }
+  - {
+      code: health_camp,
+      name: 'Blood-donation, vaccination or health camp',
+      family: life_events_camps,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB, COM, UNI, SCH],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: no health data collected by PropSquare,
+    }
+  - {
+      code: document_camp,
+      name: Identity or passport camp,
+      family: life_events_camps,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L4,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+    }
+  - {
+      code: temple_festival_committee,
+      name: Temple trust or festival committee,
+      family: life_events_camps,
+      required_or_optional: optional,
+      default_level: L4,
+      max_level: L5,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, CLUB],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: donations and 80G stay F4,
+    }
+  # --- Verification providers (partner; payer pays the provider directly) ---
+  - {
+      code: bgv_provider,
+      name: Background-verification provider,
+      family: verification_safety,
+      required_or_optional: optional,
+      default_level: L1,
+      max_level: L1,
+      sensitive: false,
+      child_facing: false,
+      facility_types: [RES, VIL, COM, HST, PG],
+      required_documents: [],
+      default_verification: none,
+      related_party_applicable: true,
+      vendor_fee_default: false,
+      note: 'any referral fee disclosed to the property (M10, OQC-V05)',
+    }
+
+# Categories that are NOT supported as listings at any level (L0, blocked). Data, so the block is visible and
+# testable; enabling one needs a BRD change, not a setting.
+blocked_categories:
+  - {
+      code: finance_solicitation,
+      name: 'Insurance, loans and investment sellers targeting residents',
+      reason: 'IRDAI/SEBI solicitation, ASCI, TRAI; no channel (report §4)',
+    }
+  - {
+      code: home_health_booking,
+      name: Booking or scheduling of home-health services,
+      reason: health boundary; pass-only at L3 is allowed (F4),
+    }
+  - {
+      code: domestic_worker_payroll,
+      name: 'Domestic-worker payroll, wages or ledgers',
+      reason: aggregator and labour exposure (F4),
+    }
+  - {
+      code: ride_matching,
+      name: Resident car-pool or ride matching,
+      reason: Motor Vehicles Act and aggregator risk; notice only,
+    }
+  - {
+      code: marketplace_checkout,
+      name: 'Consumer-to-vendor ordering, checkout, wallet or commission',
+      reason: 'P1, P2, P3; L8 rejected',
+    }
+
+# =================================================================================================================
+# 8. Permit kinds (estate-ops). The permit is a process manager (ADR draft SV-04): request -> dues check (only
+#    where dues_check is true) -> approval chain -> optional lift/bay booking with deposit -> fee by outbox to an
+#    ad-hoc invoice -> passes -> optional inspection -> closed. Hours, blackouts, notice days, fees and deposits
+#    are DATA per property with these defaults. Amounts are illustrative paise, not market facts.
+#    dues_check gates the PERMIT/NOC only, never a person's entry (essential-access rule); its lawfulness per
+#    state is OQC-V33. Legality warnings on non-refundable fees (OQC-V33) are shown at configuration time.
+#    approval_chain step kinds: auto, single (maker-checker, requester != approver), committee_quorum,
+#    owner_consent. permit_v0: true rows are in the 2-3 TI first slice (report §12.2).
+# =================================================================================================================
+permit_kinds:
+  - code: move_in
+    name: Move-in
+    permit_v0: true
+    required_fields: [unit_id, requester_member_id, move_date, time_window, vehicle_count, crew_count, mover_org_name]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: false
+    default_hours: { weekdays: ['08:00-20:00'], saturday: ['08:00-20:00'], sunday: [] }
+    default_blackouts: [public_holiday, sunday]
+    notice_days: 2
+    max_duration_days: 1
+    lift_or_bay_booking: required
+    fee_head: VIN_MOVE_FEE
+    deposit_head: VIN_MOVE_DAMAGE_DEPOSIT
+    default_fee_minor: 100000 # illustrative
+    default_deposit_minor: 500000 # illustrative; v0 = day deposit on the lift booking (BKG-12)
+    passes_generated: [crew, goods_in]
+    inspection_required: none
+    documents_required: []
+  - code: move_out
+    name: Move-out
+    permit_v0: true
+    required_fields: [unit_id, requester_member_id, move_date, time_window, vehicle_count, crew_count, mover_org_name]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: true # NOC only; the household and its workers are never blocked at the gate
+    default_hours: { weekdays: ['08:00-20:00'], saturday: ['08:00-20:00'], sunday: [] }
+    default_blackouts: [public_holiday, sunday]
+    notice_days: 3
+    max_duration_days: 1
+    lift_or_bay_booking: required
+    fee_head: VIN_MOVE_FEE
+    deposit_head: VIN_MOVE_DAMAGE_DEPOSIT
+    default_fee_minor: 100000
+    default_deposit_minor: 500000
+    passes_generated: [crew, goods_out]
+    inspection_required: post
+    documents_required: []
+  - code: tenant_move_in
+    name: Tenant (renter) move-in
+    permit_v0: false
+    required_fields: [unit_id, owner_member_id, incoming_occupant_name, move_date, police_verification_status]
+    approval_chain:
+      - { step: 1, kind: owner_consent, role: unit_owner }
+      - { step: 2, kind: single, role: property_manager }
+    dues_check: true
+    default_hours: { weekdays: ['08:00-20:00'], saturday: ['08:00-20:00'], sunday: [] }
+    default_blackouts: [public_holiday]
+    notice_days: 3
+    max_duration_days: 1
+    lift_or_bay_booking: optional
+    fee_head: VIN_MOVE_FEE
+    deposit_head: VIN_MOVE_DAMAGE_DEPOSIT
+    default_fee_minor: 100000
+    default_deposit_minor: 500000
+    passes_generated: [crew, goods_in]
+    inspection_required: none
+    documents_required: [DOC_OWNER_AUTHORISATION]
+    notes: Verification is a status field only; no certificate stored (OQC-V26).
+  - code: renovation_minor
+    name: Renovation (non-structural)
+    permit_v0: true
+    required_fields:
+      [unit_id, requester_member_id, scope_summary, start_date, end_date, contractor_org_name, crew_count]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-13:00', '16:00-18:30'], saturday: ['09:00-13:00'], sunday: [] }
+    default_blackouts: [public_holiday, sunday, festival_days]
+    quiet_hours_rule: no drilling or hammering inside the afternoon gap
+    notice_days: 3
+    max_duration_days: 30
+    lift_or_bay_booking: optional
+    fee_head: VIN_RENOVATION_PERMIT_FEE
+    deposit_head: VIN_RENOVATION_CAUTION_DEPOSIT
+    default_fee_minor: 200000
+    default_deposit_minor: 2500000 # long-lived deposit needs VX-10a; v0 uses a day deposit only
+    passes_generated: [crew, goods_in, goods_out]
+    inspection_required: post
+    documents_required: [DOC_CONTRACTOR_UNDERTAKING]
+  - code: renovation_structural
+    name: Renovation (structural or wall change)
+    permit_v0: false
+    required_fields:
+      [
+        unit_id,
+        requester_member_id,
+        scope_summary,
+        start_date,
+        end_date,
+        contractor_org_name,
+        crew_count,
+        engineer_certificate_ref,
+      ]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+      - { step: 2, kind: committee_quorum, role: association_approver, quorum: 2 }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-13:00', '16:00-18:30'], saturday: ['09:00-13:00'], sunday: [] }
+    default_blackouts: [public_holiday, sunday, festival_days]
+    notice_days: 14
+    max_duration_days: 90
+    lift_or_bay_booking: optional
+    fee_head: VIN_RENOVATION_PERMIT_FEE
+    deposit_head: VIN_RENOVATION_CAUTION_DEPOSIT
+    default_fee_minor: 500000
+    default_deposit_minor: 5000000
+    passes_generated: [crew, goods_in, goods_out]
+    inspection_required: pre_and_post
+    documents_required: [DOC_STRUCTURAL_ENGINEER_CERT, DOC_CONTRACTOR_UNDERTAKING, DOC_WORKMEN_COMP_INS]
+  - code: interior_fitout
+    name: Interior fit-out (possession)
+    permit_v0: false
+    required_fields: [unit_id, requester_member_id, start_date, end_date, contractor_org_name, crew_count]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-18:30'], saturday: ['09:00-13:00'], sunday: [] }
+    default_blackouts: [public_holiday]
+    notice_days: 3
+    max_duration_days: 60
+    lift_or_bay_booking: optional
+    fee_head: VIN_RENOVATION_PERMIT_FEE
+    deposit_head: VIN_RENOVATION_CAUTION_DEPOSIT
+    default_fee_minor: 200000
+    default_deposit_minor: 2500000
+    passes_generated: [crew, goods_in, goods_out]
+    inspection_required: post
+    documents_required: [DOC_CONTRACTOR_UNDERTAKING]
+    notes: Developer-handover pack; bulk crew lists by the contractor org, approved by the property.
+  - code: commercial_fitout
+    name: Commercial fit-out (R1 commercial and mall)
+    permit_v0: false
+    required_fields: [unit_id, lessee_id, start_date, end_date, contractor_org_name, crew_count, hot_work_planned]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+      - { step: 2, kind: single, role: fire_safety_officer }
+    dues_check: false
+    default_hours: { weekdays: ['22:00-06:00'], saturday: ['22:00-06:00'], sunday: ['00:00-23:59'] }
+    default_blackouts: [festival_sale_days]
+    notice_days: 7
+    max_duration_days: 120
+    lift_or_bay_booking: required
+    fee_head: VIN_RENOVATION_PERMIT_FEE
+    deposit_head: VIN_FITOUT_DEPOSIT
+    default_fee_minor: 1000000
+    default_deposit_minor: 10000000
+    passes_generated: [crew, goods_in, goods_out]
+    inspection_required: pre_and_post
+    documents_required: [DOC_PUBLIC_LIABILITY_INS, DOC_WORKMEN_COMP_INS, DOC_CONTRACTOR_UNDERTAKING]
+  - code: hot_work
+    name: Hot work (welding, cutting)
+    permit_v0: false
+    required_fields: [location_node_id, date, time_window, contractor_org_name, fire_watch_assigned]
+    approval_chain:
+      - { step: 1, kind: single, role: fire_safety_officer }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-17:00'], saturday: [], sunday: [] }
+    default_blackouts: [public_holiday]
+    notice_days: 1
+    max_duration_days: 1
+    lift_or_bay_booking: none
+    fee_head: null
+    deposit_head: null
+    passes_generated: [technician]
+    inspection_required: post
+    documents_required: [DOC_HOT_WORK_PERMIT_INTERNAL]
+  - code: facade_work
+    name: Facade, grill or balcony enclosure work
+    permit_v0: false
+    required_fields: [unit_id, requester_member_id, scope_summary, start_date, end_date, contractor_org_name]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+      - { step: 2, kind: committee_quorum, role: association_approver, quorum: 2 }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-18:00'], saturday: ['09:00-13:00'], sunday: [] }
+    default_blackouts: [public_holiday, monsoon_window]
+    notice_days: 14
+    max_duration_days: 30
+    lift_or_bay_booking: optional
+    fee_head: VIN_RENOVATION_PERMIT_FEE
+    deposit_head: VIN_RENOVATION_CAUTION_DEPOSIT
+    default_fee_minor: 200000
+    default_deposit_minor: 1000000
+    passes_generated: [crew]
+    inspection_required: pre_and_post
+    documents_required: [DOC_CONTRACTOR_UNDERTAKING, DOC_WORKMEN_COMP_INS]
+  - code: ev_charger_install
+    name: EV charger installation at an allotted bay
+    permit_v0: false
+    required_fields: [parking_space_id, requester_member_id, installer_org_name, metering_option, load_kw]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-18:00'], saturday: ['09:00-13:00'], sunday: [] }
+    default_blackouts: [public_holiday]
+    notice_days: 7
+    max_duration_days: 7
+    lift_or_bay_booking: none
+    fee_head: null
+    deposit_head: null
+    passes_generated: [technician]
+    inspection_required: post
+    documents_required: [DOC_EV_CHARGER_CERT, DOC_ELECTRICAL_CONTRACTOR_LICENCE]
+    notes: Refusal grounds are limited where guidelines restrict societies (OQC-V35); refusal requires a reason code.
+  - code: cctv_smart_install
+    name: Private CCTV or smart-lock installation
+    permit_v0: false
+    required_fields: [unit_id, requester_member_id, installer_org_name, camera_field_of_view_common_area]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-18:00'], saturday: ['09:00-13:00'], sunday: [] }
+    default_blackouts: [public_holiday]
+    notice_days: 2
+    max_duration_days: 2
+    lift_or_bay_booking: none
+    fee_head: null
+    deposit_head: null
+    passes_generated: [technician]
+    inspection_required: none
+    documents_required: []
+  - code: provider_access_works
+    name: ISP, IBS or tower technician works (rooftop, riser, HT room)
+    permit_v0: false
+    required_fields: [provider_vendor_id, location_node_id, date, time_window, crew_count, works_summary]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-18:00'], saturday: ['09:00-13:00'], sunday: [] }
+    default_blackouts: [public_holiday]
+    notice_days: 2
+    max_duration_days: 3
+    emergency_override: true # fibre-cut restoration may start before approval; approval recorded after
+    lift_or_bay_booking: none
+    fee_head: null
+    deposit_head: null
+    passes_generated: [technician]
+    inspection_required: none
+    documents_required: [DOC_PUBLIC_LIABILITY_INS]
+  - code: film_shoot
+    name: Film, TV or ad shoot
+    permit_v0: false
+    required_fields: [producer_vendor_id, locations, dates, crew_count, vehicle_count, minors_involved]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+      - { step: 2, kind: committee_quorum, role: association_approver, quorum: 2 }
+    dues_check: false
+    default_hours: { weekdays: ['07:00-21:00'], saturday: ['07:00-21:00'], sunday: ['07:00-21:00'] }
+    default_blackouts: [public_holiday, exam_season]
+    notice_days: 14
+    max_duration_days: 5
+    lift_or_bay_booking: optional
+    fee_head: VIN_FILM_SHOOT_FEE
+    deposit_head: VIN_FILM_SHOOT_DEPOSIT
+    default_fee_minor: 5000000
+    default_deposit_minor: 10000000
+    passes_generated: [crew, goods_in, goods_out]
+    inspection_required: post
+    documents_required: [DOC_SHOOT_PERMISSION, DOC_EVENT_INS]
+    rules: [no_resident_data_shared, residents_in_frame_need_their_own_consent]
+  - code: brand_activation
+    name: Brand activation or sampling
+    permit_v0: false
+    required_fields: [agency_vendor_id, location_node_id, dates, staff_count, product_category]
+    approval_chain:
+      - { step: 1, kind: committee_quorum, role: association_approver, quorum: 2 }
+    dues_check: false
+    default_hours: { weekdays: ['10:00-19:00'], saturday: ['10:00-19:00'], sunday: ['10:00-19:00'] }
+    default_blackouts: []
+    notice_days: 7
+    max_duration_days: 3
+    lift_or_bay_booking: none
+    fee_head: VIN_BRAND_ACTIVATION_FEE
+    deposit_head: null
+    default_fee_minor: 1500000
+    passes_generated: [crew]
+    inspection_required: none
+    documents_required: [DOC_EVENT_INS]
+    rules: [no_resident_data_shared, no_minors_targeted, blocked_product_categories_apply, published_rate_card]
+  - code: community_camp
+    name: Health, blood-donation or document camp
+    permit_v0: false
+    required_fields: [organiser_vendor_id, amenity_id, date, time_window]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: false
+    default_hours: { weekdays: ['08:00-18:00'], saturday: ['08:00-18:00'], sunday: ['08:00-18:00'] }
+    default_blackouts: []
+    notice_days: 7
+    max_duration_days: 1
+    lift_or_bay_booking: none
+    fee_head: null # zero tariff by default
+    deposit_head: null
+    passes_generated: [crew]
+    inspection_required: none
+    documents_required: []
+    rules: [no_health_data_collected_by_platform]
+  - code: government_requisition
+    name: Government requisition (polling, census)
+    permit_v0: false
+    required_fields: [requisition_reference, amenity_id, dates]
+    approval_chain:
+      - { step: 1, kind: single, role: property_manager }
+    dues_check: false
+    default_hours: { weekdays: ['06:00-22:00'], saturday: ['06:00-22:00'], sunday: ['06:00-22:00'] }
+    default_blackouts: []
+    notice_days: 0
+    max_duration_days: 3
+    lift_or_bay_booking: none
+    fee_head: null
+    deposit_head: null
+    passes_generated: [crew]
+    inspection_required: none
+    documents_required: []
+  - code: drone_survey
+    name: Drone roof or facade survey (watch only, disabled)
+    enabled: false
+    permit_v0: false
+    required_fields: [operator_vendor_id, date, flight_area]
+    approval_chain:
+      - { step: 1, kind: committee_quorum, role: association_approver, quorum: 2 }
+    dues_check: false
+    default_hours: { weekdays: ['09:00-17:00'], saturday: [], sunday: [] }
+    default_blackouts: []
+    notice_days: 14
+    max_duration_days: 1
+    lift_or_bay_booking: none
+    fee_head: null
+    deposit_head: null
+    passes_generated: [technician]
+    inspection_required: none
+    documents_required: [DOC_DRONE_PERMISSION]
+
+# Named blackout and calendar references used above resolve to per-property calendar rows (data), never code.
+blackout_calendar_refs:
+  - { code: public_holiday, source: property holiday calendar }
+  - { code: sunday, source: weekday rule }
+  - { code: festival_days, source: 'property calendar, set by committee' }
+  - { code: festival_sale_days, source: mall operations calendar }
+  - { code: exam_season, source: 'property calendar (residential with many students), set by committee' }
+  - { code: monsoon_window, source: 'property calendar, set by committee' }
+
+# =================================================================================================================
+# 9. Pass kinds (visitors). Tokens are CSPRNG, stored hashed, short-lived, rate-limited and redacted from logs
+#    (ADR draft SV-05, R3-F02). TTLs are illustrative. requires_household_approval: a vendor supervisor or an
+#    aggregator may REQUEST; only the household or the property approves (R3-F08/F09). standing_independent: true
+#    on every row: account standing never affects a pass (essential-access rule).
+# =================================================================================================================
+pass_kinds:
+  - {
+      code: daily_help,
+      holder_kind: pass_holder,
+      recurring: true,
+      default_validity_days: 365,
+      token_ttl_minutes: 1440,
+      single_use: false,
+      shows_trade_to_guard: true,
+      requires_household_approval: true,
+      requires_permit: false,
+      photo: flag_gate.worker_photo,
+      attendance_tracked: true,
+      retention_class: RET_PASS_HOLDER,
+      standing_independent: true,
+    }
+  - {
+      code: one_time_visitor,
+      holder_kind: visitor,
+      recurring: false,
+      default_validity_days: 1,
+      token_ttl_minutes: 720,
+      single_use: true,
+      shows_trade_to_guard: false,
+      requires_household_approval: true,
+      requires_permit: false,
+      photo: never,
+      attendance_tracked: false,
+      retention_class: RET_GATE_EVENT,
+      standing_independent: true,
+    }
+  - {
+      code: delivery,
+      holder_kind: visitor,
+      recurring: false,
+      default_validity_days: 1,
+      token_ttl_minutes: 120,
+      single_use: true,
+      shows_trade_to_guard: true,
+      requires_household_approval: true,
+      requires_permit: false,
+      photo: never,
+      attendance_tracked: false,
+      retention_class: RET_DELIVERY_LOG,
+      standing_independent: true,
+      note: pre-approval window or leave-at-gate per access rule,
+    }
+  - {
+      code: technician,
+      holder_kind: pass_holder,
+      recurring: false,
+      default_validity_days: 1,
+      token_ttl_minutes: 720,
+      single_use: false,
+      shows_trade_to_guard: true,
+      requires_household_approval: true,
+      requires_permit: false,
+      photo: flag_gate.worker_photo,
+      attendance_tracked: false,
+      retention_class: RET_PASS_HOLDER,
+      standing_independent: true,
+    }
+  - {
+      code: crew,
+      holder_kind: pass_holder,
+      recurring: true,
+      default_validity_days: null,
+      token_ttl_minutes: 720,
+      single_use: false,
+      shows_trade_to_guard: true,
+      requires_household_approval: false,
+      requires_permit: true,
+      photo: flag_gate.worker_photo,
+      attendance_tracked: true,
+      retention_class: RET_PASS_HOLDER,
+      standing_independent: true,
+      note: validity bounded by the permit window,
+    }
+  - {
+      code: goods_in,
+      holder_kind: permit,
+      recurring: false,
+      default_validity_days: null,
+      token_ttl_minutes: 720,
+      single_use: true,
+      shows_trade_to_guard: true,
+      requires_household_approval: false,
+      requires_permit: true,
+      photo: never,
+      attendance_tracked: false,
+      retention_class: RET_PERMIT,
+      standing_independent: true,
+    }
+  - {
+      code: goods_out,
+      holder_kind: permit,
+      recurring: false,
+      default_validity_days: null,
+      token_ttl_minutes: 720,
+      single_use: true,
+      shows_trade_to_guard: true,
+      requires_household_approval: false,
+      requires_permit: true,
+      photo: never,
+      attendance_tracked: false,
+      retention_class: RET_PERMIT,
+      standing_independent: true,
+      note: 'issued only from an approved permit; the move-out dues check sits on the permit, not on the pass',
+    }
+  - {
+      code: contract_staff,
+      holder_kind: pass_holder,
+      recurring: true,
+      default_validity_days: 90,
+      token_ttl_minutes: 1440,
+      single_use: false,
+      shows_trade_to_guard: true,
+      requires_household_approval: false,
+      requires_permit: false,
+      photo: flag_gate.worker_photo,
+      attendance_tracked: true,
+      retention_class: RET_PASS_HOLDER,
+      standing_independent: true,
+    }
+  - {
+      code: own_staff,
+      holder_kind: pass_holder,
+      recurring: true,
+      default_validity_days: 365,
+      token_ttl_minutes: 1440,
+      single_use: false,
+      shows_trade_to_guard: true,
+      requires_household_approval: false,
+      requires_permit: false,
+      photo: flag_gate.worker_photo,
+      attendance_tracked: true,
+      retention_class: RET_PASS_HOLDER,
+      standing_independent: true,
+    }
+  - {
+      code: child_facing_visit,
+      holder_kind: pass_holder,
+      recurring: true,
+      default_validity_days: 180,
+      token_ttl_minutes: 1440,
+      single_use: false,
+      shows_trade_to_guard: true,
+      requires_household_approval: true,
+      requires_permit: false,
+      photo: flag_gate.worker_photo,
+      attendance_tracked: false,
+      retention_class: RET_PASS_HOLDER,
+      standing_independent: true,
+      note: 'tutor, coach or nanny; no child name, age or roster on the pass or device',
+    }
+  - {
+      code: sensitive_visit,
+      holder_kind: visitor,
+      recurring: true,
+      default_validity_days: 30,
+      token_ttl_minutes: 1440,
+      single_use: false,
+      shows_trade_to_guard: false,
+      guard_display_label: visitor,
+      requires_household_approval: true,
+      requires_permit: false,
+      photo: never,
+      attendance_tracked: false,
+      retention_class: RET_SENSITIVE_PASS,
+      standing_independent: true,
+    }
+  - {
+      code: delegate_viewing,
+      holder_kind: pass_holder,
+      recurring: false,
+      default_validity_days: 1,
+      token_ttl_minutes: 240,
+      single_use: false,
+      shows_trade_to_guard: true,
+      requires_household_approval: true,
+      requires_permit: false,
+      photo: never,
+      attendance_tracked: false,
+      retention_class: RET_GATE_EVENT,
+      standing_independent: true,
+      note: requires a live owner authorisation,
+    }
+  - {
+      code: vehicle_driver,
+      holder_kind: pass_holder,
+      recurring: true,
+      default_validity_days: 180,
+      token_ttl_minutes: 1440,
+      single_use: false,
+      shows_trade_to_guard: true,
+      requires_household_approval: true,
+      requires_permit: false,
+      photo: never,
+      attendance_tracked: false,
+      retention_class: RET_PASS_HOLDER,
+      standing_independent: true,
+      note: school van; vehicle number and driver verification status; no child tracking,
+    }
+  - {
+      code: mailroom_handover,
+      holder_kind: parcel,
+      recurring: false,
+      default_validity_days: 7,
+      token_ttl_minutes: 10080,
+      single_use: true,
+      shows_trade_to_guard: false,
+      requires_household_approval: false,
+      requires_permit: false,
+      photo: never,
+      attendance_tracked: false,
+      retention_class: RET_MAILROOM,
+      standing_independent: true,
+      note: handover code; attempt limit applies,
+    }
+
+# =================================================================================================================
+# 10. Access rules (visitors). Per-property data with defaults. Rows with configurable: false are invariants kept
+#     as data so they are visible and tested, but no API may change them (a flag may turn a feature off, never a
+#     control).
+# =================================================================================================================
+access_rules:
+  worker_hours:
+    configurable: true
+    default:
+      {
+        daily_help: ['05:30-21:00'],
+        technician: ['08:00-20:00'],
+        crew: permit_window,
+        contract_staff: shift_roster,
+        own_staff: shift_roster,
+      }
+    outside_hours_action: hold_for_household_confirmation # never an automatic refusal for an approved daily-help pass
+  delivery_modes:
+    configurable: true
+    options: [leave_at_gate, mailroom, doorstep_with_live_approval, doorstep_pre_approved_window, locker]
+    default: doorstep_with_live_approval
+    night_default: mailroom # between night_start and night_end
+    night_start: '22:00'
+    night_end: '06:00'
+    aggregator_requests: flag_gate.aggregator_requests # pending pre-approval only; household confirms
+  emergency_vehicle_rule:
+    configurable: false
+    rule: Fire, police and ambulance vehicles and crews need no pass; the guard logs entry after the fact.
+    applies_to: [fire, police, ambulance, disaster_response, utility_emergency_crew]
+  essential_access_rule:
+    configurable: false
+    rule: No gate or pass rule may depend on a household's account standing. Domestic help, deliveries and medical or care visits are never blocked for dues. Account standing gates amenities only (BR-BKG-06).
+    source: report §3; R3-F18; candidate BRD §7 rule (OQC-V01)
+  sensitive_display_rule:
+    configurable: false
+    rule: For categories with sensitive true the guard sees "visitor"; no trade, reason or category analytics.
+  child_protection_rule:
+    configurable: false
+    rule: No child data on any pass, device or guard screen; enrolment in vendor activities by a guardian only.
+  supervisor_request_cap:
+    configurable: true
+    default_open_requests_per_vendor: 25
+    rule: Vendor supervisors may request passes for their own organisation's workers only (subject_org_id scope).
+  restriction_due_process:
+    configurable: true
+    reason_codes: [property_rule_breach, safety_incident, document_expired, household_withdrawal, other_reviewed]
+    default_review_days: 30
+    right_of_reply: true
+    cross_property_sharing: false # needs V13 and counsel
+  paper_fallback:
+    configurable: false
+    rule: Every gate keeps a paper register for outages; entries are back-filled with a source flag.
+  offline_mode:
+    configurable: true
+    default: online_only # signed short-lived tokens and an idempotent event batch only if V9 allows (OQC-V08)
+
+# =================================================================================================================
+# 11. Charge heads for vendor and premises income and permit money (receivables). payer_kind: vendor (needs
+#     billable_account.vendor_id, flag bil.vendor_party) or member/booker (existing payers). All income lands on
+#     the PROPERTY's collecting entity; a vendor is never a collecting entity (P2, guard G6). PropSquare's own
+#     price never varies with these amounts (P3). tax values are placeholders until the CA opinion (LG-05).
+#     tds_receivable_possible: the payer may deduct TDS (banks, telcos, companies): record a TDS receivable.
+#     mutuality_warning: income from non-members falls outside mutuality; show the GST-threshold monitor (R1-F11).
+# =================================================================================================================
+vendor_charge_heads:
+  - {
+      code: VIN_SPACE_LICENCE_FEE,
+      name: 'Space licence fee (kiosk, store, bay, rack room)',
+      nature: licence_fee,
+      payer_kind: vendor,
+      cadence: monthly,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_REVENUE_SHARE,
+      name: Revenue share on declared turnover,
+      nature: revenue_share,
+      payer_kind: vendor,
+      cadence: monthly,
+      rate_basis: basis_points_of_declared_turnover,
+      default_share_bp: 1000,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+      note: declaration by the vendor; never computed from resident payments,
+    }
+  - {
+      code: VIN_MINIMUM_GUARANTEE,
+      name: Minimum guarantee top-up,
+      nature: revenue_share,
+      payer_kind: vendor,
+      cadence: monthly,
+      rate_basis: max_of_share_or_minimum,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_STALL_FEE,
+      name: 'Stall fee (market, festival, flea market)',
+      nature: licence_fee,
+      payer_kind: vendor,
+      cadence: per_booking,
+      rate_basis: fixed_amount,
+      default_amount_minor: 50000,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: false,
+      mutuality_warning: true,
+    }
+  - code: VIN_ASSOC_VENDOR_FEE
+    name: Association vendor registration or pass fee
+    nature: licence_fee
+    payer_kind: vendor
+    cadence: annual
+    rate_basis: fixed_amount
+    default_enabled: false
+    applies_to_individual_domestic_workers: false # off by default for individuals (V17); enabling needs a recorded committee reason
+    cap_amount_minor: 100000 # illustrative cap; per-property data
+    published_rate_card_required: true
+    counsel_check: OQC-V31
+    tax_treatment: taxable
+    default_rate_bp: 1800
+    ca_confirmation_required: true
+    tds_receivable_possible: false
+    mutuality_warning: true
+  - {
+      code: VIN_OUTSIDE_CATERER_LEVY,
+      name: Outside-caterer levy,
+      nature: levy,
+      payer_kind: booker,
+      cadence: per_booking,
+      rate_basis: fixed_amount,
+      default_amount_minor: 300000,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: false,
+      mutuality_warning: false,
+      note: shown to the booker before booking (OQC-V37),
+    }
+  - {
+      code: VIN_KITCHEN_USE_FEE,
+      name: Kitchen-use fee,
+      nature: levy,
+      payer_kind: booker,
+      cadence: per_booking,
+      rate_basis: fixed_amount,
+      default_amount_minor: 150000,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: false,
+      mutuality_warning: false,
+    }
+  - {
+      code: VIN_EVENT_PANEL_FEE,
+      name: Event-vendor panel fee,
+      nature: licence_fee,
+      payer_kind: vendor,
+      cadence: annual,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_TRAINER_ROOM_RENTAL,
+      name: Trainer or class room rental,
+      nature: licence_fee,
+      payer_kind: vendor,
+      cadence: per_booking,
+      rate_basis: fixed_amount_or_per_head,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: false,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_FILM_SHOOT_FEE,
+      name: Film or ad-shoot location fee,
+      nature: location_fee,
+      payer_kind: vendor,
+      cadence: per_permit,
+      rate_basis: per_day,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_BRAND_ACTIVATION_FEE,
+      name: Brand activation or sampling fee,
+      nature: location_fee,
+      payer_kind: vendor,
+      cadence: per_permit,
+      rate_basis: per_day,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_HOARDING_LICENCE,
+      name: Hoarding or screen licence,
+      nature: licence_fee,
+      payer_kind: vendor,
+      cadence: monthly,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_ISP_ACCESS_FEE,
+      name: ISP or cable access fee (non-exclusive),
+      nature: access_fee,
+      payer_kind: vendor,
+      cadence: annual,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      exclusivity_default: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_TOWER_LICENCE,
+      name: Rooftop tower licence,
+      nature: licence_fee,
+      payer_kind: vendor,
+      cadence: monthly,
+      rate_basis: fixed_amount_with_escalation,
+      default_escalation_bp: 500,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+      note: escalation schedule belongs to leasing (later),
+    }
+  - {
+      code: VIN_IBS_ACCESS_FEE,
+      name: In-building network access fee,
+      nature: access_fee,
+      payer_kind: vendor,
+      cadence: monthly,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_ATM_SITE_LICENCE,
+      name: ATM or kiosk site licence,
+      nature: licence_fee,
+      payer_kind: vendor,
+      cadence: monthly,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  - {
+      code: VIN_EV_CPO_HOST_FEE,
+      name: EV charge-point host fee,
+      nature: licence_fee,
+      payer_kind: vendor,
+      cadence: monthly,
+      rate_basis: fixed_amount_or_per_kwh_declared,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: true,
+      mutuality_warning: true,
+    }
+  # --- Permit money (payer: member). Deposits are liabilities (VX-10a), never income. ---
+  - {
+      code: VIN_MOVE_FEE,
+      name: Move-in or move-out fee,
+      nature: permit_fee,
+      payer_kind: member,
+      cadence: per_permit,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: false,
+      mutuality_warning: false,
+      legality_check: OQC-V33,
+    }
+  - {
+      code: VIN_NOC_FEE,
+      name: NOC fee,
+      nature: permit_fee,
+      payer_kind: member,
+      cadence: per_permit,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: false,
+      mutuality_warning: false,
+      legality_check: OQC-V33,
+      note: several states limit NOC charges; warn at configuration,
+    }
+  - {
+      code: VIN_RENOVATION_PERMIT_FEE,
+      name: Renovation or fit-out permit fee,
+      nature: permit_fee,
+      payer_kind: member,
+      cadence: per_permit,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: false,
+      mutuality_warning: false,
+      legality_check: OQC-V33,
+    }
+  - {
+      code: VIN_MOVE_DAMAGE_DEPOSIT,
+      name: Move damage deposit,
+      nature: deposit,
+      payer_kind: member,
+      cadence: per_permit,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: outside_scope,
+      ca_confirmation_required: true,
+      refundable: true,
+      release_to: per_OQC-V51,
+    }
+  - {
+      code: VIN_RENOVATION_CAUTION_DEPOSIT,
+      name: Renovation caution deposit,
+      nature: deposit,
+      payer_kind: member,
+      cadence: per_permit,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: outside_scope,
+      ca_confirmation_required: true,
+      refundable: true,
+      release_to: per_OQC-V51,
+      needs: VX-10a,
+    }
+  - {
+      code: VIN_FITOUT_DEPOSIT,
+      name: Commercial fit-out deposit,
+      nature: deposit,
+      payer_kind: vendor_or_lessee,
+      cadence: per_permit,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: outside_scope,
+      ca_confirmation_required: true,
+      refundable: true,
+      needs: VX-10a,
+    }
+  - {
+      code: VIN_FILM_SHOOT_DEPOSIT,
+      name: Film-shoot damage deposit,
+      nature: deposit,
+      payer_kind: vendor,
+      cadence: per_permit,
+      rate_basis: fixed_amount,
+      default_enabled: false,
+      tax_treatment: outside_scope,
+      ca_confirmation_required: true,
+      refundable: true,
+      needs: VX-10a,
+    }
+  - {
+      code: VIN_DAMAGE_RECHARGE,
+      name: Damage recharge (common area),
+      nature: recharge,
+      payer_kind: member_or_vendor,
+      cadence: ad_hoc,
+      rate_basis: assessed_amount,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      tds_receivable_possible: false,
+      mutuality_warning: false,
+      note: reasoned deduction recorded with evidence,
+    }
+  # --- Property-supplied pass-through (L6, metering module) ---
+  - {
+      code: UTL_ELECTRICITY_PASS_THROUGH,
+      name: 'Electricity (single-point, metered)',
+      nature: pass_through,
+      payer_kind: member,
+      cadence: billing_period,
+      rate_basis: tariff,
+      tariff_ref: TRF_ELEC_SINGLE_POINT_EXAMPLE,
+      default_enabled: false,
+      tax_treatment: pure_agent_outside_value,
+      ca_confirmation_required: true,
+      no_profit_no_loss: true,
+    }
+  - {
+      code: UTL_DG_PASS_THROUGH,
+      name: DG backup power (metered),
+      nature: pass_through,
+      payer_kind: member,
+      cadence: billing_period,
+      rate_basis: tariff,
+      tariff_ref: TRF_DG_COST_DERIVED_EXAMPLE,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      no_profit_no_loss: true,
+    }
+  - {
+      code: UTL_WATER_PASS_THROUGH,
+      name: Water (metered),
+      nature: pass_through,
+      payer_kind: member,
+      cadence: billing_period,
+      rate_basis: tariff,
+      tariff_ref: TRF_WATER_SLAB_EXAMPLE,
+      default_enabled: false,
+      tax_treatment: exempt,
+      ca_confirmation_required: true,
+      no_profit_no_loss: true,
+    }
+  - {
+      code: UTL_EV_CHARGING,
+      name: EV charging (society charger),
+      nature: pass_through,
+      payer_kind: member,
+      cadence: billing_period,
+      rate_basis: tariff,
+      tariff_ref: TRF_EV_FLAT_EXAMPLE,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      no_profit_no_loss: true,
+    }
+  - {
+      code: UTL_COMMON_AREA_SHARE,
+      name: Common-area electricity share,
+      nature: pass_through,
+      payer_kind: member,
+      cadence: billing_period,
+      rate_basis: allocation,
+      allocation_basis: unit_area,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      no_profit_no_loss: true,
+    }
+  - {
+      code: SVC_SOCIETY_DRIVE_RECHARGE,
+      name: 'Society-wide service drive recharge (pest, tank cleaning)',
+      nature: recharge,
+      payer_kind: member,
+      cadence: ad_hoc,
+      rate_basis: per_unit_opt_in,
+      default_enabled: false,
+      tax_treatment: taxable,
+      default_rate_bp: 1800,
+      ca_confirmation_required: true,
+      note: pure agent vs principal is OQC-V39,
+    }
+
+# =================================================================================================================
+# 12. Tariff examples for metering (receivables). ILLUSTRATIVE ONLY; not any DISCOM's, SERC's or utility's
+#     tariff. Register quantities are integers in the stated base unit (Wh, litres). Rates are integer
+#     milli-paise per BILLING unit (kWh, kL). Computation per line:
+#       amount_milli_paise = sum over slabs of (quantity_in_slab_base_units * rate_milli_paise / base_per_billing_unit)
+#       using integer arithmetic with the remainder carried, then ONE half-up rounding to paise at the line end
+#       (BR-MNY-02). Fixed and minimum charges are integer paise. Sub-paise intermediate precision needs an owner
+#       ruling (OQC-V19). Tariff versions are effective-dated; the invoice run snapshots the version used.
+#     no_profit_no_loss: the cost statement compares recovered amounts with the property's cost per period; surplus
+#     or deficit is reported, never auto-corrected (single-point supply rules, 2024 amendment; counsel OQC-V35).
+# =================================================================================================================
+tariffs:
+  - code: TRF_ELEC_SINGLE_POINT_EXAMPLE
+    utility_kind: electricity
+    illustrative: true
+    base_unit: Wh
+    billing_unit: kWh
+    base_per_billing_unit: 1000
+    slab_basis: per_billing_period
+    pro_rate_slabs_for_part_period: true
+    slabs:
+      - { from_billing_units: 0, to_billing_units: 100, rate_milli_paise: 450000 } # Rs 4.50 per kWh
+      - { from_billing_units: 100, to_billing_units: 300, rate_milli_paise: 650000 } # Rs 6.50 per kWh
+      - { from_billing_units: 300, to_billing_units: null, rate_milli_paise: 825500 } # Rs 8.255 per kWh (sub-paise)
+    fixed_charge:
+      basis: per_sanctioned_kw_per_period
+      amount_minor: 15000 # Rs 150 per kW per month
+    minimum_charge_minor: 20000
+    cap_reference: lt_domestic_average_billing_rate # stored per property as data; the 2024 amendment caps the tariff
+    missing_reading_policy: exception_in_run_preview # never estimate silently (BIL-05)
+    tax_treatment_ref: UTL_ELECTRICITY_PASS_THROUGH
+  - code: TRF_DG_COST_DERIVED_EXAMPLE
+    utility_kind: dg_power
+    illustrative: true
+    base_unit: Wh
+    billing_unit: kWh
+    base_per_billing_unit: 1000
+    slab_basis: flat
+    derivation: (diesel cost + O&M cost for the period) / DG kWh generated, stored as the period's rate
+    slabs:
+      - { from_billing_units: 0, to_billing_units: null, rate_milli_paise: 2437560 } # Rs 24.3756 per kWh (cost-derived)
+    fixed_charge: null
+    minimum_charge_minor: 0
+    missing_reading_policy: exception_in_run_preview
+    tax_treatment_ref: UTL_DG_PASS_THROUGH
+  - code: TRF_WATER_SLAB_EXAMPLE
+    utility_kind: water
+    illustrative: true
+    base_unit: litre
+    billing_unit: kL
+    base_per_billing_unit: 1000
+    slab_basis: per_billing_period
+    pro_rate_slabs_for_part_period: true
+    slabs:
+      - { from_billing_units: 0, to_billing_units: 10, rate_milli_paise: 2500000 } # Rs 25 per kL
+      - { from_billing_units: 10, to_billing_units: 25, rate_milli_paise: 4000000 } # Rs 40 per kL
+      - { from_billing_units: 25, to_billing_units: null, rate_milli_paise: 7500000 } # Rs 75 per kL
+    fixed_charge:
+      basis: per_unit_per_period
+      amount_minor: 10000
+    minimum_charge_minor: 10000
+    tanker_cost_allocation: included_in_period_cost_statement
+    missing_reading_policy: exception_in_run_preview
+    tax_treatment_ref: UTL_WATER_PASS_THROUGH
+  - code: TRF_EV_FLAT_EXAMPLE
+    utility_kind: ev_charging
+    illustrative: true
+    base_unit: Wh
+    billing_unit: kWh
+    base_per_billing_unit: 1000
+    slab_basis: flat
+    slabs:
+      - { from_billing_units: 0, to_billing_units: null, rate_milli_paise: 1200000 } # Rs 12 per kWh
+    session_source: csv_import_first # CPO adapters later (metering.adapters)
+    idle_fee: null
+    fixed_charge: null
+    minimum_charge_minor: 0
+    tax_treatment_ref: UTL_EV_CHARGING
+  - code: TRF_COMMON_AREA_ALLOCATION_EXAMPLE
+    utility_kind: common_area_electricity
+    illustrative: true
+    method: allocate_period_cost
+    allocation_basis: unit_area # alternatives as data: equal_per_unit, sanctioned_load, consumption_share
+    remainder_rule: largest_remainder_by_unit_id_ascending # deterministic, sums exactly to the cost in paise
+    tax_treatment_ref: UTL_COMMON_AREA_SHARE
+
+# Worked example (comment only, illustrative): 350,000 Wh in a monthly period on TRF_ELEC_SINGLE_POINT_EXAMPLE.
+#   slab 1: 100 kWh x 450000 = 45,000,000 milli-paise
+#   slab 2: 200 kWh x 650000 = 130,000,000 milli-paise
+#   slab 3:  50 kWh x 825500 =  41,275,000 milli-paise
+#   energy = 216,275,000 milli-paise = 216,275.000 paise -> half-up -> 216,275 paise (Rs 2,162.75)
+#   + fixed 2 kW x 15,000 = 30,000 paise; line total 246,275 paise. Tax per CA ruling (pure agent, OQC-V39).
+
+# =================================================================================================================
+# 13. Guardrails as data (checked by schema and contract tests; never toggled by a setting).
+# =================================================================================================================
+guardrails:
+  posture_rules:
+    [
+      P1_no_order_taking,
+      P2_no_third_party_consideration,
+      P3_no_transaction_or_attention_revenue,
+      P4_no_self_preferencing,
+    ]
+  collecting_entity_relationship_codes_allowed:
+    [owner_association, developer_agency, institution, management_company, affiliate_counsel_approved]
+  collecting_entity_relationship_codes_forbidden: [vendor, concessionaire, aggregator]
+  vendor_payment_handle: display_only # vendor's own UPI handle or link; never a gateway order, never a payment row
+  recorded_amount_column_prefix: recorded_
+  forbidden_columns_outside_receivables: [gateway_order_id, payout_id, commission, settlement_id, wallet_balance]
+  promotional_messages:
+    {
+      author: property_only,
+      label: sponsored,
+      consent_purpose: promotional,
+      blocked_categories: [finance_solicitation],
+      minors: excluded,
+    }
+  ratings_default: private_feedback_to_property # public ratings only for business vendors after the moderation SOP (V8)
+  identity_documents_default: refused
+  biometrics: not_supported
+  worker_records: pass_only_by_default # login only for vendor supervisors (V7)

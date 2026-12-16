@@ -1,7 +1,7 @@
 import { INVOICE_POSTED_V1, type EventEnvelope } from '@propsquare/contracts';
 import { describe, expect, it } from 'vitest';
 import { EventDispatcher, type EventHandler, type ExhaustedDelivery } from './dispatcher';
-import { eventProcessor } from './event-processor';
+import { deferDelayMs, eventProcessor } from './event-processor';
 
 /**
  * Slice 7 prep (ADR-0006, BR-COM-04): the retry budget is kept per consumer, not per event type. Two consumers of one event
@@ -104,5 +104,70 @@ describe('BR-COM-04 retry budget per consumer (slice 7 prep)', () => {
       .register(consumer('test.pdf-renderer', 5, () => false));
     expect(dispatcher.attemptsFor(INVOICE_POSTED_V1)).toBe(5);
     expect(dispatcher.attemptsFor('property-registry.unit.created.v1')).toBe(5);
+  });
+});
+
+describe('R25 M4 a deferred event waits without spending an attempt', () => {
+  const deferring = (calls: number[]): EventHandler => ({
+    consumer: 'communications.intake',
+    eventType: INVOICE_POSTED_V1,
+    attempts: 2,
+    async handle() {
+      calls.push(1);
+      throw Object.assign(new Error('preferences_backfill_pending'), { deferred: true });
+    },
+  });
+
+  it('R25 M4: a deferral asks the job to wait (1 s, doubled per deferral, at most 60 s) and is not dead-lettered', async () => {
+    const calls: number[] = [];
+    const exhausted: ExhaustedDelivery[] = [];
+    const run = eventProcessor({
+      dispatcher: new EventDispatcher().register(deferring(calls)),
+      onExhausted: async (x) => void exhausted.push(x),
+    });
+    const waits: number[] = [];
+    // attemptsStarted counts every start; the deferrals already made are not attempts of the consumer's budget.
+    for (const [attemptsStarted, deferrals] of [
+      [1, 0],
+      [5, 4],
+      [40, 39],
+    ] as const) {
+      await expect(
+        run({ data: event, attemptsStarted, deferrals, defer: async (ms) => void waits.push(ms) }),
+      ).rejects.toMatchObject({ deferred: true });
+    }
+    expect(calls).toHaveLength(3);
+    expect(waits).toEqual([1_000, 16_000, 60_000]);
+    expect(exhausted).toEqual([]);
+    expect([0, 1, 5, 6, 39].map(deferDelayMs)).toEqual([1_000, 2_000, 32_000, 60_000, 60_000]);
+  });
+
+  it('R25 M4: after deferrals, a real failure counts from the attempts that were not deferrals', async () => {
+    let defer = true;
+    const exhausted: ExhaustedDelivery[] = [];
+    const h: EventHandler = {
+      consumer: 'communications.intake',
+      eventType: INVOICE_POSTED_V1,
+      attempts: 2,
+      async handle() {
+        if (defer) throw Object.assign(new Error('pending'), { deferred: true });
+        throw new Error('boom');
+      },
+    };
+    const run = eventProcessor({
+      dispatcher: new EventDispatcher().register(h),
+      onExhausted: async (x) => void exhausted.push(x),
+    });
+    await expect(
+      run({ data: event, attemptsStarted: 7, deferrals: 6, defer: async () => undefined }),
+    ).rejects.toMatchObject({
+      deferred: true,
+    });
+    defer = false;
+    // Seventh deferral done: attempt 8 of the queue is the consumer's 1st real attempt (retried), attempt 9 its 2nd (exhausted).
+    await expect(run({ data: event, attemptsStarted: 8, deferrals: 7 })).rejects.toThrow(/retried/);
+    expect(exhausted).toEqual([]);
+    await run({ data: event, attemptsStarted: 9, deferrals: 7 });
+    expect(exhausted.map((x) => [x.consumer, x.attempts])).toEqual([['communications.intake', 2]]);
   });
 });

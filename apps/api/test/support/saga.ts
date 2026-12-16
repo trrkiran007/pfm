@@ -1,3 +1,4 @@
+import { decidedNotices, type DecidedNotice } from './e2e-communications';
 import { BookingPaymentDecider } from '@propsquare/application-bookings';
 import { BookingSettlement, type ReceivablesDeps } from '@propsquare/application-receivables';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
@@ -11,7 +12,8 @@ const KEK = Buffer.alloc(32, 7);
 
 /** What the saga consumers did, for assertions (ids and codes only). */
 export interface SagaProbe {
-  readonly notices: { templateKey: string; memberId: string | null }[];
+  /** R25 M1: the notices the real intake decided for the requests of this probe's consumers (synced after each delivery). */
+  readonly notices: DecidedNotice[];
   readonly counts: { metric: string; attrs: Readonly<Record<string, string>> }[];
   readonly alerts: { name: string; attrs: Readonly<Record<string, string>> }[];
 }
@@ -25,24 +27,17 @@ export interface SagaProbe {
  */
 export function sagaConsumers(h: Harness) {
   const ids = new UuidV7Generator();
-  const probe: SagaProbe = { notices: [], counts: [], alerts: [] };
+  const log = decidedNotices(h);
+  const probe: SagaProbe = { notices: log.notices, counts: [], alerts: [] };
   const monitor = {
     count: (metric: string, attrs: Readonly<Record<string, string>>) => probe.counts.push({ metric, attrs }),
     alert: (name: string, attrs: Readonly<Record<string, string>>) => probe.alerts.push({ name, attrs }),
   };
   const decider = new BookingPaymentDecider({
+    // I7 slice 3 (OQ-342): the decider writes notice requests into the bookings outbox; R25 M1: the real intake decides them.
     uow: new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }),
     ids,
     clock: h.clock,
-    notifications: {
-      send: async (m) => {
-        probe.notices.push({
-          templateKey: m.templateKey,
-          memberId: 'memberId' in m.recipient ? m.recipient.memberId : null,
-        });
-        return { status: 'sent' as const, deliveryId: ids.next() };
-      },
-    },
     monitor,
   });
   const tenancy = h.built.services.tenancyQueries;
@@ -98,6 +93,7 @@ export function sagaConsumers(h: Harness) {
       if (r.type === 'receivables.payment.succeeded.v1') await decider.paymentSucceeded(e);
       else await decider.paymentReversed(e);
     }
+    await log.sync();
   }
 
   /** One delivery of every Bookings decision to Receivables. */
@@ -123,6 +119,7 @@ export function sagaConsumers(h: Harness) {
           payload: r.payload as never,
         });
     }
+    await log.sync();
   }
 
   return {

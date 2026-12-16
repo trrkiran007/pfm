@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEV_PASSWORD, seedDemo, type DemoSeed } from '../scripts/seed-core';
+import { communicationsPipeline } from './support/e2e-communications';
 import { drainInvoiceNotices, drainRunPosts } from './support/e2e-worker';
 import { DEVICE, startHarness, type Harness } from './support/harness';
 import { todayIst } from './support/receivables-invariants';
@@ -321,12 +322,19 @@ describe('NFR-08 isolation of the demo billing data: row level security as ps_ap
       [[seed.greenId, seed.clubId], seed.tenantId],
     );
     expect(stray[0]!.n).toBe('0');
-    const port = h.built.services.notifications as unknown as {
-      deliveries(q?: { tenantId?: string }): Array<{ templateKey: string }>;
-    };
+    // R25 M1 (A15): through the real Communications pipeline; no notification of another tenant names a demo invoice.
+    const pipeline = communicationsPipeline(h);
+    for (const t of [seed.tenantId, w.alpha.tenantId, w.beta.tenantId]) await pipeline.run(t);
     for (const t of [w.alpha, w.beta]) {
       expect(
-        port.deliveries({ tenantId: t.tenantId }).filter((d) => d.templateKey === 'receivables.invoice.issued'),
+        await sql<{ id: string }>(
+          h,
+          `SELECT n.id FROM communications.notification n
+            WHERE n.tenant_id = $1 AND n.template_key = 'receivables.invoice.issued'
+              AND (n.property_id = ANY($2::uuid[])
+                   OR n.data->>'invoiceId' IN (SELECT id::text FROM receivables.invoice WHERE property_id = ANY($2::uuid[])))`,
+          [t.tenantId, [seed.greenId, seed.clubId]],
+        ),
       ).toEqual([]);
     }
   });

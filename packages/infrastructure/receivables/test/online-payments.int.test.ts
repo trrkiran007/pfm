@@ -18,7 +18,7 @@ import { FakePaymentGateway } from '../src/fake-payment-gateway';
 import { razorpayWebhookSignature } from '../src/razorpay-gateway';
 import { ReceiptTokenVault } from '../src/receipt-tokens';
 import { startDb, type TestDb } from './support/db';
-import { makeWorld, RECEIVABLES_KEY, value, type TestWorld } from './support/world';
+import { makeWorld, RECEIVABLES_KEY, recordingRequests, value, type TestWorld } from './support/world';
 
 /**
  * I5 slice 4 over PostgreSQL as ps_app with RLS (PAY-01 to PAY-03, PAY-08, BR-PAY-01 to BR-PAY-03, BR-PAY-09, RCT-02, BR-MNY-04,
@@ -773,8 +773,8 @@ describe('BR-PAY-03 an invoice paid meanwhile: the online payment becomes advanc
     // The notifier (the worker's consumer) tells the user who opened the order, once.
     const sent: NotificationRequest[] = [];
     const notifier = new ReceivablesNotifier({
-      uow: f.w.deps.uow,
-      notifications: { send: async (r) => (sent.push(r), { outcome: 'sent' }) as never },
+      // I7 slice 3 (OQ-342): requested through the unit of work (the receivables outbox), recorded here.
+      uow: recordingRequests(f.w.deps.uow, sent),
       contacts: f.w.parties,
       clock: f.w.deps.clock,
     });
