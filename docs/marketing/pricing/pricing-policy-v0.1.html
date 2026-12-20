@@ -1,0 +1,1191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>PropSquare Pricing Policy v0.1 (proposal)</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 16mm 15mm 18mm 15mm;
+      }
+      :root {
+        --ink: #1d2433;
+        --muted: #5b6578;
+        --line: #d9dee7;
+        --accent: #0f5e9c;
+        --accent2: #2a9d8f;
+        --warn: #b5651d;
+        --bg: #f4f7fb;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+        color: var(--ink);
+        font-size: 10pt;
+        line-height: 1.45;
+        margin: 0;
+      }
+      h1 {
+        font-size: 22pt;
+        margin: 0 0 4px;
+        color: var(--accent);
+      }
+      h2 {
+        font-size: 14pt;
+        color: var(--accent);
+        border-bottom: 2px solid var(--accent);
+        padding-bottom: 3px;
+        margin: 20px 0 8px;
+        break-after: avoid;
+      }
+      h3 {
+        font-size: 11pt;
+        margin: 14px 0 4px;
+        break-after: avoid;
+      }
+      p {
+        margin: 4px 0 8px;
+      }
+      ul,
+      ol {
+        margin: 4px 0 8px;
+        padding-left: 20px;
+      }
+      li {
+        margin: 2px 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 6px 0 10px;
+        font-size: 9pt;
+        break-inside: avoid;
+      }
+      th,
+      td {
+        border: 1px solid var(--line);
+        padding: 4px 6px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: var(--bg);
+        font-weight: 600;
+      }
+      td.n,
+      th.n {
+        text-align: right;
+        white-space: nowrap;
+      }
+      .cover {
+        height: 250mm;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        break-after: page;
+      }
+      .cover .sub {
+        font-size: 13pt;
+        color: var(--muted);
+        margin-bottom: 26px;
+      }
+      .meta td {
+        border: none;
+        padding: 2px 8px 2px 0;
+        font-size: 10pt;
+      }
+      .box {
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--accent);
+        background: var(--bg);
+        padding: 8px 10px;
+        margin: 8px 0 10px;
+        break-inside: avoid;
+      }
+      .box.warn {
+        border-left-color: var(--warn);
+        background: #fdf6ee;
+      }
+      .box.ok {
+        border-left-color: var(--accent2);
+        background: #eef8f6;
+      }
+      .kpis {
+        display: flex;
+        gap: 8px;
+        margin: 8px 0 12px;
+      }
+      .kpi {
+        flex: 1;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px;
+        text-align: center;
+      }
+      .kpi b {
+        display: block;
+        font-size: 15pt;
+        color: var(--accent);
+      }
+      .kpi span {
+        font-size: 8.5pt;
+        color: var(--muted);
+      }
+      .small {
+        font-size: 8.5pt;
+        color: var(--muted);
+      }
+      .pb {
+        break-before: page;
+      }
+      figure {
+        margin: 6px 0 12px;
+        break-inside: avoid;
+      }
+      figcaption {
+        font-size: 8.5pt;
+        color: var(--muted);
+      }
+      svg text {
+        font-family: inherit;
+      }
+      .tier {
+        display: flex;
+        gap: 8px;
+        margin: 8px 0;
+      }
+      .tier > div {
+        flex: 1;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px;
+        break-inside: avoid;
+      }
+      .tier h4 {
+        margin: 0 0 2px;
+        font-size: 11pt;
+      }
+      .tier .price {
+        font-size: 16pt;
+        font-weight: 700;
+        color: var(--accent);
+      }
+      .tier ul {
+        font-size: 8.6pt;
+        padding-left: 16px;
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- ================= COVER ================= -->
+    <section class="cover">
+      <h1>PropSquare Pricing Policy</h1>
+      <div class="sub">
+        Research, cost model and recommended price list for India launch, with a path to the Middle East, UK/Europe and
+        Australia/New Zealand
+      </div>
+      <table class="meta">
+        <tr>
+          <td><b>Version</b></td>
+          <td>v0.1 — proposal for owner decision on Q-02 (pricing model, plan tiers and limits)</td>
+        </tr>
+        <tr>
+          <td><b>Date</b></td>
+          <td>20 December 2026</td>
+        </tr>
+        <tr>
+          <td><b>Prepared for</b></td>
+          <td>OMHOME Services (owner), ZenStudios (marketing), BlueMount Software (build)</td>
+        </tr>
+        <tr>
+          <td><b>Status</b></td>
+          <td>
+            Non-binding. Does not change the BRD or any ADR. Becomes policy only when the owner rules on Q-02 and OQ-24.
+          </td>
+        </tr>
+      </table>
+      <div class="box warn" style="margin-top: 28px">
+        <b>How this was produced.</b> This is a desk study written from the combined viewpoints of a CFO, a business
+        head, marketing and field sales for Indian residential real estate. It was prepared by an AI assistant (Claude);
+        no named executives were interviewed. Competitor prices come from public web sources, most of which are vendor
+        blogs or listing sites; leading Indian vendors do not publish list prices. Treat every external number as
+        indicative and every internal cost as a planning assumption for the CFO to replace with actuals.
+      </div>
+    </section>
+
+    <!-- ================= 1. EXECUTIVE SUMMARY ================= -->
+    <h2>1. Executive summary</h2>
+    <p>
+      <b>Recommendation:</b> price PropSquare <b>per billable unit per month, billed annually</b>, in four tiers, with a
+      free tier for small societies and volume slabs for large ones. Position it as the
+      <b>finance and amenity backbone</b> of a community (gapless GST receipts, ledger-true balances, bookings without
+      double-booking) rather than a gate-security app, and price it inside the band Indian societies already pay, so
+      switching is easy.
+    </p>
+
+    <div class="tier">
+      <div>
+        <h4>Starter</h4>
+        <div class="price">Free</div>
+        <div class="small">Up to 30 units, self-serve</div>
+        <ul>
+          <li>Billing, online and offline payments, receipts</li>
+          <li>Email and in-app notices</li>
+          <li>Up to 2 amenities, free bookings</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Essential</h4>
+        <div class="price">₹9</div>
+        <div class="small">per unit / month, min ₹999</div>
+        <ul>
+          <li>Everything in Starter, unlimited amenities</li>
+          <li>WhatsApp: 4 messages per unit per month included</li>
+          <li>Parking inventory and allotment, CSV imports</li>
+          <li>Core reports, chat and email support</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Professional</h4>
+        <div class="price">₹15</div>
+        <div class="small">per unit / month, min ₹2,499</div>
+        <ul>
+          <li>Paid bookings, deposits, cheque workflow, approvals</li>
+          <li>WhatsApp: 8 messages per unit per month</li>
+          <li>All reports and exports, audit view</li>
+          <li>Phone support, named onboarding</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Enterprise</h4>
+        <div class="price">from ₹11</div>
+        <div class="small">per unit / month, 10,000+ units, contract</div>
+        <ul>
+          <li>Multi-property console for developers and FM companies</li>
+          <li>Dedicated success manager, priority support</li>
+          <li>Custom terms, partner or resale pricing</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><b>₹9–15</b><span>list price per unit / month (ex-GST)</span></div>
+      <div class="kpi"><b>&lt; 0.3%</b><span>of a typical society's maintenance collections</span></div>
+      <div class="kpi"><b>64–77%</b><span>gross margin on Essential and Professional, launch to full scale</span></div>
+      <div class="kpi"><b>~5 lakh</b><span>billable units to break even (planning case)</span></div>
+    </div>
+
+    <p><b>How we take share quickly:</b></p>
+    <ol>
+      <li>
+        <b>Developer possession channel.</b> Offer developers Professional free for the first 12 months after
+        possession, then convert the association onto a paid plan at handover. One developer deal brings thousands of
+        units at once.
+      </li>
+      <li>
+        <b>Facility-management partner channel.</b> FM companies that run 50–500 societies get 30–35% wholesale pricing
+        and the multi-property console. They become our field sales force.
+      </li>
+      <li>
+        <b>Founding Community offer.</b> The first 1,000 paying communities get their price locked for 24 months, free
+        migration from Excel or any competing app, and up to 6 months free to cover a competitor's unexpired contract.
+      </li>
+      <li>
+        <b>No charge to residents, ever, and no cut of maintenance money.</b> Payments go to the society's own merchant
+        account. This builds trust with managing committees and keeps us clear of payment-aggregator regulation (Q-13).
+      </li>
+      <li>
+        <b>Reliability we promise in writing.</b> 99.5% monthly availability on every paid tier from day one (NFR-04),
+        with service credits, and free full data export on exit.
+      </li>
+    </ol>
+
+    <!-- ================= 2. MARKET ================= -->
+    <h2 class="pb">2. Market and competitor evidence</h2>
+    <h3>2.1 India</h3>
+    <p>
+      The Indian market is led by MyGate and NoBrokerHood, which each claim roughly 25,000+ communities, followed by
+      ADDA, ApnaComplex and many smaller apps. Leading vendors quote each society privately. Public reports give the
+      following signals:
+    </p>
+    <table>
+      <tr>
+        <th>Vendor / signal</th>
+        <th>Indicative price or figure</th>
+        <th>Reliability</th>
+      </tr>
+      <tr>
+        <td>Mainstream society apps (MyGate, ADDA, NoBrokerHood)</td>
+        <td>₹4–15 per flat per month; premium security bundles higher</td>
+        <td>Third-party blog estimates</td>
+      </tr>
+      <tr>
+        <td>ADDA Lite</td>
+        <td>About ₹12 per flat per month</td>
+        <td>Single regional blog</td>
+      </tr>
+      <tr>
+        <td>NoBrokerHood</td>
+        <td>Free core with paid add-ons; tier-based pricing</td>
+        <td>Vendor's own blog</td>
+      </tr>
+      <tr>
+        <td>SocietyConnect</td>
+        <td>From ₹15 per flat per month</td>
+        <td>Listing site</td>
+      </tr>
+      <tr>
+        <td>SocietyKit</td>
+        <td>From ₹2 per flat, 500-flat minimum</td>
+        <td>Listing site</td>
+      </tr>
+      <tr>
+        <td>MyGate financials</td>
+        <td>
+          FY25 operating revenue ₹173.5 Cr (+80%); net loss ₹15.4 Cr; about 27,000 communities and 5.7 million homes
+        </td>
+        <td>Business press</td>
+      </tr>
+    </table>
+    <div class="box">
+      <b>What MyGate's numbers tell us.</b> ₹173.5 Cr spread over 5.7 million homes is about
+      <b>₹25 per home per month</b> in blended revenue, including security, gate hardware and other add-ons, not only
+      software. A finance-and-amenity product priced at ₹9–15 per unit is well below that total spend, so it can sit
+      beside a gate app or replace an accounting app without raising a society's total bill.
+    </div>
+
+    <figure>
+      <svg id="chart-india" width="100%" viewBox="0 0 700 230"></svg>
+      <figcaption>
+        Figure 1. Indicative Indian per-flat monthly prices (ranges from public sources) against the proposed PropSquare
+        tiers.
+      </figcaption>
+    </figure>
+
+    <h3>2.2 Markets for later expansion</h3>
+    <table>
+      <tr>
+        <th>Market</th>
+        <th>What buyers pay today (indicative)</th>
+        <th>What is different</th>
+      </tr>
+      <tr>
+        <td>UAE / GCC</td>
+        <td>About AED 15 per unit per month (single vendor estimate); flat community plans around US$399 per month</td>
+        <td>
+          Dubai service charges run through the government Mollak system; software integrates through licensed
+          owners-association managers.
+        </td>
+      </tr>
+      <tr>
+        <td>UK / Europe</td>
+        <td>
+          Full block-management suites quoted at £10–20 per unit per month by vendors; managing agents with larger
+          portfolios see about £2–3 per unit
+        </td>
+        <td>
+          Buyer is the managing agent, not the residents. Service-charge accounting and leaseholder law drive features.
+        </td>
+      </tr>
+      <tr>
+        <td>Australia / NZ</td>
+        <td>
+          Published strata tools at A$3.5–5.5 per lot per month (with A$79–149 minimums); others A$4.5–25 per lot per
+          year at portfolio scale
+        </td>
+        <td>Strata managers buy for whole portfolios; trust accounting and state strata law are required.</td>
+      </tr>
+      <tr>
+        <td>US (reference)</td>
+        <td>About US$1 per unit per month with a US$100 minimum at the low end</td>
+        <td>Not in the requested launch list; shown as a price floor reference.</td>
+      </tr>
+    </table>
+    <p class="small">
+      These markets need product work that is not in the BRD MVP (VAT, trust accounting, Mollak integration, strata
+      compliance, multi-currency). They are recorded here as future scope only.
+    </p>
+
+    <!-- ================= 3. WHO PAYS ================= -->
+    <h2>3. Who buys, and what they value</h2>
+    <table>
+      <tr>
+        <th>Buyer</th>
+        <th>Decision maker</th>
+        <th>What they value</th>
+        <th>Price sensitivity</th>
+      </tr>
+      <tr>
+        <td>Resident welfare / owners association (RWA)</td>
+        <td>Managing committee, treasurer</td>
+        <td>Correct GST receipts, defaulter visibility, fewer disputes, audit-ready books</td>
+        <td>High. Paid from the common maintenance fund; every rupee is visible to owners.</td>
+      </tr>
+      <tr>
+        <td>Developer (pre-handover)</td>
+        <td>CRM / facilities head</td>
+        <td>Professional image at possession, collections from day one, smooth handover</td>
+        <td>Low per unit; cares about total contract and brand.</td>
+      </tr>
+      <tr>
+        <td>Facility-management company</td>
+        <td>Operations head</td>
+        <td>One console for many sites, staff productivity, client reporting</td>
+        <td>Medium. Buys at wholesale and resells or bundles.</td>
+      </tr>
+      <tr>
+        <td>Clubhouse / gym operator</td>
+        <td>Owner or manager</td>
+        <td>Bookings without clashes, paid slots, member communication</td>
+        <td>Medium. Measures cost against revenue per member.</td>
+      </tr>
+    </table>
+    <div class="box ok">
+      <b>The key selling frame for RWAs.</b> A 1,200 sq ft flat paying ₹4 per sq ft pays about ₹4,800 a month in
+      maintenance. Professional at ₹15 is about <b>0.3% of that</b>; Essential at ₹9 is under 0.2%. If digital
+      collection lifts on-time payment by even a few points, the plan pays for itself.
+    </div>
+
+    <!-- ================= 4. COST MODEL ================= -->
+    <h2 class="pb">4. Cost model (CFO view)</h2>
+    <p>
+      All costs are per billable unit per month, in rupees, before GST. "Launch scale" is about 50,000–2 lakh units;
+      "full scale" is about 5 lakh units or more. These are planning assumptions to be replaced with actual vendor
+      quotes and payroll.
+    </p>
+    <table id="cogs"></table>
+    <p class="small">
+      WhatsApp utility messages are priced by Meta per message (about ₹0.115–0.145 in India). Payment gateway fees
+      (about 2% + GST on Razorpay standard pricing) are <b>not</b> our cost: each collecting entity uses its own gateway
+      account (BR-PAY-09, ADR on per-entity credentials), and the property chooses to absorb or pass on the convenience
+      fee.
+    </p>
+
+    <h3>4.1 Gross margin by tier</h3>
+    <table id="gm"></table>
+
+    <h3>4.2 Fixed costs and break-even</h3>
+    <p>
+      Planning case for fixed operating cost: about <b>₹38 lakh per month</b> (engineering and QA ~₹12.5L, sales and
+      customer success ~₹10L, marketing ~₹8L, cloud base platform and tooling ~₹3.5L, general and admin ~₹4L).
+      Break-even units = fixed cost ÷ contribution per unit.
+    </p>
+    <table id="be"></table>
+    <figure>
+      <svg id="chart-be" width="100%" viewBox="0 0 700 250"></svg>
+      <figcaption>
+        Figure 2. Monthly contribution against fixed cost as billable units grow (blended ARPU ₹11, variable cost ₹3.5).
+      </figcaption>
+    </figure>
+
+    <!-- ================= 5. PRICE LIST ================= -->
+    <h2 class="pb">5. Recommended price list (India)</h2>
+    <h3>5.1 Residential communities (apartments, gated layouts, villas)</h3>
+    <table>
+      <tr>
+        <th>Item</th>
+        <th>Starter</th>
+        <th>Essential</th>
+        <th>Professional</th>
+        <th>Enterprise</th>
+      </tr>
+      <tr>
+        <td>Price per billable unit / month (annual prepaid, ex-GST)</td>
+        <td>Free</td>
+        <td>₹9</td>
+        <td>₹15</td>
+        <td>from ₹11 (contract)</td>
+      </tr>
+      <tr>
+        <td>Monthly minimum</td>
+        <td>—</td>
+        <td>₹999</td>
+        <td>₹2,499</td>
+        <td>₹25,000</td>
+      </tr>
+      <tr>
+        <td>Eligibility</td>
+        <td>≤ 30 units, 1 property</td>
+        <td>Any size</td>
+        <td>Any size</td>
+        <td>≥ 10,000 units across a portfolio</td>
+      </tr>
+      <tr>
+        <td>Properties</td>
+        <td>1</td>
+        <td>1 (extra at same rate)</td>
+        <td>Unlimited</td>
+        <td>Unlimited</td>
+      </tr>
+      <tr>
+        <td>Staff users</td>
+        <td>3</td>
+        <td>10</td>
+        <td>30</td>
+        <td>Unlimited</td>
+      </tr>
+      <tr>
+        <td>Notification channels</td>
+        <td>Email, in-app</td>
+        <td>+ WhatsApp</td>
+        <td>+ WhatsApp</td>
+        <td>+ WhatsApp</td>
+      </tr>
+      <tr>
+        <td>WhatsApp messages included</td>
+        <td>Packs only</td>
+        <td>4 per unit / month</td>
+        <td>8 per unit / month</td>
+        <td>Negotiated</td>
+      </tr>
+      <tr>
+        <td>Paid bookings, deposits, cheque flow, approvals</td>
+        <td>—</td>
+        <td>—</td>
+        <td>Yes</td>
+        <td>Yes</td>
+      </tr>
+      <tr>
+        <td>Support</td>
+        <td>Help centre</td>
+        <td>Chat and email, next business day</td>
+        <td>Phone, 4 business hours</td>
+        <td>Dedicated manager, 1 hour for P1</td>
+      </tr>
+      <tr>
+        <td>Monthly availability commitment</td>
+        <td>Best effort</td>
+        <td>99.5%</td>
+        <td>99.5%</td>
+        <td>99.5% (99.9% from R2)</td>
+      </tr>
+    </table>
+    <p>
+      <b>Volume slabs</b> (marginal, so a bigger community never pays more in total): units 1–300 at list; 301–1,000 at
+      10% off; 1,001–3,000 at 20% off; above 3,000 at 30% off.
+    </p>
+    <p><b>Monthly billing</b> instead of annual prepaid: +15%. <b>GST</b> at 18% is added to every invoice.</p>
+
+    <h3>5.2 What a community actually pays</h3>
+    <table id="examples"></table>
+    <figure>
+      <svg id="chart-eff" width="100%" viewBox="0 0 700 240"></svg>
+      <figcaption>Figure 3. Effective price per unit by community size after minimums and volume slabs.</figcaption>
+    </figure>
+
+    <h3>5.3 Clubhouses and gyms (priced per active member)</h3>
+    <table>
+      <tr>
+        <th>Plan</th>
+        <th>Price per active member / month</th>
+        <th>Minimum</th>
+        <th>Notes</th>
+      </tr>
+      <tr>
+        <td>Club Essential</td>
+        <td class="n">₹3</td>
+        <td class="n">₹1,499</td>
+        <td>Free bookings, notices, billing of member fees</td>
+      </tr>
+      <tr>
+        <td>Club Professional</td>
+        <td class="n">₹5</td>
+        <td class="n">₹2,999</td>
+        <td>Paid slots, deposits, cancellation tiers, WhatsApp 4 per member</td>
+      </tr>
+    </table>
+    <p class="small">
+      An active member is one with a booking, invoice or login in the last 30 days. A clubhouse inside a residential
+      property is part of that property's plan, not charged again.
+    </p>
+
+    <h3>5.4 Future property types (indicative, R1 templates)</h3>
+    <table>
+      <tr>
+        <th>Type</th>
+        <th>Indicative metric</th>
+        <th>Indicative price</th>
+      </tr>
+      <tr>
+        <td>Commercial building</td>
+        <td>Per leasable unit</td>
+        <td>₹40–60 per unit / month, minimum ₹4,999</td>
+      </tr>
+      <tr>
+        <td>Mall</td>
+        <td>Per shop or kiosk</td>
+        <td>₹30–50 per unit / month, minimum ₹9,999</td>
+      </tr>
+      <tr>
+        <td>Entertainment venue</td>
+        <td>Per paid booking</td>
+        <td>Flat platform plan plus small per-booking fee, set after pilots</td>
+      </tr>
+    </table>
+
+    <h3>5.5 Add-ons and one-time fees</h3>
+    <table>
+      <tr>
+        <th>Item</th>
+        <th>Price</th>
+      </tr>
+      <tr>
+        <td>Extra WhatsApp messages</td>
+        <td>₹0.25 per message, in packs of 5,000</td>
+      </tr>
+      <tr>
+        <td>Onboarding and data migration (≤ 500 units)</td>
+        <td>Free on annual plans</td>
+      </tr>
+      <tr>
+        <td>Onboarding (> 500 units, or multi-property)</td>
+        <td>₹10,000 per property, waived on 2-year contracts</td>
+      </tr>
+      <tr>
+        <td>On-site committee training</td>
+        <td>₹5,000 per visit (metros), free for Enterprise</td>
+      </tr>
+    </table>
+
+    <!-- ================= 6. MARKET SHARE ================= -->
+    <h2 class="pb">6. Plan to take market share (business head, marketing, sales)</h2>
+    <h3>6.1 Channels, in order of leverage</h3>
+    <table>
+      <tr>
+        <th>Channel</th>
+        <th>Offer</th>
+        <th>Why it works in India</th>
+      </tr>
+      <tr>
+        <td>Developers at possession</td>
+        <td>
+          Professional free for 12 months from possession; then the association continues on Essential or Professional
+          at the Founding price
+        </td>
+        <td>Developers manage the first 1–2 years and want a polished handover. One agreement covers every tower.</td>
+      </tr>
+      <tr>
+        <td>FM companies</td>
+        <td>30–35% wholesale off list, multi-property console, co-branded onboarding</td>
+        <td>FM firms already sit with committees every month; they sell for us.</td>
+      </tr>
+      <tr>
+        <td>Direct to RWAs</td>
+        <td>Founding Community offer, free migration, switch credit</td>
+        <td>Committees change every year or two; a low, clearly visible price lowers the approval barrier.</td>
+      </tr>
+      <tr>
+        <td>Clubs and gyms</td>
+        <td>Club plans; first 3 months free on annual</td>
+        <td>Bookings without clashes is easy to demonstrate.</td>
+      </tr>
+    </table>
+
+    <h3>6.2 Phased targets</h3>
+    <table>
+      <tr>
+        <th>Phase</th>
+        <th>Months</th>
+        <th>Focus</th>
+        <th>Target</th>
+      </tr>
+      <tr>
+        <td>Pilot</td>
+        <td>0–6</td>
+        <td>3–5 pilots (Q-06) in two metros, e.g. Hyderabad and Bengaluru; prove 1-day go-live and collection lift</td>
+        <td>5 references, 5,000 units</td>
+      </tr>
+      <tr>
+        <td>Land</td>
+        <td>6–18</td>
+        <td>Developer and FM channels; Founding Community offer</td>
+        <td>1,000 communities, 3 lakh units</td>
+      </tr>
+      <tr>
+        <td>Expand</td>
+        <td>18–36</td>
+        <td>Tier-2 cities, clubs, native apps (R1) as an upgrade reason</td>
+        <td>5 lakh+ units (break-even), about 1,700 communities</td>
+      </tr>
+      <tr>
+        <td>Abroad</td>
+        <td>30+</td>
+        <td>GCC through a licensed OA partner first, then UK agents and AU/NZ strata managers</td>
+        <td>Partner-led pilots</td>
+      </tr>
+    </table>
+
+    <h3>6.3 Messages that sell</h3>
+    <ul>
+      <li>"Receipts your auditor trusts": gapless numbering, GST-correct invoices, no edited payments.</li>
+      <li>"No more double bookings": the database refuses a clash.</li>
+      <li>"Live in one working day": units, members, amenities and fee plan imported.</li>
+      <li>"Your money, your account": payments go straight to the society; we never touch them.</li>
+      <li>"Less than 0.3% of what you collect."</li>
+    </ul>
+
+    <!-- ================= 7. POLICY RULES ================= -->
+    <h2 class="pb">7. Pricing policy rules</h2>
+    <ol>
+      <li>
+        <b>Billable unit.</b> A unit in the property registry that has been handed over (has an owner or occupant).
+        Unsold developer inventory is not billed. Clubs bill active members.
+      </li>
+      <li>
+        <b>True-up, never block money flows.</b> If units exceed the plan, the difference is billed at the next
+        quarterly true-up. Plan limits may stop new records (PLAN_LIMIT_REACHED, ORG-06) but never stop transactional
+        notices, payments or receipts (BR-COM-06).
+      </li>
+      <li>
+        <b>Residents are never charged by PropSquare.</b> The convenience fee setting belongs to the property, and
+        PropSquare takes no share of it in the India launch.
+      </li>
+      <li>
+        <b>No float, no cut of maintenance money.</b> Collections settle to the collecting entity's own gateway account.
+        Any gateway referral income needs legal sign-off first (Q-13).
+      </li>
+      <li>
+        <b>Price protection.</b> Price fixed for the contract term; renewal increase capped at 8% or CPI, whichever is
+        lower. Founding Communities: locked for 24 months.
+      </li>
+      <li>
+        <b>Discount authority.</b> Sales up to 10%; sales head up to 20%; CFO above 20% or any term over 3 years.
+        Discounts and slabs do not stack beyond 35% off list.
+      </li>
+      <li>
+        <b>Service credits.</b> Below 99.5% monthly availability: 10% credit of that month's fee; below 99.0%: 25%.
+      </li>
+      <li>
+        <b>Exit and data.</b> Full data export free at any time and for 90 days after cancellation. Financial records
+        are kept for the retention period the law requires (NFR-12).
+      </li>
+      <li>
+        <b>Free tier fair use.</b> Starter is self-serve with help-centre support; a community above 30 units moves to
+        Essential with 60 days' notice.
+      </li>
+      <li><b>Same price everywhere in India.</b> No city-based pricing; volume and tier decide the price.</li>
+      <li>
+        <b>International pricing</b> follows local anchors (section 2.2), not a currency conversion of the Indian price.
+      </li>
+    </ol>
+
+    <!-- ================= 8. PRODUCT MAPPING ================= -->
+    <h2>8. How this maps to the product (for the owner and engineering)</h2>
+    <p>
+      The platform already models plans as editable data (OQ-24, ORG-06). The tiers above can be seeded as plan rows
+      without code changes; per CLAUDE.md §1.12, configuration is data.
+    </p>
+    <table>
+      <tr>
+        <th>Plan limit field</th>
+        <th>Starter</th>
+        <th>Essential</th>
+        <th>Professional</th>
+        <th>Enterprise</th>
+      </tr>
+      <tr>
+        <td>properties</td>
+        <td class="n">1</td>
+        <td class="n">1*</td>
+        <td class="n">unlimited</td>
+        <td class="n">unlimited</td>
+      </tr>
+      <tr>
+        <td>units</td>
+        <td class="n">30</td>
+        <td class="n">unlimited</td>
+        <td class="n">unlimited</td>
+        <td class="n">unlimited</td>
+      </tr>
+      <tr>
+        <td>members</td>
+        <td class="n">90</td>
+        <td class="n">unlimited</td>
+        <td class="n">unlimited</td>
+        <td class="n">unlimited</td>
+      </tr>
+      <tr>
+        <td>staffUsers</td>
+        <td class="n">3</td>
+        <td class="n">10</td>
+        <td class="n">30</td>
+        <td class="n">unlimited</td>
+      </tr>
+      <tr>
+        <td>monthlyNotifications</td>
+        <td class="n">1,000</td>
+        <td class="n">metered</td>
+        <td class="n">metered</td>
+        <td class="n">metered</td>
+      </tr>
+      <tr>
+        <td>enabledChannels</td>
+        <td>email, in_app</td>
+        <td>email, in_app, whatsapp</td>
+        <td>email, in_app, whatsapp</td>
+        <td>email, in_app, whatsapp</td>
+      </tr>
+    </table>
+    <p class="small">
+      * Essential allows more properties, each billed at its own unit count. Feature differences (paid bookings, cheque
+      flow, approvals) map to property modules, which already return 403 MODULE_DISABLED when off. Subscription
+      invoicing of tenants stays manual until R2, as the BRD states.
+    </p>
+
+    <div class="box warn">
+      <b>Decisions the owner needs to make</b>
+      <ol style="margin-bottom: 0">
+        <li>Approve the price metric (billable unit, active member for clubs) and the four tiers — answers Q-02.</li>
+        <li>
+          Approve the free Starter tier and the developer 12-month free offer (both affect cash flow in year one).
+        </li>
+        <li>Confirm no share of convenience fees in the India launch, pending Q-13 legal advice.</li>
+        <li>
+          Have a chartered accountant confirm GST treatment of our subscription and of maintenance charges (Q-07).
+        </li>
+        <li>
+          Replace the cost assumptions in section 4 with actual quotes (cloud, WhatsApp via Touchbaze Engage, payroll).
+        </li>
+      </ol>
+    </div>
+
+    <!-- ================= 9. RISKS ================= -->
+    <h2>9. Risks and mitigations</h2>
+    <table>
+      <tr>
+        <th>Risk</th>
+        <th>Mitigation</th>
+      </tr>
+      <tr>
+        <td>Competitors bundle free accounting with gate security</td>
+        <td>
+          Sell finance-grade correctness; integrate beside gate apps rather than fight on gate features (visitor
+          management is R2).
+        </td>
+      </tr>
+      <tr>
+        <td>Free tier and developer offer burn cash</td>
+        <td>
+          Cap Starter at 30 units, self-serve only; developer offer only with a signed handover-conversion clause.
+        </td>
+      </tr>
+      <tr>
+        <td>WhatsApp price changes by Meta</td>
+        <td>Included messages are a per-unit allowance; overage price reviewed quarterly.</td>
+      </tr>
+      <tr>
+        <td>Committee turnover causes churn</td>
+        <td>Annual prepaid default, committee training, and reports that make the treasurer's job easier.</td>
+      </tr>
+      <tr>
+        <td>Indicative competitor data is wrong</td>
+        <td>Collect five written competitor quotes during pilots before publishing prices.</td>
+      </tr>
+    </table>
+
+    <!-- ================= SOURCES ================= -->
+    <h2>Sources</h2>
+    <p class="small">Accessed December 2026. Most are vendor or listing-site pages; treated as indicative.</p>
+    <ul class="small">
+      <li>
+        Indian society app pricing roundups:
+        <a href="https://codingclave.com/blog/best-society-management-app-india-2026">codingclave.com</a>,
+        <a href="https://dgate.in/best-society-management-apps-india">dgate.in</a>,
+        <a href="https://www.appwizards.in/blog/society-management-software-cost-india">appwizards.in</a>,
+        <a href="https://resident360app.com/blog/best-society-maintenance-app-in-hyderabad">resident360app.com</a>,
+        <a href="https://www.nobroker.in/blog/society-management-apps/">nobroker.in</a>
+      </li>
+      <li>
+        Listings: <a href="https://www.capterra.com/p/206966/NoBrokerHood/">Capterra NoBrokerHood</a>,
+        <a href="https://www.softwaresuggest.com/society-connect">SoftwareSuggest SocietyConnect</a>,
+        <a href="https://www.techjockey.com/detail/societykit">Techjockey SocietyKit</a>
+      </li>
+      <li>
+        MyGate FY25 results: <a href="https://inc42.com/buzz/mygate-trims-fy25-loss-by-61-to-₹15-4-cr/">Inc42</a>,
+        <a href="https://entrackr.com/news/mygate-secures-rs-225-crore-from-dharana-capital-12020130">Entrackr</a>
+      </li>
+      <li>
+        Market context:
+        <a href="https://redseer.com/reports/indias-gated-communities-the-900bn-consumer-cluster/"
+          >Redseer, India's gated communities</a
+        >,
+        <a
+          href="https://www.outlookbusiness.com/spotlight/news-wire/the-work-behind-every-society-how-nobrokerhood-keeps-25000-communities-running"
+          >Outlook Business</a
+        >
+      </li>
+      <li>
+        WhatsApp pricing:
+        <a href="https://developers.facebook.com/docs/whatsapp/pricing">Meta WhatsApp Business Platform pricing</a>
+      </li>
+      <li>Payment gateway: <a href="https://razorpay.com/pricing">Razorpay pricing</a></li>
+      <li>
+        Australia/NZ strata: <a href="https://stratabody.netlify.app/">StrataBody</a>,
+        <a href="https://stratavote.com/implementing-stratavote/">StrataVote</a>,
+        <a href="https://softwarehq.pages.dev/categories/best-strata-management-software-australia">SoftwareHQ</a>
+      </li>
+      <li>
+        UK block management:
+        <a href="https://www.landlordvision.co.uk/blog/best-block-management-software-uk-market/">Landlord Vision</a>,
+        <a href="https://www.capterra.co.uk/software/1099608/PropLinker">Capterra PropLinker</a>,
+        <a href="https://blockkeeper-website.pages.dev/blog/blockkeeper-vs-blockman-vs-spreadsheets">Blockkeeper</a>
+      </li>
+      <li>
+        UAE: <a href="https://unitify.com/blog/service-charges-dubai-mollak-management-company">Unitify</a>,
+        <a href="https://pixbitsolutions.com/blogs/mollak-api-integration-software-development-dubai">Pixbit</a>,
+        <a href="https://darsync-property-manager.pages.dev/pricing">Darsync</a>
+      </li>
+      <li>
+        US reference:
+        <a href="https://www.buildium.com/blog/property-management-software-pricing-guide/">Buildium pricing guide</a>;
+        Yardi Breeze via guide listings
+      </li>
+      <li>
+        SaaS benchmarks:
+        <a href="https://upgrowth.in/cac-benchmarks-indian-b2b-saas-arr-band-2026/">Upgrowth CAC benchmarks</a>
+      </li>
+      <li>
+        Internal: PropSquare BRD v0.0.2 (sections 2, 5, NFR-04, Q-02, Q-06, Q-07, Q-13), docs/OPEN_QUESTIONS.md (OQ-24)
+      </li>
+    </ul>
+
+    <script>
+      // ---------- model ----------
+      const TIERS = { ess: { price: 9, min: 999 }, pro: { price: 15, min: 2499 } };
+      const SLABS = [
+        [300, 1],
+        [1000, 0.9],
+        [3000, 0.8],
+        [Infinity, 0.7],
+      ];
+      function monthly(units, t) {
+        let total = 0,
+          prev = 0;
+        for (const [cap, f] of SLABS) {
+          const n = Math.max(0, Math.min(units, cap) - prev);
+          total += n * t.price * f;
+          prev = cap;
+          if (units <= cap) break;
+        }
+        return Math.max(total, t.min);
+      }
+      const inr = (v, d = 0) => '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+      const COGS = [
+        ['Cloud hosting, database, storage, backups', 1.2, 0.6, 1.2, 0.6],
+        ['WhatsApp included messages (₹0.145 each)', 0.58, 0.58, 1.16, 1.16],
+        ['SMS for OTP sign-in', 0.3, 0.25, 0.3, 0.25],
+        ['Email, PDF rendering, signed links', 0.1, 0.07, 0.1, 0.07],
+        ['Customer support and success', 0.8, 0.6, 1.5, 1.2],
+        ['Monitoring, error tracking, security tooling', 0.3, 0.2, 0.3, 0.2],
+      ];
+      const sum = (i) => COGS.reduce((a, r) => a + r[i], 0);
+      (function () {
+        let h =
+          '<tr><th>Cost line (₹ per unit / month)</th><th class="n">Essential, launch</th><th class="n">Essential, full scale</th><th class="n">Professional, launch</th><th class="n">Professional, full scale</th></tr>';
+        for (const r of COGS)
+          h += `<tr><td>${r[0]}</td>${r
+            .slice(1)
+            .map((v) => `<td class="n">${v.toFixed(2)}</td>`)
+            .join('')}</tr>`;
+        h += `<tr><th>Total variable cost</th>${[1, 2, 3, 4].map((i) => `<th class="n">${sum(i).toFixed(2)}</th>`).join('')}</tr>`;
+        document.getElementById('cogs').innerHTML = h;
+
+        const rows = [
+          ['Essential', 9, sum(1), sum(2)],
+          ['Professional', 15, sum(3), sum(4)],
+          ['Enterprise (₹11, Professional costs)', 11, sum(3), sum(4)],
+        ];
+        let g =
+          '<tr><th>Tier</th><th class="n">List price</th><th class="n">Gross margin, launch</th><th class="n">Gross margin, full scale</th></tr>';
+        for (const [n, p, a, b] of rows)
+          g += `<tr><td>${n}</td><td class="n">${inr(p)}</td><td class="n">${Math.round(((p - a) / p) * 100)}%</td><td class="n">${Math.round(((p - b) / p) * 100)}%</td></tr>`;
+        document.getElementById('gm').innerHTML = g;
+
+        const FIXED = 3800000,
+          VAR = 3.5;
+        let b =
+          '<tr><th>Blended ARPU after discounts (₹/unit/month)</th><th class="n">Contribution per unit</th><th class="n">Break-even units</th><th class="n">≈ communities (avg 300 units)</th></tr>';
+        for (const arpu of [9, 11, 13]) {
+          const c = arpu - VAR,
+            u = FIXED / c;
+          b += `<tr><td>${inr(arpu)}</td><td class="n">${inr(c, 1)}</td><td class="n">${Math.round(u).toLocaleString('en-IN')}</td><td class="n">${Math.round(u / 300).toLocaleString('en-IN')}</td></tr>`;
+        }
+        document.getElementById('be').innerHTML = b;
+
+        const sizes = [25, 60, 150, 300, 600, 1200, 2500, 5000];
+        let e =
+          '<tr><th class="n">Units</th><th class="n">Essential / month</th><th class="n">Essential per unit</th><th class="n">Professional / month</th><th class="n">Professional per unit</th><th class="n">Professional / year (ex-GST)</th></tr>';
+        for (const u of sizes) {
+          const es = u <= 30 ? 0 : monthly(u, TIERS.ess),
+            pr = monthly(u, TIERS.pro);
+          e += `<tr><td class="n">${u.toLocaleString('en-IN')}</td><td class="n">${u <= 30 ? 'Free (Starter)' : inr(es)}</td><td class="n">${u <= 30 ? '—' : inr(es / u, 2)}</td><td class="n">${inr(pr)}</td><td class="n">${inr(pr / u, 2)}</td><td class="n">${inr(pr * 12)}</td></tr>`;
+        }
+        document.getElementById('examples').innerHTML = e;
+      })();
+
+      // ---------- charts ----------
+      const NS = 'http://www.w3.org/2000/svg';
+      function el(svg, tag, attrs, text) {
+        const n = document.createElementNS(NS, tag);
+        for (const k in attrs) n.setAttribute(k, attrs[k]);
+        if (text !== undefined) n.textContent = text;
+        svg.appendChild(n);
+        return n;
+      }
+
+      (function india() {
+        const s = document.getElementById('chart-india');
+        const data = [
+          ['SocietyKit', 2, 2, '#9aa5b8'],
+          ['ADDA (est.)', 4, 12, '#9aa5b8'],
+          ['MyGate (est.)', 5, 12, '#9aa5b8'],
+          ['NoBrokerHood (est.)', 8, 15, '#9aa5b8'],
+          ['SocietyConnect', 15, 15, '#9aa5b8'],
+          ['MyGate blended revenue', 25, 25, '#b5651d'],
+          ['PropSquare Essential', 9, 9, '#2a9d8f'],
+          ['PropSquare Professional', 15, 15, '#0f5e9c'],
+        ];
+        const x0 = 170,
+          x1 = 680,
+          max = 30,
+          sx = (v) => x0 + ((x1 - x0) * v) / max,
+          rowH = 24;
+        for (let v = 0; v <= max; v += 5) {
+          el(s, 'line', { x1: sx(v), x2: sx(v), y1: 6, y2: 6 + rowH * data.length, stroke: '#e6e9ef' });
+          el(
+            s,
+            'text',
+            { x: sx(v), y: 18 + rowH * data.length, 'font-size': 10, 'text-anchor': 'middle', fill: '#5b6578' },
+            '₹' + v,
+          );
+        }
+        data.forEach(([n, a, b, c], i) => {
+          const y = 10 + i * rowH;
+          el(s, 'text', { x: x0 - 8, y: y + 12, 'font-size': 10.5, 'text-anchor': 'end', fill: '#1d2433' }, n);
+          if (a === b) el(s, 'circle', { cx: sx(a), cy: y + 8, r: 6, fill: c });
+          else el(s, 'rect', { x: sx(a), y: y + 2, width: sx(b) - sx(a), height: 12, rx: 6, fill: c });
+          el(
+            s,
+            'text',
+            { x: sx(b) + 10, y: y + 12, 'font-size': 10, fill: '#5b6578' },
+            a === b ? '₹' + a : `₹${a}–${b}`,
+          );
+        });
+      })();
+
+      (function be() {
+        const s = document.getElementById('chart-be');
+        const x0 = 70,
+          x1 = 680,
+          y0 = 210,
+          y1 = 15,
+          maxU = 800000,
+          maxV = 6000000;
+        const sx = (u) => x0 + ((x1 - x0) * u) / maxU,
+          sy = (v) => y0 - ((y0 - y1) * v) / maxV;
+        for (let u = 0; u <= maxU; u += 100000) {
+          el(s, 'line', { x1: sx(u), x2: sx(u), y1: y1, y2: y0, stroke: '#eef0f4' });
+          el(
+            s,
+            'text',
+            { x: sx(u), y: y0 + 14, 'font-size': 10, 'text-anchor': 'middle', fill: '#5b6578' },
+            u / 100000 + 'L',
+          );
+        }
+        for (let v = 0; v <= maxV; v += 1000000)
+          el(
+            s,
+            'text',
+            { x: x0 - 6, y: sy(v) + 3, 'font-size': 10, 'text-anchor': 'end', fill: '#5b6578' },
+            '₹' + v / 100000 + 'L',
+          );
+        el(s, 'line', {
+          x1: x0,
+          x2: x1,
+          y1: sy(3800000),
+          y2: sy(3800000),
+          stroke: '#b5651d',
+          'stroke-width': 2,
+          'stroke-dasharray': '6 4',
+        });
+        el(s, 'text', { x: x0 + 6, y: sy(3800000) - 6, 'font-size': 10.5, fill: '#b5651d' }, 'Fixed cost ₹38L / month');
+        el(s, 'line', {
+          x1: sx(0),
+          y1: sy(0),
+          x2: sx(maxU),
+          y2: sy(maxU * 7.5),
+          stroke: '#0f5e9c',
+          'stroke-width': 2.5,
+        });
+        el(
+          s,
+          'text',
+          { x: sx(640000), y: sy(640000 * 7.5) + 18, 'font-size': 10.5, fill: '#0f5e9c' },
+          'Contribution at ₹7.5 / unit',
+        );
+        const bu = 3800000 / 7.5;
+        el(s, 'circle', { cx: sx(bu), cy: sy(3800000), r: 5, fill: '#1d2433' });
+        el(s, 'text', { x: sx(bu) + 8, y: sy(3800000) + 16, 'font-size': 10.5, fill: '#1d2433' }, '≈ 5.07 lakh units');
+        el(
+          s,
+          'text',
+          { x: (x0 + x1) / 2, y: y0 + 30, 'font-size': 10, 'text-anchor': 'middle', fill: '#5b6578' },
+          'Billable units (lakh)',
+        );
+      })();
+
+      (function eff() {
+        const s = document.getElementById('chart-eff');
+        const x0 = 60,
+          x1 = 680,
+          y0 = 200,
+          y1 = 12,
+          sizes = [],
+          maxP = 35;
+        for (let u = 31; u <= 6000; u = Math.ceil(u * 1.08)) sizes.push(u);
+        const lx = (u) => Math.log10(u),
+          sx = (u) => x0 + ((x1 - x0) * (lx(u) - lx(31))) / (lx(6000) - lx(31)),
+          sy = (p) => y0 - ((y0 - y1) * p) / maxP;
+        for (const p of [0, 5, 10, 15, 20, 25, 30, 35]) {
+          el(s, 'line', { x1: x0, x2: x1, y1: sy(p), y2: sy(p), stroke: '#eef0f4' });
+          el(s, 'text', { x: x0 - 6, y: sy(p) + 3, 'font-size': 10, 'text-anchor': 'end', fill: '#5b6578' }, '₹' + p);
+        }
+        for (const u of [50, 100, 300, 1000, 3000, 6000])
+          el(
+            s,
+            'text',
+            { x: sx(u), y: y0 + 14, 'font-size': 10, 'text-anchor': 'middle', fill: '#5b6578' },
+            u.toLocaleString('en-IN'),
+          );
+        for (const [t, c, label] of [
+          [TIERS.ess, '#2a9d8f', 'Essential'],
+          [TIERS.pro, '#0f5e9c', 'Professional'],
+        ]) {
+          const d = sizes
+            .map((u, i) => (i ? 'L' : 'M') + sx(u).toFixed(1) + ' ' + sy(Math.min(maxP, monthly(u, t) / u)).toFixed(1))
+            .join(' ');
+          el(s, 'path', { d, fill: 'none', stroke: c, 'stroke-width': 2.5 });
+          el(
+            s,
+            'text',
+            { x: sx(6000) - 4, y: sy(monthly(6000, t) / 6000) - 6, 'font-size': 10.5, 'text-anchor': 'end', fill: c },
+            label,
+          );
+        }
+        el(
+          s,
+          'text',
+          { x: (x0 + x1) / 2, y: y0 + 30, 'font-size': 10, 'text-anchor': 'middle', fill: '#5b6578' },
+          'Units in the community (log scale)',
+        );
+      })();
+    </script>
+  </body>
+</html>
